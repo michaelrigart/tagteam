@@ -20,7 +20,7 @@ use tagteam_engine::account_lock::AccountLock;
 use tagteam_engine::auto::{AutoEvent, EventSink};
 use tagteam_engine::lifecycle::{AddOptions, AddTokenOptions};
 use tagteam_engine::login::dir::login_root;
-use tagteam_engine::login::{LoginRequest, Replace};
+use tagteam_engine::login::{LoginRequest, LoginStarted, Replace};
 use tagteam_engine::oracle::Oracle;
 use tagteam_engine::registry::ProviderRegistry;
 use tagteam_engine::session::detect_run_shell;
@@ -54,6 +54,15 @@ pub fn identity(email: &str) -> Identity {
         org_name: None,
         account_uuid: None,
         raw: json!({"emailAddress": email}),
+    }
+}
+
+/// What the oracle answers for `email`'s login as `Fx::oauth_account` shapes it: `identity` with
+/// the account uuid `uuid-{email}`.
+pub fn owner(email: &str) -> Identity {
+    Identity {
+        account_uuid: Some(format!("uuid-{email}")),
+        ..identity(email)
     }
 }
 
@@ -165,6 +174,11 @@ pub fn mutation_lock_free(env: &Env) -> bool {
     let mut probe = env.clone();
     probe.cancel = Cancel::new();
     MutationGuard::acquire(&probe, Duration::ZERO).is_ok()
+}
+
+/// Whether `id`'s account lock is free right now; takes and drops it if so.
+pub fn account_lock_free(env: &Env, id: &AccountId) -> bool {
+    AccountLock::try_acquire(env, id).unwrap().is_some()
 }
 
 /// The mutation lock, taken directly under a token of its own, as `mutation_lock_free` takes it.
@@ -2250,6 +2264,27 @@ impl Fx {
         });
         fx.fake_bin("claude");
         fx
+    }
+
+    /// What `claude auth login` leaves in `started`'s directory: `email`'s `oauthAccount` in
+    /// `home/.claude.json`, and its credential with refresh token `rt` in the recorded OAuth item
+    /// (macOS) or `home/.credentials.json` (Linux).
+    pub fn child_logs_in(&self, started: &LoginStarted, email: &str, rt: &str) {
+        let home = started.dir().home();
+        fs::write(
+            home.join(".claude.json"),
+            json!({"oauthAccount": Self::oauth_account(email)}).to_string(),
+        )
+        .unwrap();
+        let credential = Self::credential_json(email, rt).to_string();
+        match self.platform {
+            Platform::MacOs => {
+                let item = &started.dir().record().unwrap().items[0];
+                self.kc
+                    .put(&item.service, &item.account, credential.as_bytes());
+            }
+            Platform::Linux => fs::write(home.join(".credentials.json"), credential).unwrap(),
+        }
     }
 
     /// A login of Claude Code that names no account, email, position or alias.

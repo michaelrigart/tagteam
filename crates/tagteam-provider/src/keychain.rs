@@ -221,6 +221,8 @@ pub struct FakeKeychain {
     items: Mutex<BTreeMap<Key, Vec<u8>>>,
     locked: AtomicBool,
     unreadable: Mutex<BTreeSet<Key>>,
+    unreadable_secret: Mutex<BTreeSet<Key>>,
+    misread: Mutex<BTreeSet<String>>,
     fail_write: Mutex<BTreeSet<String>>,
     fail_delete: Mutex<BTreeSet<String>>,
     panic_delete: Mutex<BTreeSet<String>>,
@@ -237,12 +239,12 @@ fn key(s: &str, a: &str) -> Key {
 }
 
 #[cfg(any(test, feature = "test-doubles"))]
-fn toggle(set: &Mutex<BTreeSet<String>>, s: &str, on: bool) {
+fn toggle<T: Ord>(set: &Mutex<BTreeSet<T>>, item: T, on: bool) {
     let mut g = set.lock().unwrap();
     if on {
-        g.insert(s.to_owned());
+        g.insert(item);
     } else {
-        g.remove(s);
+        g.remove(&item);
     }
 }
 
@@ -264,22 +266,28 @@ impl FakeKeychain {
         self.locked.store(on, Ordering::SeqCst);
     }
     pub fn set_unreadable(&self, s: &str, a: &str, on: bool) {
-        let mut g = self.unreadable.lock().unwrap();
-        if on {
-            g.insert(key(s, a));
-        } else {
-            g.remove(&key(s, a));
-        }
+        toggle(&self.unreadable, key(s, a), on);
+    }
+    /// `find` refuses this item as for `set_unreadable`, while `exists`, `upsert` and `delete`
+    /// behave as for any item.
+    pub fn set_unreadable_secret(&self, s: &str, a: &str, on: bool) {
+        toggle(&self.unreadable_secret, key(s, a), on);
+    }
+    /// `find` answers what this service's items hold with one byte appended, so a write's
+    /// read-back fails after the write landed; `upsert`, `exists` and `delete` behave as for
+    /// any item.
+    pub fn set_misread(&self, s: &str, on: bool) {
+        toggle(&self.misread, s.to_owned(), on);
     }
     pub fn set_fail_write(&self, s: &str, on: bool) {
-        toggle(&self.fail_write, s, on);
+        toggle(&self.fail_write, s.to_owned(), on);
     }
     pub fn set_fail_delete(&self, s: &str, on: bool) {
-        toggle(&self.fail_delete, s, on);
+        toggle(&self.fail_delete, s.to_owned(), on);
     }
     /// Panics inside `delete` for this service, to test rollback during unwinding.
     pub fn set_panic_on_delete(&self, s: &str, on: bool) {
-        toggle(&self.panic_delete, s, on);
+        toggle(&self.panic_delete, s.to_owned(), on);
     }
     /// Makes `unlock` fail, as a wrong password or a dismissed prompt does.
     pub fn set_refuse_unlock(&self, on: bool) {
@@ -309,12 +317,18 @@ impl Keychain for FakeKeychain {
             self.counts.record_locked();
             return locked_read();
         }
-        if self.unreadable.lock().unwrap().contains(&key(s, a)) {
+        let k = key(s, a);
+        if self.unreadable.lock().unwrap().contains(&k)
+            || self.unreadable_secret.lock().unwrap().contains(&k)
+        {
             return locked_read();
         }
         match self.get(s, a) {
-            Some(v) => {
+            Some(mut v) => {
                 self.counts.record_answered();
+                if self.misread.lock().unwrap().contains(s) {
+                    v.push(b'!');
+                }
                 Read::Present(v)
             }
             None => Read::Absent,

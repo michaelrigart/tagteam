@@ -332,6 +332,29 @@ pub enum EngineError {
         "position {position} is an API-key account: it holds a key, not a login, so there is no login to renew (`tagteam add-token` stores keys)"
     )]
     ApiKeyLogin { position: u32 },
+    /// Login spec §3.3 step 4, §3.4: the child failed, or what it left cannot be stored.
+    #[error("the login did not complete: {why}; nothing was stored")]
+    LoginFailed { why: String },
+    /// Login spec §3.5: the browser logged in as another account; `browser` is the dotted key
+    /// of the browser command that applied.
+    #[error(
+        "the browser logged in as {got}, not {expected}{}; nothing was stored",
+        browser.as_deref().map_or_else(String::new, |b| format!(", with the browser command `{b}`"))
+    )]
+    LoginMismatch {
+        got: String,
+        expected: String,
+        browser: Option<String>,
+    },
+    /// Login spec §3.4 "Ownership": the oracle attributed the new login's credential to another
+    /// identity.
+    #[error("the new login's credential belongs to {found}, not {expected}; nothing was stored")]
+    LoginOwnerMismatch { expected: String, found: String },
+    /// Login spec §3.4 "Ownership": the oracle gave no answer.
+    #[error(
+        "could not verify that the new login belongs to {label}, so nothing was stored; try again"
+    )]
+    LoginUnverified { label: String },
 }
 
 /// Which guard refused, which decides its wording (review refactor §8.4).
@@ -703,6 +726,10 @@ impl EngineError {
             EngineError::LoginUnsupported { .. } => "login-unsupported",
             EngineError::VaultUnwritable { .. } => "vault-unwritable",
             EngineError::ApiKeyLogin { .. } => "api-key-account",
+            EngineError::LoginFailed { .. } => "login-failed",
+            EngineError::LoginMismatch { .. } => "login-mismatch",
+            EngineError::LoginOwnerMismatch { .. } => "owner-mismatch",
+            EngineError::LoginUnverified { .. } => "login-unverified",
         }
     }
 
@@ -1204,6 +1231,26 @@ mod tests {
                 "vault-unwritable",
             ),
             (EngineError::ApiKeyLogin { position: 1 }, "api-key-account"),
+            (EngineError::LoginFailed { why: "w".into() }, "login-failed"),
+            (
+                EngineError::LoginMismatch {
+                    got: "c@x.co".into(),
+                    expected: "a@x.co".into(),
+                    browser: None,
+                },
+                "login-mismatch",
+            ),
+            (
+                EngineError::LoginOwnerMismatch {
+                    expected: "a".into(),
+                    found: "b".into(),
+                },
+                "owner-mismatch",
+            ),
+            (
+                EngineError::LoginUnverified { label: "a".into() },
+                "login-unverified",
+            ),
         ];
         let refusals = [
             DeletionRefusal::LiveLoginKeychain {

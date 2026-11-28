@@ -725,6 +725,65 @@ fn set_active_on(
     )
 }
 
+/// `Store::activation` on any connection-like handle.
+fn activation_on(c: &Connection, provider: &ProviderId) -> Result<Option<Activation>, StoreError> {
+    let row: Option<(Option<String>, Option<i64>)> = c
+        .query_row(
+            "SELECT account_id, login_epoch FROM active_accounts WHERE provider = ?1",
+            [provider.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.and_then(|(id, epoch)| {
+        id.map(|id| Activation {
+            account: AccountId::from_string(id),
+            epoch,
+        })
+    }))
+}
+
+/// `Store::insert_account` on any connection-like handle.
+fn insert_account_on(c: &Connection, a: &NewAccount<'_>) -> Result<(), StoreError> {
+    c.execute(
+        "INSERT INTO accounts (id, provider, position, identity_key, label, email, org_uuid, org_name, \
+         account_uuid, kind, alias, identity_json, login_expires_at, added_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            a.id.as_str(),
+            a.provider.as_str(),
+            a.position,
+            a.identity_key,
+            a.identity.label,
+            a.identity.email,
+            a.identity.org_uuid,
+            a.identity.org_name,
+            a.identity.account_uuid,
+            a.kind,
+            a.alias,
+            a.identity.raw.to_string(),
+            a.login_expires_at,
+            a.added_at,
+        ],
+    )
+    .map_err(|e| classify(e, a.position, a.alias))?;
+    Ok(())
+}
+
+/// The row, its lease and an orphaned activation epoch (`Store::delete_account`), on any
+/// connection-like handle.
+fn delete_account_on(c: &Connection, id: &AccountId) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM accounts WHERE id = ?1", [id.as_str()])?;
+    c.execute(
+        "DELETE FROM leases WHERE name = ?1",
+        [usage::lease_name(id)],
+    )?;
+    c.execute(
+        "UPDATE active_accounts SET login_epoch = NULL WHERE account_id IS NULL",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Reads `PRAGMA user_version`, shared by `migrate` (both the pre-check and the re-check made
 /// under its transaction) and `schema_version`.
 fn user_version(c: &Connection) -> rusqlite::Result<i64> {
@@ -1125,30 +1184,27 @@ impl Store {
     }
 
     pub fn insert_account(&self, a: &NewAccount<'_>) -> Result<(), StoreError> {
-        let c = self.lock();
-        c.execute(
-            "INSERT INTO accounts (id, provider, position, identity_key, label, email, org_uuid, org_name, \
-             account_uuid, kind, alias, identity_json, login_expires_at, added_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![
-                a.id.as_str(),
-                a.provider.as_str(),
-                a.position,
-                a.identity_key,
-                a.identity.label,
-                a.identity.email,
-                a.identity.org_uuid,
-                a.identity.org_name,
-                a.identity.account_uuid,
-                a.kind,
-                a.alias,
-                a.identity.raw.to_string(),
-                a.login_expires_at,
-                a.added_at,
-            ],
-        )
-        .map_err(|e| classify(e, a.position, a.alias))?;
-        Ok(())
+        insert_account_on(&self.lock(), a)
+    }
+
+    /// Login spec §3.4: `a` and, in the same transaction, `active_accounts` naming it at
+    /// `login_epoch - 1`, so `live_store_stale` holds for it. Returns the activation it replaced.
+    pub fn insert_account_superseding(
+        &self,
+        a: &NewAccount<'_>,
+    ) -> Result<Option<Activation>, StoreError> {
+        let mut c = self.lock();
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        insert_account_on(&tx, a)?;
+        let prev = activation_on(&tx, a.provider)?;
+        let epoch: i64 = tx.query_row(
+            "SELECT login_epoch FROM accounts WHERE id = ?1",
+            [a.id.as_str()],
+            |r| r.get(0),
+        )?;
+        set_active_on(&tx, a.provider, Some(a.id), Some(epoch - 1))?;
+        tx.commit()?;
+        Ok(prev)
     }
 
     fn exec(&self, sql: &str, p: &[&dyn rusqlite::ToSql]) -> Result<usize, StoreError> {
@@ -1459,6 +1515,26 @@ impl Store {
         self.delete_account_with(id, None)
     }
 
+    /// Deletes `id` and, in the same transaction, puts `prev` back as `provider`'s activation.
+    pub fn delete_account_restoring(
+        &self,
+        id: &AccountId,
+        provider: &ProviderId,
+        prev: Option<&Activation>,
+    ) -> Result<(), StoreError> {
+        let mut c = self.lock();
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        delete_account_on(&tx, id)?;
+        set_active_on(
+            &tx,
+            provider,
+            prev.map(|a| &a.account),
+            prev.and_then(|a| a.epoch),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// `delete_account`, with `event` inserted through `insert_event_on` in the same
     /// transaction (T4-27), then logged, naming its provider only when `name_provider`
     /// (`log_event`). An event that cannot be written leaves the account as it was.
@@ -1480,15 +1556,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let mut c = self.lock();
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM accounts WHERE id = ?1", [id.as_str()])?;
-        tx.execute(
-            "DELETE FROM leases WHERE name = ?1",
-            [usage::lease_name(id)],
-        )?;
-        tx.execute(
-            "UPDATE active_accounts SET login_epoch = NULL WHERE account_id IS NULL",
-            [],
-        )?;
+        delete_account_on(&tx, id)?;
         if let Some(e) = event {
             Self::insert_event_on(&tx, e)?;
         }
@@ -1511,20 +1579,7 @@ impl Store {
     /// The provider's active account and its activation epoch (§12.5); `None` when no account
     /// is recorded (none was ever set, or it was removed).
     pub fn activation(&self, provider: &ProviderId) -> Result<Option<Activation>, StoreError> {
-        let c = self.lock();
-        let row: Option<(Option<String>, Option<i64>)> = c
-            .query_row(
-                "SELECT account_id, login_epoch FROM active_accounts WHERE provider = ?1",
-                [provider.as_str()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        Ok(row.and_then(|(id, epoch)| {
-            id.map(|id| Activation {
-                account: AccountId::from_string(id),
-                epoch,
-            })
-        }))
+        activation_on(&self.lock(), provider)
     }
 
     /// `epoch` is stored with `id`; `id = None` stores `None` for both.

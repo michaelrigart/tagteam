@@ -736,6 +736,7 @@ fn event_words(e: &EventView, frees_at: Option<&str>) -> String {
         },
         EventKind::Add => format!("{} added", subject()),
         EventKind::Import => format!("{} imported", subject()),
+        EventKind::Login => format!("{} logged in", subject()),
         EventKind::Remove => format!("{} removed", subject()),
     }
 }
@@ -2259,6 +2260,11 @@ mod tests {
                 ev(K::Import, S::Cli, None, None, Some(&ci), None),
                 None,
                 "4 ci imported",
+            ),
+            (
+                ev(K::Login, S::Cli, None, None, Some(&ci), None),
+                None,
+                "4 ci logged in",
             ),
             (
                 ev(
