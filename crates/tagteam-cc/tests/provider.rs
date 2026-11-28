@@ -1559,14 +1559,22 @@ fn delete_items_deletes_exactly_the_named_items_whoever_runs_it() {
     assert!(f.kc.get("svc", "other").is_some());
 
     f.kc.put("svc", "tester", b"s");
+    f.kc.put("svc-2", "tester", b"s");
     f.kc.set_fail_delete("svc", true);
-    match f.cc.delete_items(&[ItemName {
-        service: "svc".into(),
+    let named = |service: &str| ItemName {
+        service: service.into(),
         account: "tester".into(),
-    }]) {
+    };
+    match f.cc.delete_items(&[named("svc"), named("svc-2")]) {
         Err(ProviderError::ShadowingItem { item, .. }) => assert_eq!(item, "svc"),
         other => panic!("{other:?}"),
     }
+    assert!(f.kc.get("svc", "tester").is_some());
+    assert_eq!(
+        f.kc.get("svc-2", "tester"),
+        None,
+        "an item that stays never spares the ones after it"
+    );
 }
 
 #[test]
