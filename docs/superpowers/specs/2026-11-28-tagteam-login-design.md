@@ -1,6 +1,6 @@
 # tagteam — `tagteam login`
 
-**Status:** In progress
+**Status:** In progress — increment 1a is #71
 **Date:** 2026-11-28
 **Size:** about 3,600 lines of non-test code, in four increments (§7). The figure rests on
 the measured size of increment 1a (2,503 lines) and on the task sizes that
