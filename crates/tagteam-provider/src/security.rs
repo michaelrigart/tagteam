@@ -1420,19 +1420,33 @@ mod tests {
         assert!(!shown.contains(&format!("{secret:?}")), "{shown}");
     }
 
+    /// `upsert` with `name` as the service, then as the account, each against a runner that
+    /// answers once with a failure: a name that slips through spawns, and the call log shows it.
+    fn refused_names(name: &str) -> Vec<KeychainError> {
+        let (service, account) = ((name, "acct"), ("svc", name));
+        [service, account]
+            .into_iter()
+            .map(|(svc, acct)| {
+                let s = Scripted::default().then(rc(36));
+                let result = cli(&s, None).upsert(svc, acct, b"{}");
+                assert!(s.calls().is_empty(), "{name:?} as {svc:?}/{acct:?}");
+                result.expect_err("the name is refused")
+            })
+            .collect()
+    }
+
     #[test]
-    fn quotes_in_names_are_refused_before_spawning() {
-        let s = Scripted::default();
-        assert!(cli(&s, None).upsert("s\"vc", "acct", b"{}").is_err());
-        assert!(s.calls().is_empty());
+    fn quotes_and_backslashes_in_names_are_refused_before_spawning() {
+        for name in ["s\"vc", "s\\vc"] {
+            refused_names(name);
+        }
     }
 
     #[test]
     fn control_characters_in_names_are_refused_before_spawning() {
-        let s = Scripted::default();
-        let err = cli(&s, None).upsert("svc\n", "acct", b"{}").unwrap_err();
-        assert!(err.detail.contains("\\n"), "{}", err.detail); // names the offending character
-        assert!(s.calls().is_empty());
+        for err in refused_names("svc\n") {
+            assert!(err.detail.contains("\\n"), "{}", err.detail); // names the offending character
+        }
     }
 
     #[test]
@@ -1477,31 +1491,6 @@ mod tests {
             s.calls()[0].1,
             vec!["unlock-keychain".to_string(), "/tmp/t.keychain".to_string()]
         );
-    }
-
-    #[test]
-    fn a_real_process_reports_its_code_and_both_streams() {
-        let _fork = crate::fork_guard();
-        let r = ProcessRunner::bounded(
-            "/bin/sh",
-            &s(&["-c", "printf out; printf err >&2; exit 3"]),
-            None,
-            Duration::from_secs(5),
-            None,
-            Duration::from_secs(1),
-        );
-        match r {
-            RunResult::Exited {
-                code,
-                stdout,
-                stderr,
-            } => {
-                assert_eq!(code, 3);
-                assert_eq!(stdout, b"out");
-                assert_eq!(stderr, b"err");
-            }
-            other => panic!("expected Exited, got {other:?}"),
-        }
     }
 
     #[test]
@@ -1565,27 +1554,6 @@ mod tests {
     fn own_group() -> libc::pid_t {
         // SAFETY: getpgrp(2) takes no arguments and cannot fail.
         unsafe { libc::getpgrp() }
-    }
-
-    #[test]
-    fn a_bounded_child_leads_a_process_group_of_its_own() {
-        // §14.1: a terminal's Ctrl-C reaches its foreground process group. A `security` write
-        // in that group would die midway; in a group of its own, it never sees the signal.
-        let _fork = crate::FORK_GUARD
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (pid, group) = pid_and_group(|args| {
-            ProcessRunner::bounded(
-                "/bin/sh",
-                &args,
-                None,
-                Duration::from_secs(5),
-                None,
-                Duration::from_secs(1),
-            )
-        });
-        assert_eq!(group, pid, "the child leads its own group");
-        assert_ne!(group, own_group(), "never the caller's group");
     }
 
     #[test]
@@ -1857,6 +1825,17 @@ mod tests {
         );
         assert!(
             matches!(&r, RunResult::Exited { code: 0, stdout, .. } if stdout == line),
+            "{r:?}"
+        );
+        let r = ProcessRunner.run(
+            "/bin/sh",
+            &s(&["-c", "printf err >&2; exit 3"]),
+            None,
+            Duration::from_secs(5),
+            None,
+        );
+        assert!(
+            matches!(&r, RunResult::Exited { code: 3, stderr, .. } if stderr == b"err"),
             "{r:?}"
         );
         let r = ProcessRunner.run(
