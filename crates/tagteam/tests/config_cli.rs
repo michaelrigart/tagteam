@@ -764,7 +764,9 @@ fn config_list_leaves_the_login_tables_out() {
     );
     for args in [&["config", "list"][..], &["config", "list", "--json"][..]] {
         let (out, err) = ok(d.path(), args);
-        assert!(!out.contains("login"), "{args:?}: {out}");
+        for word in ["firefox", "chromium", "browser"] {
+            assert!(!out.contains(word), "{args:?}: {out}");
+        }
         assert_eq!(err, "", "{args:?}");
     }
 }
