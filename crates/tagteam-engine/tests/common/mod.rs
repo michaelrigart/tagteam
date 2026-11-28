@@ -19,6 +19,7 @@ use tagteam_core::{AccountId, PollBudget, PollPlan, ProviderId, Window, WindowKi
 use tagteam_engine::account_lock::AccountLock;
 use tagteam_engine::auto::{AutoEvent, EventSink};
 use tagteam_engine::lifecycle::{AddOptions, AddTokenOptions};
+use tagteam_engine::login::dir::login_root;
 use tagteam_engine::oracle::Oracle;
 use tagteam_engine::registry::ProviderRegistry;
 use tagteam_engine::session::detect_run_shell;
@@ -41,7 +42,7 @@ use tagteam_provider::security::{LINE_LIMIT, RunResult, Runner, SecurityCli};
 use tagteam_provider::splice::{get_top_level, remove_top_level, replace_top_level};
 use tagteam_provider::{
     Cancel, Clock, Credential, Env, FakeClock, FakeKeychain, FlockGuard, Identity, IdentitySurface,
-    MutationGuard, ProcessStamp, Provider, Read, ScriptedHttp,
+    ItemName, MutationGuard, ProcessStamp, Provider, Read, ScriptedHttp,
 };
 
 pub fn identity(email: &str) -> Identity {
@@ -1324,6 +1325,95 @@ impl Fx {
             } else {
                 assert_eq!(b, a, "{step}: Keychain item {key:?} changed");
             }
+        }
+    }
+}
+
+/// What `Fx::plant_login` leaves under `login/` (login spec §3.3). `Plant::default()` is a set-up
+/// that finished: `lock`, `home/` and a `record` naming `home`'s own items, none of them held.
+#[derive(Default)]
+pub struct Plant {
+    /// The spelling `record` names; `None` is `home`'s own, as set-up spells it.
+    pub spelling: Option<String>,
+    /// The items `record` names; `None` is the spelling's `home_items` in `fx.env`.
+    pub items: Option<Vec<ItemName>>,
+    /// `record`'s bytes as they are, in place of the one built from `spelling` and `items`.
+    pub record: Option<Vec<u8>>,
+    /// No `record`, as a set-up interrupted before it leaves.
+    pub unrecorded: bool,
+    /// Each item put in `fx.kc`, and `home/.credentials.json` written, all holding
+    /// `Planted::credential`.
+    pub credential: bool,
+    /// `lock` held in `Planted`, as a running login holds it.
+    pub held: bool,
+}
+
+/// A login directory `Fx::plant_login` made.
+pub struct Planted {
+    pub dir: PathBuf,
+    pub home: PathBuf,
+    pub spelling: String,
+    pub items: Vec<ItemName>,
+    /// What each item and the credential file hold when planted with them.
+    pub credential: Vec<u8>,
+    pub lock: Option<FlockGuard>,
+}
+
+impl Fx {
+    /// `<data_dir>/login/<name>/` as a set-up would leave it, adjusted by `plant`.
+    pub fn plant_login(&self, name: &str, plant: Plant) -> Planted {
+        let root = login_root(&self.env);
+        let dir = root.join(name);
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        for d in [&root, &dir, &home] {
+            fs::set_permissions(d, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let lock = FlockGuard::try_lock(&dir.join("lock")).unwrap().unwrap();
+        let spelling = plant
+            .spelling
+            .unwrap_or_else(|| self.cc.profile_spelling(&fs::canonicalize(&home).unwrap()));
+        let items = plant
+            .items
+            .unwrap_or_else(|| self.cc.home_items(&self.env, &spelling));
+        let record = match plant.record {
+            Some(bytes) => Some(bytes),
+            None if plant.unrecorded => None,
+            None => Some(
+                json!({
+                    "format": "tagteam-login",
+                    "version": 1,
+                    "provider": self.provider().as_str(),
+                    "spelling": spelling,
+                    "items": items
+                        .iter()
+                        .map(|i| json!({"service": i.service, "account": i.account}))
+                        .collect::<Vec<_>>(),
+                })
+                .to_string()
+                .into_bytes(),
+            ),
+        };
+        if let Some(bytes) = record {
+            fs::write(dir.join("record"), bytes).unwrap();
+            fs::set_permissions(dir.join("record"), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let credential = Self::credential_json("login@x.co", &format!("rt-{name}"))
+            .to_string()
+            .into_bytes();
+        if plant.credential {
+            for item in &items {
+                self.kc.put(&item.service, &item.account, &credential);
+            }
+            fs::write(home.join(".credentials.json"), &credential).unwrap();
+        }
+        Planted {
+            dir,
+            home,
+            spelling,
+            items,
+            credential,
+            lock: plant.held.then_some(lock),
         }
     }
 }
