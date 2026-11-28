@@ -39,6 +39,11 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   `claude`, `FakeKeychain`/`FileKeychain`, `Env::for_test` and `tagteam-fake` only. The Linux
   probe (Task 12) runs the real `claude` only inside a throwaway container, with a scratch
   config home, and stops it before any login completes.
+- A test child whose arguments or environment a test records or asserts on (the fake `claude`,
+  a recorder, the launcher, the binary) starts from `env_clear()` and gets only what the test
+  sets, as `std_cmd` does (`crates/tagteam/tests/common/mod.rs:73-83`), so nothing of the
+  developer's environment, a credential included, reaches a recording such as
+  `FAKE_CLAUDE_OUT` (`:681-683`, which records the whole environment).
 - Nothing under `<data_dir>/login/` is followed: `login/` itself, each entry, its `lock`,
   `record` and `home` are checked with `symlink_metadata` before anything opens, enumerates or
   deletes them, and only a regular file is ever opened (S§3.7).
@@ -177,14 +182,28 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   generation and the older one lost, for `import`, `add` and `add-token` as for `login`
   (`lifecycle.rs:737`). It is that path's behaviour; changing it is outside this spec
   (Proposed follow-ups).
-- **A new login's remedy follows the account's kind** (S§3.9): one helper, `relogin_args(p,
-  row)`, gives `login {n}` for a kind a browser login renews (`refreshable`, `shape.rs:174-178`)
-  and `add-token` otherwise. An API key is refused by `login`; a setup token is allowed by the
-  `add-token` ruling above, but its row's identity key is the email with no organisation
-  (`shape.rs:269-271`, the key at `tagteam-cc/src/provider.rs:320-322`), which an OAuth login's
-  identity normally does not match, so `login N` would end in `login-mismatch`. Both are
-  pointed at `add-token`, which stored them. Every remedy Task 10 changes takes its command
-  from the helper.
+- **A new login's remedy is a command that, followed literally, repairs that account**
+  (S§3.9). One method, `Engine::relogin_command(p, row)`, writes it whole, and no call site
+  formats one:
+  - a kind a browser login renews (`refreshable`, `shape.rs:174-178`): `tagteam login {n}{flag}`;
+  - otherwise `tagteam add-token --email {row.display_email()}{flag}`. An API key is refused by
+    `login`; a setup token is allowed by the `add-token` ruling above, but its row's identity
+    key is the email with no organisation (`shape.rs:269-271`, the key at
+    `tagteam-cc/src/provider.rs:320-322`), which an OAuth login's identity normally does not
+    match. Without `--email`, `add_token` takes an unused identity and adds an account
+    (`lifecycle.rs:972-980`, `unused_token_identity` `:149-168`); with the row's email it finds
+    the row by identity key and replaces it in place, same id, refusing only another kind
+    (`:1009-1016`). Every token row has that email: Claude Code's identities need one
+    (`shape.rs:248-253`), and `add_token` gives one or a default (`lifecycle.rs:961-963`);
+    `display_email` falls back to the label otherwise (`store/mod.rs:206-208`). The token is
+    asked for at the prompt, as `add-token` with no argument does.
+  - `{flag}` is `provider_flag(&row.provider)` (`import.rs:366`, `pub(crate)` from Task 5), as
+    `import`'s notices use it (`:275-279`): an unqualified position resolves within the default
+    provider (`refs.rs:20-24`).
+  Task 5 defines it and uses it for `ApiKeyLogin`; Task 10 for every relogin text. The one log
+  line among them (`provenance.rs:200`) names no command with an email: logs never hold one
+  (Global Constraints). `LoginUnsupported`'s "then run `tagteam add`" carries the provider flag
+  too.
 - **Rechecked under the store's locks**, since the browser may be open for minutes: one
   `recheck`, after `lock_prepared` (whose reconciliation of a pending replacement may change the
   row), re-establishes `Expected` in account ids: with ACCOUNT, `prep.id` is that id and its
@@ -257,7 +276,7 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | `crates/tagteam-engine/src/purge.rs`, `crates/tagteam/src/purge_cmd.rs` | a full purge's login directories |
 | `crates/tagteam-engine/src/doctor/{mod.rs,login.rs}` | `login.browser`, `login.leftover` |
 | `crates/tagteam-engine/src/engine.rs` | test-hooks name queue |
-| engine relogin texts (`error.rs`, `active.rs`, `launch.rs`, `switch/{support,plan,transact,freshen}.rs`, `bootstrap.rs`, `provenance.rs`, `doctor/{accounts,profiles,sessions}.rs`), `crates/tagteam/src/render.rs` | S§3.9, `relogin_args` |
+| engine relogin texts (`error.rs`, `active.rs`, `launch.rs`, `switch/{support,plan,transact,freshen}.rs`, `bootstrap.rs`, `provenance.rs`, `doctor/{accounts,profiles,sessions}.rs`), `crates/tagteam/src/render.rs` | S§3.9, `Engine::relogin_command` |
 | `crates/tagteam/src/{cli.rs,run.rs,app/mod.rs,app/dispatch.rs}`, `app/commands/{mod.rs,login.rs}` | the command |
 | `crates/tagteam/tests/common/mod.rs` | the fake `claude`'s `auth login` mode and login helpers |
 | `crates/tagteam-engine/tests/common/mod.rs` | `Fx::plant_login`, `Fx::login_ready`, `Fx::child_logs_in`, `owner`, `FakeFx::with_fake` |
@@ -272,7 +291,7 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | 2 The browser command | 1 | sp-mechanical | ~185 |
 | 3 A login directory, held, checked and cleaned up | 2 | sp-architect | ~260 |
 | 4 Setting up a login directory | 3 | sp-standard | ~180 |
-| 5 `start_login` | 4 | sp-standard | ~145 |
+| 5 `start_login` | 4 | sp-standard | ~160 |
 | 6 `finish_login` | 5 | sp-architect | ~285 |
 | 7 The fake `claude` | 6 | sp-mechanical | 0 (test support) |
 | 8 The command | 7 | sp-standard | ~185 |
@@ -306,7 +325,7 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | Purge | 9 `a_full_purge_cleans_up_login_directories_and_refuses_while_one_runs`, `a_login_started_between_the_plan_and_the_purge_refuses_it` |
 | Leftovers | 9 `leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor` |
 | Cancel | 8 `a_signal_during_the_child_cleans_up_and_exits_with_its_code`; 4 `a_cleanup_after_a_signal_still_runs` |
-| Texts | 10 `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message`, `a_missing_credential_s_remedy_follows_the_account_kind` |
+| Texts | 10 `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message`, `a_printed_remedy_repairs_the_account_it_names`, `the_printed_login_remedy_renews_that_account` |
 | Compat, `auth-login-env` / end to end | increment 2 (S§7); S§1.3's Linux probe is Task 12, by hand |
 
 ### Task 1: Provider side
@@ -732,7 +751,8 @@ first, then `record`, `lock` and the directory.
     and no directory exists at the NFC spelling.
   - `the_launcher_passes_each_word_unchanged_and_the_url_last`: `BrowserCommand { program:
     recorder, args: ["a b", "it's", "\"q\"", "$HOME", "*"] }`, where `recorder` writes `"$@"`
-    NUL-separated to a file. `/bin/sh <open-url> 'https://x/y?a=1&b=2'` records exactly
+    NUL-separated to a file. `/bin/sh <open-url> 'https://x/y?a=1&b=2'`, run with `env_clear()`
+    and `PATH=/usr/bin:/bin` only, records exactly
     `["a b","it's","\"q\"","$HOME","*","https://x/y?a=1&b=2"]`; the mode is 0700; the text starts
     `#!/bin/sh\nexec '`. On Linux (`#[cfg(target_os = "linux")]` case), the same with the
     recorder in a directory named `r` + byte `0xff` (and `'`): it runs, and records the same.
@@ -800,6 +820,12 @@ first, then `record`, `lock` and the directory.
   new `id`, `:644`); `error.rs` (three variants, kinds, pinned rows; `NeedsConfirmation` `:76`
   gains `id: AccountId`, the occupant's, and its pinned row `:842` one); `crates/tagteam/src/
   app/commands/accounts.rs:368` matches it with `..`.
+- Modify: `crates/tagteam-engine/src/switch/support.rs`: `impl Engine { pub(crate) fn
+  relogin_command(&self, p: &dyn Provider, row: &AccountRow) -> String }`, the one writer of a
+  new-login remedy (Rulings, "A new login's remedy"): `tagteam login {position}{flag}` when
+  `p.kind_traits(&row.kind).refreshable`, else `tagteam add-token --email
+  {row.display_email()}{flag}`, `{flag}` being `self.provider_flag(&row.provider)`; and
+  `import.rs`: `provider_flag` (`:366`) becomes `pub(crate)`.
 - Modify: `crates/tagteam-engine/tests/common/mod.rs`: `Fx::login_ready()` and
   `login_ready_on(Platform)` (`Fx::with` `:300` with `PATH=<root>/bin` in `env.vars` and an
   executable `<root>/bin/claude` that no engine test runs); `Fx::login_request()` (Claude Code,
@@ -851,12 +877,12 @@ first, then `record`, `lock` and the directory.
   }
   impl Engine { pub fn start_login(&self, req: &LoginRequest) -> Result<LoginStarted, EngineError>; }
   // EngineError:
-  /// kind `login-unsupported`: "{app} has no login tagteam can run; log in with it, then run `tagteam add`"
-  LoginUnsupported { app: &'static str },
+  /// kind `login-unsupported`: "{app} has no login tagteam can run; log in with it, then run `tagteam add{flag}`", `flag` the provider's `provider_flag`
+  LoginUnsupported { app: &'static str, flag: String },
   /// kind `vault-unwritable`: "the vault cannot be written in this session (the Keychain refused a write of {label}'s item, position {position}), so a new login could not be stored; run tagteam from the desktop login session, then retry"
   VaultUnwritable { position: u32, label: String },
-  /// kind `api-key-account`: "position {position} is an API-key account, which has no login to renew; store a new key with `tagteam add-token`"
-  ApiKeyLogin { position: u32 },
+  /// kind `api-key-account`: "position {position} is an API-key account, which has no login to renew; store a new key with `{run}`", `run` being `relogin_command` for the row
+  ApiKeyLogin { position: u32, run: String },
   // and, changed, its text as it is:
   NeedsConfirmation { position: u32, occupant: String, id: AccountId },
   ```
@@ -893,8 +919,11 @@ first, then `record`, `lock` and the directory.
     `crashed_switch(&fx, &b, &a)` and a live credential neither holds. `start_login` is kind
     `interrupted-switch`; `login_root` does not exist; the vaults are unchanged.
   - `start_login_refuses_before_anything_exists`: for each case the kind, and no `login_root`:
-    FakeAgent `without_login` (`FakeFx::with_fake`) `login-unsupported`; an `add-token` API-key
-    account `api-key-account`, and so is an OAuth account with a landed replacement to an API key
+    FakeAgent `without_login` (`FakeFx::with_fake`) `login-unsupported`, its text ending
+    ``then run `tagteam add --provider fake-agent` ``; an `add-token` API-key account k
+    (`k@x.co`) `api-key-account`, its text naming `tagteam add-token --email k@x.co`, and
+    `fx.engine.add_token` with that email and a fresh key then gives `created == false` and k's
+    id (the remedy repairs k); and so is an OAuth account with a landed replacement to an API key
     that only `lock_account` installs (`fx.begin_replacement_with(&a, key,
     &Fx::oauth_account("a@x.co"), "api_key", false)` before `start_login`, `key` being the vault
     bytes `add_token` stores for `API_KEY`); `--email nope` `invalid-input`; `--position 1` over
@@ -906,9 +935,9 @@ first, then `record`, `lock` and the directory.
     created; `Replace::Account(a)` then starts.
   - `start_login_sets_up_the_login_command`: for a with `browsers."a@x.co" = ["/bin/sh"]`:
     `spec.program == <root>/bin/claude`; `spec.args == cc.login_args(Some("a@x.co"))`; `set`
-    holds `CLAUDE_CONFIG_DIR` = the record's spelling and `BROWSER` = the launcher; `remove` holds
-    `ANTHROPIC_API_KEY` and `CLAUDE_SECURESTORAGE_CONFIG_DIR`; the mutation lock and a's lock are
-    free while `LoginStarted` lives.
+    holds `CLAUDE_CONFIG_DIR` = the record's spelling and `BROWSER` = the launcher; `remove`
+    equals `fx.cc.session_env(spelling).remove`, the provider's own scrub list; the mutation lock
+    and a's lock are free while `LoginStarted` lives.
 - [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --test login`.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: Run Step 2's command, `cargo test -p tagteam-engine --locked --test add` and
@@ -941,8 +970,7 @@ first, then `record`, `lock` and the directory.
   pub fn delete_account_restoring(&self, id: &AccountId, provider: &ProviderId,
       prev: Option<&Activation>) -> Result<(), StoreError>;
   ```
-- Modify: `crates/tagteam-engine/src/import.rs`: `provider_flag` (`:366`) becomes `pub(crate)`;
-  `import_over`'s two warning texts (`:273-288`) move into `pub(crate)` helpers both commands call:
+- Modify: `crates/tagteam-engine/src/import.rs`: `import_over`'s two warning texts (`:273-288`) move into `pub(crate)` helpers both commands call:
   `fn live_keeps_old_login(&self, p: &dyn Provider, account: &AccountRow) -> String` and
   `fn session_keeps_login(position: u32, owner: &SessionOwner, newer: &str) -> String`
   (`import` passes "the imported one", `login` "the new one"). Import's text is unchanged.
@@ -960,7 +988,8 @@ first, then `record`, `lock` and the directory.
 - Test: `crates/tagteam-engine/tests/login.rs`.
 
 **Interfaces:**
-- Consumes: `LoginStarted`, `Expected`, `NeedsConfirmation`'s `id` (Task 5); `HeldDir::verify`
+- Consumes: `LoginStarted`, `Expected`, `NeedsConfirmation`'s `id`, `relogin_command` for
+  `ApiKeyLogin`'s `run` (Task 5); `HeldDir::verify`
   (Task 3); `clean_up_login_dir`, `LoginEnd` (Task 4); `Engine::fail_at` (`engine.rs:759`).
 - Produces:
   ```rust
@@ -1184,7 +1213,8 @@ first, then `record`, `lock` and the directory.
 
 - [ ] **Step 1: Write the failing test** (`login_cli.rs`):
   `the_fake_claude_logs_in_where_claude_code_would`. It runs `<bin>/claude auth login --claudeai
-  --email a@x.co` with `CLAUDE_CONFIG_DIR=<dir>`, `TAGTEAM_TEST_PLATFORM=macos`,
+  --email a@x.co` from a `Command` that calls `env_clear()` first (Global Constraints), then sets
+  `HOME`, `PATH=/usr/bin:/bin`, `CLAUDE_CONFIG_DIR=<dir>`, `TAGTEAM_TEST_PLATFORM=macos`,
   `TAGTEAM_TEST_KEYCHAIN_DIR`, `USER=tester`, `BROWSER=<recorder>`, `BROWSER_OUT`, and
   `FAKE_CLAUDE_OUT`. Then:
   - `ClaudeCode::new(Arc::new(FileKeychain::new(kc)), Platform::MacOs)` reads
@@ -1279,10 +1309,13 @@ first, then `record`, `lock` and the directory.
       byte-identical before and after both;
     - run once more through `/bin/sh -c 'exec "$0" login 2 2>&1' <tagteam>` (one stream): the
       "Logged in" line comes before the `warning:` line.
-  - `the_child_runs_auth_login_for_the_stored_email_in_a_login_home`: with `ANTHROPIC_API_KEY`,
-    `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` set for tagteam, `login 1`'s
-    call has args `auth login --claudeai --email a@x.co`, a `CLAUDE_CONFIG_DIR` under the
-    canonical `<data_dir>/login/`, and none of the three variables.
+  - `the_child_runs_auth_login_for_the_stored_email_in_a_login_home`: the names to scrub are
+    taken from the provider, not copied: `ClaudeCode::new(..).session_env("/unused").remove`
+    (`CC_SCRUB` and the descriptors present, `tagteam-cc/src/session.rs:390-446`), plus
+    `CLAUDE_CODE_TEST_FILE_DESCRIPTOR`. Each is set for tagteam (through `cmd(root)`) to a
+    fixture value. `login 1`'s call has args `auth login --claudeai --email a@x.co`, a
+    `CLAUDE_CONFIG_DIR` under the canonical `<data_dir>/login/`, and none of those names in its
+    recorded environment.
   - `login_without_an_account_stores_whichever_account_the_browser_logs_in_as`:
     - `login --email c@x.co` is "Added c@x.co at position 3.";
     - `login --alias dee` as `d@x.co` stores alias `dee`;
@@ -1426,30 +1459,45 @@ first, then `record`, `lock` and the directory.
 
 **Files:**
 - Modify, in `crates/tagteam-engine/src/`:
-  - `switch/support.rs`, beside `needs_relogin` (`:281`): `pub(crate) fn relogin_args(p: &dyn
-    Provider, row: &AccountRow) -> String`, "login {position}" when
-    `p.kind_traits(&row.kind).refreshable`, else "add-token" (Rulings, "A new login's remedy
-    follows the account's kind"). Below, `{run}` is `tagteam {relogin_args}`;
+  - `switch/support.rs`: Task 5's `Engine::relogin_command(p, row)`, which writes `tagteam
+    login {position}{flag}` for a refreshable kind and `tagteam add-token --email
+    {row.display_email()}{flag}` otherwise, `{flag}` the provider's `provider_flag`. Below,
+    `{run}` is its result. `needs_relogin` (`:281-287`) and `profile_conflict` (`:311`) become
+    `Engine` methods taking `p` and calling it; their callers `switch/transact.rs:174`,
+    `switch/freshen.rs:193`, `:285`, `:292`, `launch.rs:379` and `launch.rs:403`, `:610`,
+    `switch/transact.rs:250`, `switch/freshen.rs:276` call them on `self`;
   - `error.rs`: `NeedsRelogin` (`:85-92`) replaces `launch` with `run: String` and reads
     "{label} (position {position}) needs a new login: its stored refresh token can no longer be
     used; run `{run}`"; `ProfileConflict` (`:180-183`) gains `run: String` and ends "; run
-    `{run}` to resolve it"; the pinned test `:852-858`. Their builders: `needs_relogin`
-    (`switch/support.rs:281-287`), `active.rs:501-505`, and `profile_conflict` (`:311`), which
-    takes `p` (its callers `launch.rs:403`, `:610`, `switch/transact.rs:250`,
-    `switch/freshen.rs:276`);
+    `{run}` to resolve it"; the pinned test `:852-858`; `active.rs:501-505` builds
+    `NeedsRelogin` through `self.needs_relogin`;
   - `bootstrap.rs:178` and `switch/plan.rs:134`: "…has no stored credential; run `{run}`";
-    `provenance.rs:200` (a log line): "until `{run}` replaces the login";
-  - doctor fixes, each `{cmd}` being `command(engine, &id, &relogin_args(p, row))`:
-    `doctor/accounts.rs:241`, `:260` "`{cmd}` logs it in again"; `doctor/profiles.rs:334`
-    "`{cmd}`: an explicit replacement settles it"; `doctor/sessions.rs:55` "if account {n}'s
-    login then stops working, run `{cmd}`".
+    `provenance.rs:200` (a log line, so no email): "until an explicit replacement (`tagteam
+    login`, or `tagteam add-token` for a token) replaces the login";
+  - doctor fixes, each `{run}` being `self.engine.relogin_command(p, row)`, in place of
+    `command(..)`: `doctor/accounts.rs:241`, `:260` "`{run}` logs it in again";
+    `doctor/profiles.rs:334` "`{run}`: an explicit replacement settles it";
+    `doctor/sessions.rs:55` "if account {n}'s login then stops working, run `{run}`".
 - Modify: `crates/tagteam/src/render.rs:317-319`: "No accounts yet. Log one in with `tagteam
   login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `{launch}`
   holds now.\n".
-- Test: `tests/switch.rs`: `a_missing_credential_s_remedy_follows_the_account_kind`: `switch N`
-  to an account whose vault entry was deleted (kind `relogin-required`) names `tagteam
-  login N` for an OAuth account, and `tagteam add-token` for an API-key account and for a
-  setup-token account (both stored by `fx.engine.add_token`).
+- Test: `tests/switch.rs`: `a_printed_remedy_repairs_the_account_it_names`, in a `FakeFx`
+  (claude-code the default, fake-agent the other) holding, each with its vault entry deleted:
+  a claude-code OAuth account a and a fake-agent account f (`FakeFx::fake_add`, `common/mod.rs:
+  1418`, a refreshable `fa_token`), both at position 1; a claude-code API-key account k and
+  setup-token account s (`fx.engine.add_token` with emails). For each,
+  `switch` to it is kind `relogin-required`, and the backticked command in its text is run as
+  the CLI would run it:
+  - `tagteam login N [--provider P]`: `engine.resolve("N", P)` is that account's id (for f,
+    without `--provider fake-agent` it would be a);
+  - `tagteam add-token --email E [--provider P]`: `engine.add_token` with that provider and
+    email and a fresh token of the same kind is `created == false` with that account's id, the
+    account count unchanged, and its vault holding the fresh token.
+- Test: `crates/tagteam/tests/login_cli.rs`: `the_printed_login_remedy_renews_that_account`: a's
+  vault entry deleted, `switch 1` fails; the words of the command its error names, run as they
+  are through the binary with the fake `claude` logging in as `a@x.co`, succeed, and `list
+  --json` shows a's id at position 1 with no row added and a's vault holding the fake's
+  refresh token.
 - Test (update what pins the old texts): engine `tests/launch.rs:1586`, `:1631`, `:1975`, `:1981`;
   `tests/freshen.rs:118`; the doctor tests whose fixes pin `add --position`; `render.rs`'s tests
   `:939`, `:950`; `crates/tagteam/tests/cli.rs:451`, `tui_cli.rs:124`, `app.rs:354`, `:358`.
@@ -1459,8 +1507,8 @@ first, then `record`, `lock` and the directory.
   (`cli.rs:448`), whose `MESSAGE` now ends "run `tagteam login 1`".
 - [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --test launch
   --test freshen --test doctor --test switch --lib`; `cargo test -p tagteam --locked --features
-  test-support --test cli --test tui_cli --test app` (unsandboxed); `cargo test -p tagteam --locked
-  --features test-support --lib render`.
+  test-support --test cli --test tui_cli --test app --test login_cli` (unsandboxed); `cargo
+  test -p tagteam --locked --features test-support --lib render`.
 - [ ] **Step 3: Change the texts.** Then this command, run in the checkout, prints exactly the
   allow-list below, a count per file, so a missed remedy shows as a file or a count that is not
   on it:
