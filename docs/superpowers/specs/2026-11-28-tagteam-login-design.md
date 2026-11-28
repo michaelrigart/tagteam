@@ -2,15 +2,17 @@
 
 **Status:** Approved
 **Date:** 2026-11-28
-**Size:** about 950 lines of non-test code, in two increments (§7). The estimate rests on the
-files in §8 and on two comparable changes: `import`'s replacement path (about 300 lines in
-`import.rs`) and the config-mappings read (about 250 lines in `settings.rs` and `mappings.rs`).
+**Size:** about 2,000 lines of non-test code, in three increments (§7). The estimate rests on
+the task sizes of increment 1's plan
+([`2026-11-28-tagteam-login.md`](../plans/2026-11-28-tagteam-login.md)). The estimate at
+sign-off was 950 lines in two increments; planning against the code, and the cleanup and
+recheck rules the plan review added, roughly doubled it (§7).
 **Scope:**
 - A new command, `tagteam login`, that logs one account in through Claude Code's own browser
   login, in isolation, and stores the result in the vault.
 - A browser command per account in `config.toml`.
 - The texts that today say "log in with `claude`, then run `tagteam add`".
-- A key in the TUI's Accounts screen (second increment).
+- A key in the TUI's Accounts screen (third increment).
 
 **Builds on:** the core spec,
 [`2026-09-26-tagteam-core-cli-design.md`](2026-09-26-tagteam-core-cli-design.md), cited as
@@ -70,9 +72,11 @@ chose this over year-long setup tokens, whose only scope is `user:inference`.
 - **Logout is local.** Nothing in the binary revokes a login at the server.
 - **Linux is not yet verified.** The opener in the macOS build reads `BROWSER` before it
   falls back to the platform's own opener, and nothing in it is specific to macOS, but the
-  Linux build has not been run. The `auth-login-env` compat check (§4) is run once on Linux,
-  in the Docker setup CONTRIBUTING describes, before increment 1 merges. If Linux ignores
-  `BROWSER`, the line stops and reports it.
+  Linux build has not been run. Before increment 1 merges, the probe of 2026-11-28 is repeated
+  by hand on Linux, in the Docker setup CONTRIBUTING describes: `claude auth login` with a
+  scratch `CLAUDE_CONFIG_DIR` and `BROWSER` set to a recorder. If Linux ignores `BROWSER`, the
+  line stops and reports it. The `auth-login-env` compat check (§4, increment 2) then repeats
+  it on both platforms.
 
 ### 1.4 Why logins expire (finding)
 
@@ -373,7 +377,7 @@ already holds.
 The TUI's texts ("press A here" in `words.rs`, and `tagteam-tui/src/view.rs:585`) change with
 its key (§3.10).
 
-### 3.10 The TUI (second increment)
+### 3.10 The TUI (third increment)
 
 - A key on the Accounts screen logs in the selected account: a new `Action::Login(AccountRef)`
   that needs the terminal, so the TUI suspends, runs §3.3 to §3.7 on the real terminal, and
@@ -457,14 +461,13 @@ No test touches a real account, the login keychain or the real Claude Code home.
   `lock` is left; `doctor` reports them.
 - **Cancel:** a signal during the child cleans up and exits with the signal's code.
 - **Texts:** the relogin messages name `tagteam login`.
-- **TUI (second increment):** the key runs the action in the foreground; the remedy and the
+- **TUI (third increment):** the key runs the action in the foreground; the remedy and the
   help overlay name it.
 - **Compat, against the real Claude Code:** a new check, `auth-login-env`, needs no account. It
   runs `claude auth login` with a scratch `CLAUDE_CONFIG_DIR` and `BROWSER` set to a recorder,
   and passes when the recorder got exactly one argument, an `https` URL whose `redirect_uri` is
   on `localhost`, before a deadline. It then stops the child and checks that neither the
-  scratch Keychain item nor the live store changed. It is run on macOS and, once before
-  increment 1 merges, on Linux (§1.3).
+  scratch Keychain item nor the live store changed. It is run on macOS and on Linux (§1.3).
 - **Compat, end to end:** `cargo xtask compat login` logs the test account in with
   `tagteam login` in place of `/login` plus `tagteam add`, so every renewal of the test login
   exercises the real flow.
@@ -506,8 +509,17 @@ No test touches a real account, the login keychain or the real Claude Code home.
 
 | # | Name | Delivers | Estimate | Why main works with it alone |
 |---|---|---|---|---|
-| 1 | `login` command | §3.1 to §3.9, their tests, both compat changes, the records | about 750 lines | The command is complete; the TUI still offers `A` and its remedy still describes a path that works. |
-| 2 | TUI key | §3.10 and its tests | about 200 lines | It only adds a key that calls increment 1. |
+| 1 | `login` command | §3.1 to §3.9 with purge and doctor, their tests, the hand-run Linux probe (§1.3), the records | about 1,600 lines | The command is complete; the TUI still offers `A` and its remedy still describes a path that works. |
+| 2 | Compat | both compat changes of §4 (`auth-login-env`, and `compat login` through `tagteam login`) | about 225 lines | It changes only the compat tooling. |
+| 3 | TUI key | §3.10 and its tests | about 200 lines | It only adds a key that calls increment 1. |
+
+*Changed on 2026-11-28, after sign-off:* the plan for the first increment came to about 1,800
+lines against 750, close to the 2,000-line ceiling, so the compat work became an increment of
+its own and the estimates were raised. Purge stays with the command, so the default branch
+never has a full purge that misses a login directory. Michael had not answered the size
+question when the review was ready to continue; the split was taken under his rule of
+2026-10-22 for calls that stay inside the spec's goals and are easy to reverse, and it is his
+to overturn.
 
 ## 8. Left to the builder
 
