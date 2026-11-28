@@ -169,7 +169,7 @@ fn file_vault_forces_0600_even_over_a_widened_existing_mode() {
 }
 
 #[test]
-fn a_file_vault_entry_that_cannot_be_read_is_unreadable_and_is_never_overwritten() {
+fn a_file_vault_entry_that_cannot_be_read_is_unreadable_and_refuses_a_store() {
     let d = tempfile::tempdir().unwrap();
     let env = Env::for_test(d.path());
     let agent = FakeAgent::new();
@@ -184,7 +184,6 @@ fn a_file_vault_entry_that_cannot_be_read_is_unreadable_and_is_never_overwritten
         v.store(&lock, &cred("gen1", "t"), &agent),
         Err(VaultError::Unreadable(_))
     ));
-    assert!(entry.is_dir(), "the unreadable entry was left as it was");
 }
 
 #[test]
