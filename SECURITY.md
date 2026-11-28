@@ -77,25 +77,6 @@ and 14).
   keeps it: tagteam writes `sessions/<id>/.credentials.json` with mode 0600, and on macOS
   Claude Code moves it into its own Keychain item, `Claude Code-credentials-<hash>`, on its
   first credential write.
-- **`tagteam login`** runs Claude Code's own browser login in a throwaway config directory,
-  `login/<random>/` under the data directory, with mode 0700, and stores the result in the
-  vault.
-  - During a login the credential exists in three places: Claude Code's store for that
-    directory (briefly), tagteam's memory, and the vault. On every path (success, refusal,
-    failure or cancel) tagteam deletes the Keychain items recorded for the directory, the
-    credential file inside it and the directory, even when the vault write fails; a login lost
-    that way costs one more login, and no credential is left outside the vault. A cleanup that
-    fails keeps the directory and is retried by the next `login`, and `doctor` reports it.
-  - The browser launcher in that directory has mode 0700 and holds only the configured command,
-    no secret.
-  - The browser command runs as you, from your own `config.toml`, like a shell alias, and
-    without a shell: nothing in it is expanded.
-  - The login URL carries a PKCE challenge and a state, never a token. tagteam passes it to the
-    browser command and neither stores nor logs it, nor a pasted code; Claude Code prints the
-    URL on the terminal.
-  - tagteam contacts no new host: Claude Code does the login.
-  - The session environment of `tagteam run` applies, so an inherited token or OAuth override
-    cannot redirect the login.
 - **Files that hold secrets** are created with mode 0600 at creation time (exclusive create,
   write, rename) and are not changed afterwards. tagteam's directories are created with mode
   0700. `rescue/` (a refreshed token, written before its vault write and kept if that write fails)

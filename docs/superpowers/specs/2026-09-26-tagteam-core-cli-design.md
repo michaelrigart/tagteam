@@ -623,8 +623,7 @@ only.
   capture, and active-token adoption) never takes a live store that is stale-marked (§12.5).
 - **Pending replacements first.** Every holder of an account lock first reconciles a pending
   explicit replacement for that account (§12.5), before it refreshes, captures, bootstraps or
-  activates anything. Only the explicit commands `add`, `add-token`, `import` and `login`
-  replace a login wholesale. *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
+  activates anything. Only the explicit commands `add`, `add-token` and `import` replace a login wholesale.
 - **Pending rescues before activation.** Anything that activates an account's vault
   generation, whether a switch in either branch or a profile bootstrap, first settles that
   account's `rescue/` entries under its account lock. A rescue has consumed the vault's
@@ -757,13 +756,6 @@ price table is reported, like an unknown key anywhere else.
 forgivingly like the price tables and are not registry keys: `config set` refuses them, and
 `map` and `unmap` edit them. `config list` and `doctor` do not report a key under the table as
 unknown. *(Amended by the [config-mappings spec](2026-11-11-tagteam-config-mappings-design.md).)*
-
-**Login browsers.** `[provider.<id>.login]` holds `browser`, the command `login` opens the login
-URL with, and a `browsers` table of such commands keyed by an account's alias or email. They
-are read forgivingly like `mappings`: a malformed entry is warned about and stops only a login
-it would apply to. They are not registry keys: `config list`, `get` and `set` neither show nor
-change them, and the unknown-key check treats every key under `provider.<id>.login` as known.
-*(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.2.)*
 
 **Commands.**
 - **`config list [--provider P]`** shows every key with its effective value for the provider
@@ -967,8 +959,7 @@ simply succeeds.
   `relogin_required`.
 - **Clearing a quarantine.**
   - Any vault write that changes the fingerprint clears it; no special clear path exists.
-  - `add`, `add-token`, `import` and `login` clear it explicitly. `login N` clears a
-    quarantine. *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
+  - `add`, `add-token` and `import` clear it explicitly.
   - A plain `import` may replace a quarantined account without `--force`.
   - Every clear records one `unquarantine` event, whichever path clears it, the switch's
     outgoing capture included. Its reason is `account-replaced` when the account's
@@ -1028,10 +1019,9 @@ Refreshing from a degraded read is never allowed.
 
 `GET /api/oauth/profile` (Appendix A.5) resolves who owns a live access token. It is:
 
-- **advisory only**, except for `login`: a failure never blocks an operation and never raises
-  an error. It resolves to no answer and is logged at DEBUG. *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
-- **never called while holding a lock**, except that `login` asks while holding only its login
-  directory's `lock` (§10.6), never the mutation guard or an account lock
+- **advisory only**: a failure never blocks an operation and never raises an error. It
+  resolves to no answer and is logged at DEBUG
+- **never called while holding a lock**
 - **resolved** only when `account.uuid` is a non-empty string
 - **asked only where the answer can change the outcome:**
   - by `switch`, when the live credential is not the outgoing account's vault generation (§9.4)
@@ -1039,8 +1029,6 @@ Refreshing from a degraded read is never allowed.
   - by `add`, for an OAuth login (§10.1)
   - by recovery, when fingerprints alone cannot decide a row or settle an entry it clears (§9.6)
   - by the active-token refresh, when the live access token is still valid (§7.5)
-  - by `login`, for the login it has just read (§10.6): the one caller for which no answer
-    refuses the operation (`login-unverified`). *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
 - **asked at most once per process for a given credential**, keyed by a hash of its exact
   bytes. A new access token under the same refresh token is a different credential, so a
   provider's skip for one access token never answers for another
@@ -1765,7 +1753,7 @@ home only to finish an interrupted switch, as every command that takes `Mutation
 2. The summary and confirmation, before any lock is taken, so none is held while the user
    reads: the accounts by position and label, their profiles, orphaned profiles (step 6),
    pending rescues (refreshed tokens not yet in the vault), displaced credentials, and for a
-   full purge the login directories (below), the store and the log.
+   full purge the store and the log.
    Purge asks on a terminal. Without one, or with `--json`, it requires `--yes`, and otherwise
    fails with `needs-confirmation`.
 3. Each affected provider's engine lock (§11.1), tried and held to the end, so no auto-switch
@@ -1787,11 +1775,7 @@ home only to finish an interrupted switch, as every command that takes `Mutation
      counts as affected when its marker names the provider being purged, or cannot be read,
      or the purge is full;
    - a set of affected accounts that differs from the one confirmed, because another command
-     added or removed one in between, asking to run purge again;
-   - in a full purge, a `login` that is running (a login directory whose `lock` is held),
-     naming it, with the kind `login-running`. A `login` creates its directory under the guard,
-     so purge sees every one.
-     *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.7.)*
+     added or removed one in between, asking to run purge again.
 7. The accounts, one at a time, each under its account lock, re-checking that it is not
    session-owned, exactly as `remove` deletes one (§10.3), vault first. In a full purge a
    `rescue` path that cannot be listed (§6.3) does not stop it: the accounts' rescue step is
@@ -1835,10 +1819,6 @@ budget (§8.6) does not reset.
   then a `VACUUM`, which rewrites the pages that rows deleted or updated earlier left behind,
   then a WAL checkpoint that truncates the WAL, so no deleted row survives in either file. The store file itself stays, with its schema, so a process that opened it before the
   purge goes on with a valid, empty store rather than a deleted file;
-- `login/`: every directory under it, cleaned up as `login` cleans up (§10.6): the Keychain
-  items its `record` names, the credential file inside its `home`, then the directory. A
-  directory that fails a check is left and reported.
-  *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.7.)*
 - the log and its rotations (§14.2).
 
 It keeps `config.toml`, which the user writes, and the lock files, which hold no data:
@@ -1848,50 +1828,7 @@ endpoint's own limit and the 429 backoff (§8.5) still apply.
 
 **Result.** Purge reports what it deleted and anything it could not, and exits 1 if anything
 could not be deleted. JSON: `{schemaVersion, ok, provider, accounts: [{number, id, email}],
-displaced, rescues, logins, storeEmptied, failures: [{what, message}]}`. `logins` counts the
-login directories a full purge cleaned up.
-*(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.7.)*
-
-### 10.6 `login [ACCOUNT] [--email E] [--alias A] [--position N] [--yes]`
-
-Logs one account in through the provider's own browser login, in a throwaway config home, and
-stores the result in the vault. It never writes the provider's live login and never switches:
-`switch` activates the account afterwards. The full design is the
-[login spec](2026-11-28-tagteam-login-design.md); in brief:
-
-- **Arguments (§3.1).** With `ACCOUNT` (a position, alias or exact email) it replaces that
-  account's login, which must be for that account, and refuses `--email`, `--alias`,
-  `--position` and `--yes`. Without it, it stores whichever account the browser logs in as, as
-  `add` stores a live login: a new account is created, one already stored is replaced in place.
-  With `--email`, the login must be for that address. It is refused inside a run shell and for
-  an API-key account, and it settles an interrupted switch first, as `add` does.
-- **Browser command (§3.2).** The command from `[provider.<id>.login]` (§6.4) that applies to
-  the account, run without a shell with the login URL as its last argument. With none, the
-  provider opens the default browser. A malformed entry, two conflicting entries or a program
-  that is not found refuses the login before anything starts.
-- **The login (§3.3).** Before the browser opens it finds the provider's launch command and, for
-  an existing account, probes the vault with a write of the account's own bytes
-  (`vault-unwritable`). It then creates `<data_dir>/login/<random>/` (0700), holding `home/`
-  (the config home), a `lock`, a `record` of the Keychain items the home will own, and the
-  launcher. The provider's login command runs in the foreground with the terminal, in the
-  provider's session environment (§12.1), holding only that directory's `lock`: never the
-  mutation guard or an account lock. A child that fails stores nothing (`login-failed`).
-- **Storing (§3.4, §3.5).** The identity and credential are read from `home/`, and the profile
-  oracle must affirm that they belong together (§7.6); no answer is `login-unverified`. A login
-  for another account is `login-mismatch`. The locks are then taken in `add`'s order, and the
-  login is stored as an explicit replacement (§12.5) with `from_live: false`, clearing a
-  quarantine (§7.4). A live identity that cannot be read refuses the write. A `login` event is
-  recorded.
-- **The live login (§3.6).** What it says at the end follows the live identity read under the
-  locks: a warning that the provider keeps its old login until `switch N --force`, a note that
-  `switch N` starts using the account, or `import`'s warning for an account a session owns.
-- **Cleanup (§3.7).** On every path the recorded Keychain items, the credential file inside
-  `home/` and the directory are removed, in that order. A failure keeps the directory and exits
-  with `login-cleanup-failed`. Every `login` sweeps the leftovers of a killed one whose `lock`
-  is free; `doctor` reports them (§13.6).
-- **Output (§3.8).** `--json` prints `add`'s object. The error kinds are `login-failed`,
-  `login-mismatch`, `login-unverified`, `login-unsupported`, `login-cleanup-failed` and
-  `vault-unwritable`. *(Added by the [login spec](2026-11-28-tagteam-login-design.md).)*
+displaced, rescues, storeEmptied, failures: [{what, message}]}`.
 
 ## 11. Auto-switch
 
@@ -2564,8 +2501,8 @@ never by expiry, because a rotated token need not expire later than the one it r
 | P ≠ V, P ≠ S, V ≠ S, stale-marked | Both moved, and the vault's move was an explicit replacement | The replacement wins: never captured; the next launch displaces P and re-bootstraps |
 | P ≠ V, P ≠ S, V ≠ S, not stale-marked | Both moved, in an unknown order | **Conflict.** Nothing is captured, refreshed or overwritten for the account: the gate returns `Conflict`, `run` and `switch` refuse, and `doctor` fails the check. An explicit replacement resolves it |
 
-**Explicit replacements are recoverable.** `add` over an existing account, `add-token`, `import`
-and `login` hold the account lock throughout, and:
+**Explicit replacements are recoverable.** `add` over an existing account, `add-token` and
+`import` hold the account lock throughout, and:
 1. in one store transaction, increment `login_epoch` and set `replacing_fp` to the new
    credential's fingerprint, with `replacing_meta` holding that login's metadata (identity,
    kind, expiry, and whether it was taken from the live login, as `add` takes it). When the
@@ -2591,14 +2528,6 @@ throughout, and reconciles before doing anything else:
 
 A running profile is never touched: it is simply stale-marked, and is re-bootstrapped at its
 next quiescent launch, which writes the new epoch and seed.
-
-`login` is an explicit replacement. It shares `import`'s session-owner warning: whatever runs in
-a session profile that owns the account keeps its login until it exits. What it says about
-switching follows the live identity, read under the locks, not `active_accounts` (§10.6): the
-warning to use `switch <N> --force` only when the live identity names the account. A new
-account the live identity names records the same evidence as a replacement does, so the live
-store is stale-marked until the user switches to it.
-*(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.4 and §3.6.)*
 
 **The default home's activation epoch.** The live store is held to the same rule. An `import`
 or `add-token` that replaces the live account's login writes the vault only; CC keeps the old

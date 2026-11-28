@@ -9,24 +9,6 @@ with the one before, so any release may contain breaking changes. Each section s
 
 ### Added
 
-- `tagteam login [ACCOUNT] [--email E] [--alias A] [--position N] [--yes]` logs an account in
-  through Claude Code's own browser login, in a throwaway config home under `login/` in the
-  data directory, and stores the result in the vault. It never touches Claude Code's live
-  login and never switches: `tagteam switch` activates. With an account it replaces that
-  account's login, which must be for that account, and clears its quarantine; without one it
-  stores whichever account the browser logs in as. The directory and its credential are removed
-  on every path, and a later `login` sweeps the leftovers of a killed one. `--json` prints
-  `add`'s object.
-- `[provider.<id>.login]` in `config.toml`: `browser`, and a `browsers` table keyed by an
-  account's alias or email, hold the command `login` opens the URL with, one per browser
-  profile. They are read forgivingly and are not registry keys.
-- The error kinds `login-failed`, `login-mismatch`, `login-unverified`, `login-unsupported`,
-  `login-cleanup-failed`, `vault-unwritable` and `login-running`, and the event kind `login`.
-- `tagteam doctor` runs the checks `login.browser`, a warning for a malformed browser entry or
-  a program that is not found, and `login.leftover`, a warning for a login directory a killed
-  `login` left.
-- A full `tagteam purge` cleans up the login directories, lists them in its confirmation,
-  refuses while a `login` runs, and its `--json` result gains `logins`, a count.
 - `keychain.file_fallback`, default `true`, global only, under `[keychain]` in `config.toml`.
   Set to `false`, a macOS write of Claude Code's login or API key that the Keychain refuses
   fails with the error kind `keychain-fallback-refused` instead of storing the secret in
@@ -42,9 +24,6 @@ with the one before, so any release may contain breaking changes. Each section s
 
 ### Changed
 
-- Every message that told you to log in with `claude` and run `tagteam add` for a new login now
-  says to run `tagteam login N`, and "No accounts yet" offers `tagteam login` and then
-  `tagteam switch`, keeping `tagteam add` for a login Claude Code already holds.
 - `tagteam run` now also removes `CLAUDE_CODE_RUNNER_MODEL_SOCKET`, the path of a self-hosted
   runner's model socket (new in Claude Code 2.1.332), from the session's environment, so a session
   cannot run on the runner's model access in place of its account's login. It warns when the
