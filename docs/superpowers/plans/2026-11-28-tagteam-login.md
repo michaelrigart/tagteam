@@ -206,11 +206,12 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   kind not an API key; and the account `prepare` would remove,
   if any, is the approved occupant. A login that replaces its own position's account removes no
   one and needs no approval.
-- **Whether the login was stored** is read, not assumed, and by the notion reconciliation
-  uses: after `commit_login` fails, the row present with no replacement pending and its vault
-  entry of this login's fingerprint mean it was. A vault that holds the same generation with
-  other bytes is then stored for reconciliation too, so the text and the row agree. Every
-  "nothing was stored" text is said only before `commit_login` runs or after that read.
+- **Whether the login was stored** is read from what `commit_login` recorded, not inferred:
+  for an existing row, the `login_epoch` it bumps and keeps only when the replacement lands
+  (read before and after, under the same locks); for a new row, the row itself with the vault
+  entry it wrote. A vault that already held the same generation is never taken for a write,
+  and when reconciliation lands it, the text and the row agree. Every "nothing was stored" is
+  said only before `commit_login` runs or after that reading.
 - **A new row's supersession evidence** is written in one transaction with the row
   (`Store::insert_account_superseding`), which returns the activation it replaced. A vault write
   that fails deletes the row and restores that activation in one transaction. A process killed
@@ -583,9 +584,24 @@ first, then `record`, `lock` and the directory.
       /// (cleanup's removal of `home` clears it). Written `verify()` below.
       pub(crate) fn verify(&self, env: &Env) -> bool;
   }
-  /// A cleanup that stopped: the directory and why (a fixed phrase and the failing step's
-  /// error). Each caller says it its own way. Task 4 adds `items`, which its error reads first.
-  pub(crate) struct Unclean { pub(crate) dir: PathBuf, pub(crate) detail: String }
+  /// A cleanup that stopped, as the cleanup recorded it at the step that stopped it: the path,
+  /// why (a fixed phrase and that step's error), whether the directory at `dir` was still this
+  /// login's (`verify` passed), and whether its `home` is still there (until step 5 removes
+  /// it). Task 4 adds `items_left`, which its error reads first. Every message about it is
+  /// built from these fields alone (`Unclean::left`), never from what is found afterwards.
+  pub(crate) struct Unclean { pub(crate) dir: PathBuf, pub(crate) detail: String,
+      pub(crate) dir_ours: bool, pub(crate) home_left: bool }
+  impl Unclean {
+      /// What remains, in words. With `dir_ours`: "it is kept", then each part still there,
+      /// joined (", with its `home`, which may hold the login's credential file" when
+      /// `home_left`; ", with the Keychain items it names (…)" when `items_left` is not empty;
+      /// " (its Keychain items and `home` are gone)" when neither), then ", and the next
+      /// `tagteam login` or `tagteam purge` tries again, saying what stops it". Without: "it is
+      /// no longer this login's directory, so no cleanup reaches its `home`, which may hold the
+      /// login's credential file where the directory went", then "; its Keychain items (…) are
+      /// kept" or "; its Keychain items were deleted".
+      pub(crate) fn left(&self) -> String;
+  }
   pub(crate) enum Taken { Ours(HeldDir), Running, Left(String) }
   impl Engine {
       /// An entry of `login/` as a leftover, under the mutation guard: `inspect_entry`, its lock
@@ -639,10 +655,11 @@ first, then `record`, `lock` and the directory.
      what it is (a link as a link).
   6. `hooks::point("login-credential-gone")`; `verify()`, then unlink `record`, then `lock`,
      then `remove_dir`.
-- The sweep, under its guard: `real_login_root`, then each entry: `Running` is skipped, `Left(why)`
-  and an `Unclean` are a warning, ``"{entry}: a directory `tagteam login` left could not be
-  cleaned up ({why}); it is left as it is"``. A removal logs "removed a directory a login left",
-  and no path.
+- The sweep, under its guard: `real_login_root`, then each entry: `Running` is skipped; `Left(why)`
+  is the warning ``"{entry}: a directory `tagteam login` left could not be cleaned up ({why}); it
+  is left as it is"`` (nothing was touched); an `Unclean` is ``"{entry}: a directory `tagteam
+  login` left could not be cleaned up ({detail}); {left}"``, `left` being `Unclean::left`. A
+  removal logs "removed a directory a login left", and no path.
 
 - [ ] **Step 1: Write the failing tests** (`tests/login_dir.rs`, leftovers made with
   `fx.plant_login`; each test that could block runs its sweep on a thread with a 10 s deadline):
@@ -676,8 +693,9 @@ first, then `record`, `lock` and the directory.
   - `an_interruption_anywhere_is_finished_by_the_next_sweep`. A leftover with no `lock`, `home`
     or `record`, and one with a `lock` and nothing else, are removed (the interrupted set-up with
     a `home` is Task 9's S§4 test). A leftover whose `junk/` subdirectory cannot be removed (mode
-    0500 with a file in it) loses its item and `home` and is left with its `record` and `lock`.
-    Once `junk/` is writable again, the next sweep removes it.
+    0500 with a file in it) loses its item and `home` and is left with its `record` and `lock`;
+    its warning says its Keychain items and `home` are gone. Once `junk/` is writable again, the
+    next sweep removes it.
 - [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --test
   login_dir`.
 - [ ] **Step 3: Implement** the Interfaces.
@@ -706,8 +724,9 @@ first, then `record`, `lock` and the directory.
 - Produces:
   ```rust
   impl LoginRecord { pub(crate) fn write(&self, dir: &Path) -> io::Result<()>; } // 0600
-  // Unclean gains `pub(crate) items: Vec<ItemName>`, the record's items, filled by
-  // `clean_login_dir`; `LoginCleanupFailed` reads it.
+  // Unclean gains `pub(crate) items_left: Vec<ItemName>`: the recorded items while no
+  // `delete_items` has succeeded, none after; filled by `clean_login_dir` at the step that
+  // stops it. `Unclean::left` and `LoginCleanupFailed` read it.
   /// How the login a cleanup follows ended, for its error (Rulings: read, never assumed).
   pub enum LoginEnd { Stored, NotStored(String), MaybeStored(String) }
   pub struct SetUp { pub dir: HeldDir, pub launcher: Option<PathBuf>, pub warnings: Vec<String> }
@@ -725,13 +744,13 @@ first, then `record`, `lock` and the directory.
       pub fn queue_login_names(&self, names: &[&str]);
   }
   // EngineError, kind `login-cleanup-failed`:
-  LoginCleanupFailed { dir: PathBuf, items: Vec<String>, said: String, detail: String },
+  LoginCleanupFailed { dir: PathBuf, said: String, detail: String, left: String },
   ```
-  Text: ``"{said}, but {dir} could not be cleaned up ({detail}); it is kept, with the Keychain
-  items it names ({items}), and the next `tagteam login` or `tagteam purge` tries again, saying
-  what stops it"``. `said` is "the login was
-  stored", "nothing was stored ({why})" or "the login may have been stored ({why})"; with no
-  items, "with its login's credential file".
+  Text: ``"{said}, but {dir} could not be cleaned up ({detail}); {left}"``, `left` being the
+  `Unclean`'s `left()`. `said` is "the login was stored", "nothing was stored ({why})" or "the
+  login may have been stored ({why})", from `LoginEnd`, which records what `finish_login` saw
+  (Task 6). A guard that cannot be taken is an `Unclean` with `dir_ours`, `home_left` and every
+  item left.
 
 - Set-up, under one `acquire_guard(MutationGuard::TIMEOUT)`:
   1. `real_login_root`, creating `login/` 0700 non-recursively when absent (a link or a file
@@ -819,13 +838,14 @@ first, then `record`, `lock` and the directory.
     the directory are gone, and `fx.env.cancel.requested()` is `Some(2)` again.
   - `a_failed_cleanup_keeps_the_directory_and_the_next_sweep_finishes_it`: `set_fail_delete` on
     the item's service; `clean_up_login_dir(dir, LoginEnd::NotStored("x".into()))` is kind
-    `login-cleanup-failed`, its text naming the directory, the service and "nothing was
-    stored"; the directory and `record` are kept. With the failure cleared, `sweep_login_dirs`
+    `login-cleanup-failed`, its text naming the directory, the service, "nothing was stored" and
+    "tries again"; the directory and `record` are kept. With the failure cleared, `sweep_login_dirs`
     removes both, and the item.
   - `cleaning_up_a_directory_that_was_moved_reports_it`: a `SetUp`'s directory renamed away, then
-    another directory put at its old path: `clean_up_login_dir` is `login-cleanup-failed`, naming
-    the path and saying its credential file may remain; the recorded item is gone; both
-    directories are untouched.
+    another directory put at its old path: `clean_up_login_dir` is `login-cleanup-failed`, its
+    text saying the path is no longer this login's directory, its credential file may remain
+    where it went, and its Keychain items were deleted, and holding no "tries again"; the
+    recorded item is gone; both directories are untouched.
 - [ ] **Step 2: Run them; expect failures.**
   `cargo test -p tagteam-engine --locked --features test-hooks --test login_dir`.
 - [ ] **Step 3: Implement** the Interfaces.
@@ -976,7 +996,9 @@ first, then `record`, `lock` and the directory.
   with `insert_account_superseding` instead of `insert_account`, and on a failed vault write
   removes the row with `delete_account_restoring(&prep.id, provider, prev)` instead of
   `delete_account` (`:780`). Both arms pass `hooks::point(self, "commit-after-vault")?` right
-  after their vault write lands (after `finish_replacement` `:754`; after `vault.store` `:769`).
+  after their vault write lands (after `finish_replacement` `:754`; after `vault.store` `:769`),
+  and `hooks::point(self, "commit-before-write")?` before their first write (before
+  `begin_replacement` `:731`; before the insert `:758`).
 - Modify: `crates/tagteam-engine/src/store/mod.rs`, beside `insert_account` (`:1127`) and
   `delete_account` (`:1458`):
   ```rust
@@ -1090,12 +1112,19 @@ first, then `record`, `lock` and the directory.
      where `Unreadable(e)` is `EngineError::Unreadable(e)`.
   6. `commit_login`, with `kind: p.classify(..)` and `LoginSource { from_live: false,
      live_names_account, event: EventKind::Login, added_at: None, supersede_new: true }`. When it
-     fails, still under the account's lock, the cleanup says what reconciliation
-     (`engine.rs:731-750`) has made true, by the same comparison: the row `prep.id` present with
-     no `replacing_fp`, and its vault entry's `p.fingerprint` equal to `p.fingerprint(secret)`
-     (the one `commit_login` records, `lifecycle.rs:714-722`), is `Stored`; no row, or a vault
-     entry absent or of another fingerprint, `NotStored`; a `replacing_fp` still pending, or a
-     store or vault read that fails, `MaybeStored`; each with the error's text.
+     fails, still under the account's lock, the cleanup says what `commit_login` recorded, read
+     against what was read just before it (under the same locks), so a state that merely
+     coincides is never taken for a write:
+     - an existing row: its `login_epoch` before the call is `e`. `begin_replacement` bumps it
+       (`store/mod.rs:1201`), `finish_replacement` keeps it, `rollback_replacement` undoes it
+       (`:1335`). Now `e + 1` with no `replacing_fp` is `Stored` (the replacement landed,
+       whether `commit_login` finished it or reconciliation did, `engine.rs:731-750`); `e` is
+       `NotStored` (it never began, or was rolled back); a `replacing_fp` still pending
+       `MaybeStored`;
+     - a new row: no row before the call. No row now is `NotStored`; the row with a vault entry
+       of the login's fingerprint (the one `commit_login` records, `lifecycle.rs:714-722`) is
+       `Stored`, since nothing older can share a new id; the row without one `NotStored`;
+     - a store or vault read that fails is `MaybeStored`; each carries the error's text.
   7. S§3.6, before the locks go:
      - `live_names_account`: warning `live_keeps_old_login`;
      - otherwise: note "`tagteam switch {n}{flag}` starts using it";
@@ -1143,8 +1172,8 @@ first, then `record`, `lock` and the directory.
     first case). The same, with `home` untouched, when `login/` itself is renamed away after
     `child_logs_in` and a link to it put at its old path: the directory, `lock` and `home` keep
     their `FileId`s through the link, so only `verify`'s root check refuses it; zero oracle calls,
-    vaults and rows unchanged, `login-cleanup-failed`, and the recorded item still there, named
-    in the error (step 1, second case).
+    vaults and rows unchanged, `login-cleanup-failed`, and the recorded item still there, the
+    error saying its Keychain items are kept and naming it (step 1, second case).
   - `a_live_credential_linked_to_the_account_s_vault_file_is_never_written_through`: Linux, a's
     vault file linked as the live `.credentials.json`, as
     `a_live_credential_that_links_to_an_accounts_vault_file_refuses_a_provider_purge`
@@ -1165,6 +1194,9 @@ first, then `record`, `lock` and the directory.
       refresh token and another access token (one fingerprint): reconciliation installs the
       replacement (`login_epoch` one higher, quarantine cleared), and the text says "the login
       was stored";
+    - that vault, and `fail_at(Some("commit-before-write"))`: nothing began, so the text says
+      "nothing was stored" although the vault's fingerprint is the login's; `login_epoch`,
+      quarantine and vault bytes as before;
     - `fx.kc.set_unreadable(SERVICE)` after `start_login`: "the login may have been stored".
   - `an_unverified_or_foreign_credential_is_never_stored`: oracle `None`, `login-unverified`, text
     "nothing was stored" and "try again"; oracle `owner("a@x.co")` with `account_uuid: None`
@@ -1406,7 +1438,10 @@ first, then `record`, `lock` and the directory.
     call is `ready`, SIGTERM to tagteam: exit 143, error kind `interrupted`; a's vault unchanged;
     `<data_dir>/login/` holds nothing; the home's item file is gone.
   - `a_browser_warning_is_shown_once`: with a malformed `browsers."b@x.co"` in the file, `login
-    1` succeeds and its stderr holds that entry's warning exactly once.
+    1` succeeds and its stderr holds that entry's warning exactly once; and with a leftover
+    under `<data_dir>/login/` whose `record` holds `{`, which only `start_login`'s sweep reports
+    (the command's own load never sees it), `login 1`'s stderr holds that leftover's warning
+    exactly once, so a CLI that dropped `warnings()` fails here.
   - `the_log_names_the_account_by_position_and_id_only`: after `login 1` with a browser entry,
     the log file (`Env::for_test(root).log_file()`) holds "logged in an account" with `position=1`
     and a's id, and neither `a@x.co`, `oauth/authorize` nor "alias entry".
@@ -1429,7 +1464,8 @@ first, then `record`, `lock` and the directory.
   under its guard at step 6 (after `:308`), never from the plan, and refuses `LoginRunning` for
   the first entry `inspect_entry` finds `Held`. In step 8b (after `:366`) it runs
   `take_leftover` and `clean_login_dir` (with its guard) on every entry of that listing,
-  confirmed or not (Rulings), counting each removed and putting each left or failed one in
+  confirmed or not (Rulings), counting each removed and putting each left one (its `why`) or
+  failed one (its `Unclean`'s `detail` and `left()`) in
   `failures`, then removes `login_root` with `remove_dir` once it is empty. A `login/` that is
   not a real directory is one failure, and nothing in it is read.
 - Modify: `error.rs`: `LoginRunning { dir: PathBuf }`, kind `login-running`, "a `tagteam login`
@@ -1437,8 +1473,10 @@ first, then `record`, `lock` and the directory.
 - Modify: `crates/tagteam/src/purge_cmd.rs`: `summary` (`:20`) lists each directory ("  {dir},
   left by `tagteam login`"), `human` (`:81`) counts them, `json` (`:108`) adds `logins`. Every
   consumer that pins the whole shape: the complete literals `PurgePlan` `:151` and `PurgeReport`
-  `:219`, `:248` (the others use `..`, and `config.rs:126` builds from `purge_plan`), and the
-  expected objects `purge_cmd.rs:258-262` and `crates/tagteam/tests/purge_cli.rs:49-52`. One
+  `:219`, `:248` (the others use `..`, and `config.rs:126` builds from `purge_plan`), the
+  engine tests' complete `PurgePlan` literals `crates/tagteam-engine/tests/purge.rs:138`,
+  `:162` (`:290` uses `..`), and the expected objects `purge_cmd.rs:258-262` and
+  `crates/tagteam/tests/purge_cli.rs:49-52`. One
   renderer test uses `logins: 2`, so a renderer that prints a constant fails it.
 - Create: `crates/tagteam-engine/src/doctor/login.rs`; `doctor/mod.rs` gains `mod login;`, the two
   ids in `Id` (`:320-378`), `run.login_leftovers()` after `run.stray_profiles` (`:155`) and
