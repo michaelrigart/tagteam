@@ -1916,51 +1916,13 @@ mod tests {
     }
 
     #[test]
-    fn a_1000_character_label_leaves_its_window_reachable_at_80x24_under_a_full_banner() {
-        // The smallest card 80×24 gives: a 3-row banner, a 3-row toast, and a problem.
-        let mut usage = with_windows(&["Opus"]);
-        usage.status = UsageStatus::Unavailable;
-        usage.error = Some("http-429".into());
-        usage.retry_at = Some(NOW_S + 300);
-        usage.windows.as_mut().unwrap()[2].0.label = thousand();
-        let mut state = loaded(vec![account(1, "alex@example.com", usage)]);
-        state.raise_banner(
-            BannerKind::Refusal,
-            ["the store could not be read"; 12].join("; "),
-        );
-        state.toast(
-            crate::state::ToastKind::Info,
-            ["Switched to alex@example.com (position 1)"; 8].join(" "),
-            NOW_MS,
-        );
-        for _ in 0..3 {
-            update(&mut state, ch('J'), NOW_MS);
-        }
-        let lines = draw(&state, 80, 24);
-        assert!(lines.iter().all(|l| width_of(l) <= 80), "{lines:?}");
-        let card = card_rows(&state, 80, 24).1;
-        let label = format!("  {}  ", fit(&thousand(), 20));
-        let row = card
-            .iter()
-            .find(|l| l.starts_with(&label))
-            .unwrap_or_else(|| panic!("{lines:?}"));
-        assert!(row.contains(" 40% ▲  resets in 3d09h"), "{row}");
-        assert_eq!(
-            card[card.len() - 3..card.len() - 1],
-            [
-                "  ! Rate-limited: the usage check was turned away for now.",
-                "    tagteam tries again in 5m.",
-            ]
-        );
-    }
-
-    #[test]
     fn the_worst_live_stack_at_80_by_24_still_reaches_a_long_labelled_window() {
         // The header, the auto line, the Now strip, a 3-row banner and a 3-row toast leave a
         // 15-row body; the window's row and the problem's rows fit in what is left.
         let mut usage = with_windows(&["Opus"]);
         usage.status = UsageStatus::Unavailable;
         usage.error = Some("http-429".into());
+        usage.retry_at = Some(NOW_S + 300);
         usage.windows.as_mut().unwrap()[2].0.label = thousand();
         let mut state = loaded(vec![account(1, "alex@example.com", usage)]);
         let mut locked = daemon_job("claude-code", "auto", true);
@@ -2023,10 +1985,13 @@ mod tests {
             .find(|l| l.starts_with("  Claude Claude"))
             .unwrap_or_else(|| panic!("{lines:?}"));
         assert!(row.contains(" 40% ▲  resets in 3d09h"), "{lines:?}");
-        assert!(
-            lines
-                .iter()
-                .any(|l| l == "  ! Rate-limited: the usage check was turned away for now."),
+        let problem = lines
+            .iter()
+            .position(|l| l == "  ! Rate-limited: the usage check was turned away for now.")
+            .unwrap_or_else(|| panic!("{lines:?}"));
+        assert_eq!(
+            lines[problem + 1],
+            "    tagteam tries again in 5m.",
             "{lines:?}"
         );
     }
@@ -2244,50 +2209,6 @@ mod tests {
     }
 
     #[test]
-    fn the_selected_row_has_the_bar_and_a_bold_name_and_no_reverse_video() {
-        for theme in TIERS {
-            let state = on_work(theme);
-            let buf = draw_buffer(&state, 80, 24, NOW_MS);
-            // The body's first row is the column heads; the selection is on the third.
-            let y = table_y(&state, 80, 24) + 2;
-            assert!(
-                roles(&buf, theme, y).starts_with(&canon(theme, "a")),
-                "{theme:?}"
-            );
-            assert_eq!(buf[(0, y)].symbol(), "▌", "{theme:?}");
-            for other in [y - 1, y + 1] {
-                assert_eq!(buf[(0, other)].symbol(), " ", "{theme:?}");
-            }
-            let rows = text_of(&buf);
-            assert_eq!(columns(&rows[usize::from(y)], 8, 12), "work");
-            for x in 8..12 {
-                assert!(buf[(x, y)].modifier.contains(Modifier::BOLD), "{theme:?}");
-            }
-            assert_eq!(
-                columns(&rows[usize::from(y - 1)], 8, 24),
-                "alex@example.com"
-            );
-            assert!(
-                !buf[(8, y - 1)].modifier.contains(Modifier::BOLD),
-                "{theme:?}"
-            );
-            let tint = theme.sel_bg().bg.unwrap_or(Color::Reset);
-            for x in 0..80 {
-                for row in [y - 1, y, y + 1] {
-                    assert!(
-                        !buf[(x, row)].modifier.contains(Modifier::REVERSED),
-                        "{theme:?} {x},{row}"
-                    );
-                }
-                assert_eq!(buf[(x, y)].bg, tint, "{theme:?} {x}");
-                for row in [y - 1, y + 1] {
-                    assert_eq!(buf[(x, row)].bg, Color::Reset, "{theme:?} {x}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn only_the_selected_row_s_name_is_bold() {
         // T3-16: in tiers 1 and 2 the selected row's name is its one bold, and the account in
         // use has `●`, not bold.
@@ -2332,6 +2253,10 @@ mod tests {
         roles_bold.push(62);
         roles_bold.extend([95, 96, 98, 99, 100]);
         assert_eq!(rest, roles_bold);
+        assert!(
+            !buf[(8, y - 1)].modifier.contains(Modifier::BOLD),
+            "tier 0: the row above"
+        );
     }
 
     #[test]
@@ -3727,9 +3652,20 @@ mod tests {
                 assert_eq!(buf[(0, selected)].symbol(), "▌");
                 check(selected, "▌", 'a');
                 let tint = theme.sel_bg().bg.unwrap_or(Color::Reset);
+                for other in [selected - 1, selected + 1] {
+                    assert_eq!(buf[(0, other)].symbol(), " ", "{theme:?} {w} {other}");
+                }
                 for x in 0..w {
                     assert_eq!(buf[(x, selected)].bg, tint, "{theme:?} {w} {x}");
-                    assert_eq!(buf[(x, selected - 1)].bg, Color::Reset, "{theme:?} {w} {x}");
+                    for other in [selected - 1, selected + 1] {
+                        assert_eq!(buf[(x, other)].bg, Color::Reset, "{theme:?} {w} {x}");
+                    }
+                    for row in [selected - 1, selected, selected + 1] {
+                        assert!(
+                            !buf[(x, row)].modifier.contains(Modifier::REVERSED),
+                            "{theme:?} {w} {x},{row}"
+                        );
+                    }
                 }
                 // The card: the title muted with the alias bold, `IN USE` accent and the rest
                 // of the facts muted, the window's percentage and reset in text, the keys muted.

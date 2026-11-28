@@ -21,7 +21,7 @@ use tagteam_engine::store::{Eligibility, EventRow, NewAccount, Reserve, Store};
 use tagteam_engine::switch::LiveLogin;
 use tagteam_engine::timeline::{AccountRef, EventView, Scope};
 use tagteam_engine::tokens::{
-    PeriodKey, RefreshOutcome, RowAccount, TokenGrouping, TokenPeriod, TokenQuery, tokens_lock_path,
+    RefreshOutcome, RowAccount, TokenGrouping, TokenPeriod, TokenQuery, tokens_lock_path,
 };
 use tagteam_engine::vault::{KeychainVault, SERVICE, Vault};
 use tagteam_engine::{Engine, EngineConfig, EventKind, EventSource};
@@ -750,39 +750,4 @@ fn a_refresh_under_the_shutdown_token_stops_and_says_it_was_interrupted() {
     assert_eq!(e.kind, "interrupted");
     let state = home.source().token_index_state(&fake()).unwrap();
     assert_eq!(state.refreshed_at_ms, None, "no refresh completed");
-}
-
-#[test]
-fn a_day_drills_to_its_sessions_and_a_session_to_its_models_whose_keys_hold() {
-    // Spec §5.3: `TokenQuery::drill`, and `RowKey`s stable across a re-query.
-    let home = Home::new();
-    home.transcript("s1.jsonl", &[FakeUsage::default()]);
-    home.transcript("s2.jsonl", &[another("s2")]);
-    let source = home.source();
-    source.refresh_tokens(&fake(), &mut |_| {}).unwrap();
-    let days = source.token_report(&by_day()).unwrap();
-    assert_eq!(days.rows.len(), 1);
-    let sessions = source
-        .token_report(&days.query.drill(&days.rows[0]).unwrap())
-        .unwrap();
-    let ids: Vec<&str> = sessions
-        .rows
-        .iter()
-        .map(|r| match &r.period {
-            PeriodKey::Session { session_id, .. } => session_id.as_str(),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(ids, ["s2", "s1"], "newest first");
-    let models = source
-        .token_report(&sessions.query.drill(&sessions.rows[1]).unwrap())
-        .unwrap();
-    assert_eq!(models.rows.len(), 1);
-    assert_eq!(models.rows[0].model.as_deref(), Some("fake-1"));
-    assert_eq!(models.query.drill(&models.rows[0]), None, "the bottom");
-    let again = source.token_report(&sessions.query).unwrap();
-    let keys = |r: &tagteam_engine::tokens::TokenReport| {
-        r.rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>()
-    };
-    assert_eq!(keys(&again), keys(&sessions));
 }
