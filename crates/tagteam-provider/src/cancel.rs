@@ -31,13 +31,15 @@ impl Cancel {
     }
 
     /// Consumes the recorded signal (§12.5's forwarding): returns it and leaves the token unset,
-    /// for every clone. Only `tagteam run`, and the TUI around the `tagteam run` it starts, take
-    /// (M4b Decision 1, TUI spec §7.3):
+    /// for every clone. Only `tagteam run`, the TUI around the `tagteam run` it starts, and
+    /// `tagteam login` take (M4b Decision 1, TUI spec §7.3, login spec §3.3):
     /// - `run`'s last look before the spawn, where a signal ends the launch;
     /// - its wait loop, which forwards what arrived while `claude` runs; the TUI's wait for
     ///   `tagteam run` is the same loop;
     /// - once `claude` has exited, to clear what forwarding left;
-    /// - `abandon`, before a refused or interrupted launch's exit handling.
+    /// - `abandon`, before a refused or interrupted launch's exit handling;
+    /// - `login`'s last look before its spawn and its wait, which are `run`'s, and its cleanup's
+    ///   set-aside of a pending signal.
     ///
     /// So the exit handling's cancellation points see only new signals. The TUI spends only a
     /// SIGINT, with `take_if`. Everything else only reads.

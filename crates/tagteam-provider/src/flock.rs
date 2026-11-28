@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -125,6 +125,16 @@ impl FlockGuard {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// The locked descriptor, for `process::spawn_session_with` to pass to a child.
+    pub fn fd(&self) -> RawFd {
+        self._file.as_raw_fd()
+    }
+
+    /// The held file, for its identity (`metadata()`).
+    pub fn file(&self) -> &File {
+        &self._file
+    }
 }
 
 /// What a non-blocking test of a lock file found (§12.5).
@@ -224,7 +234,7 @@ impl MutationGuard {
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     #[test]
     fn a_second_lock_on_the_same_file_is_refused_until_release() {
@@ -308,6 +318,31 @@ mod tests {
             "a launcher's exclusive lock still shows"
         );
         drop(held);
+    }
+
+    #[test]
+    fn a_child_given_the_lock_s_descriptor_keeps_it_held() {
+        let _fork = crate::FORK_GUARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("42.lock");
+        let g = FlockGuard::try_lock(&p).unwrap().unwrap();
+        let sleeper = crate::process::SpawnSpec {
+            program: "/bin/sleep".into(),
+            args: vec!["5".into()],
+            ..crate::process::SpawnSpec::default()
+        };
+        let mut child = crate::process::spawn_session(&sleeper, Some(g.fd())).unwrap();
+        assert_eq!(
+            g.file().metadata().unwrap().ino(),
+            fs::metadata(&p).unwrap().ino()
+        );
+        drop(g);
+        assert_eq!(probe_lock(&p).unwrap(), LockProbe::Held);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(probe_lock(&p).unwrap(), LockProbe::Free);
     }
 
     #[test]

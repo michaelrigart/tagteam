@@ -135,6 +135,13 @@ pub enum Fallback<'a> {
     Refuse,
 }
 
+/// A Keychain item by its non-secret attributes (login spec §3.3).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ItemName {
+    pub service: String,
+    pub account: String,
+}
+
 /// The exact provider-owned state a switch may write (§3). Drives the pinned test (§15.3).
 #[derive(Debug, Clone, Default)]
 pub struct IdentitySurface {
@@ -863,6 +870,17 @@ pub trait Provider: Send + Sync {
         dir: &Path,
         spelling: &str,
     ) -> Result<(), ProviderError>;
+    /// Login spec §3.3: the arguments that log a fresh config home in through the agent's own
+    /// browser login, filling in `email`; `None` when the agent has none (`login-unsupported`).
+    fn login_args(&self, email: Option<&str>) -> Option<Vec<OsString>>;
+    /// Every Keychain item the agent keeps for a config home exported as `spelling`, named as
+    /// it names them in `env`; empty where it keeps none.
+    fn home_items(&self, env: &Env, spelling: &str) -> Vec<ItemName>;
+    /// Whether any of `items` exists, by its attributes alone: never the secret, never a prompt.
+    fn items_exist(&self, items: &[ItemName]) -> Read<bool>;
+    /// Login spec §3.7: deletes exactly `items`, each verified gone; takes no lock. One that stays
+    /// is `ProviderError::ShadowingItem`.
+    fn delete_items(&self, items: &[ItemName]) -> Result<(), ProviderError>;
     /// §13.5: whether `env` is a process this agent started (CC: `CLAUDECODE` or `CLAUDE_CONFIG_DIR`).
     fn invoked_by(&self, env: &Env) -> bool;
     /// An export format of another tool that this provider can import.

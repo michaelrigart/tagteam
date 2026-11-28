@@ -1272,3 +1272,21 @@ fn its_session_records_are_its_own_format() {
         assert!(!err.contains("SENTINEL"), "{bytes}: {err}");
     }
 }
+
+#[test]
+fn fake_agent_logs_in_by_login_unless_built_without_one() {
+    let f = fx();
+    let args = |fake: &FakeAgent, email| -> Option<Vec<String>> {
+        fake.login_args(email)
+            .map(|v| v.into_iter().map(|a| a.into_string().unwrap()).collect())
+    };
+    assert_eq!(
+        args(&f.fake, Some("a@x.co")),
+        Some(vec!["login".into(), "--email".into(), "a@x.co".into()])
+    );
+    assert_eq!(args(&f.fake, None), Some(vec!["login".into()]));
+    assert!(f.fake.home_items(&f.env, "/d/home").is_empty());
+    assert!(matches!(f.fake.items_exist(&[]), Read::Present(false)));
+    f.fake.delete_items(&[]).unwrap();
+    assert_eq!(FakeAgent::new().without_login().login_args(None), None);
+}

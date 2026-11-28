@@ -14,8 +14,8 @@ use tagteam_provider::profile::refuse_linked_credential;
 use tagteam_provider::provider::{DeadReason, RefreshResult};
 use tagteam_provider::{
     Cancel, Capabilities, Check, CredLocks, Credential, DoomedEntry, Env, Fallback, ForeignFormat,
-    FreshCredential, Identity, IdentitySurface, Keychain, KindTraits, LineError, LiveAuth,
-    LiveChange, LiveLockSet, LiveLocks, LockError, LockState, MergeReport, MustShare,
+    FreshCredential, Identity, IdentitySurface, ItemName, Keychain, KindTraits, LineError,
+    LiveAuth, LiveChange, LiveLockSet, LiveLocks, LockError, LockState, MergeReport, MustShare,
     MutationGuard, Pace, PollBudget, Provider, ProviderError, ProviderVars, ProviderWords, Read,
     SessionEnv, SessionRecord, SharePolicy, StoredLogin, Undo, UsageLine, UsageResult,
     ValidateRequest, Validity, Window, Written,
@@ -749,6 +749,42 @@ impl Provider for ClaudeCode {
             &session::profile_paths(env, dir),
             self.lock_budget,
         )
+    }
+
+    fn login_args(&self, email: Option<&str>) -> Option<Vec<OsString>> {
+        let mut args: Vec<OsString> = ["auth", "login", "--claudeai"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        if let Some(email) = email {
+            args.extend(["--email".into(), email.into()]);
+        }
+        Some(args)
+    }
+
+    /// Both axes' items, named from `spelling` with `env`'s user, as `delete_profile_credential`
+    /// names them. Nothing on Linux.
+    fn home_items(&self, env: &Env, spelling: &str) -> Vec<ItemName> {
+        if self.live.platform() != Platform::MacOs {
+            return Vec::new();
+        }
+        let named = session::profile_env(env, spelling);
+        let account = keychain_account(env);
+        [ItemKind::OAuth, ItemKind::ManagedKey]
+            .into_iter()
+            .map(|kind| ItemName {
+                service: keychain_service(&named, kind),
+                account: account.clone(),
+            })
+            .collect()
+    }
+
+    fn items_exist(&self, items: &[ItemName]) -> Read<bool> {
+        self.live.named_items_exist(items)
+    }
+
+    fn delete_items(&self, items: &[ItemName]) -> Result<(), ProviderError> {
+        self.live.delete_named_items(items)
     }
 
     fn invoked_by(&self, env: &Env) -> bool {
