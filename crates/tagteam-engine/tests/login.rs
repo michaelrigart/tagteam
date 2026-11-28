@@ -583,7 +583,7 @@ fn a_login_whose_directory_went_while_the_oracle_answered_stores_nothing() {
         .unwrap_err();
     assert_eq!(err.kind(), "login-cleanup-failed", "{err}");
     let text = err.to_string();
-    assert!(text.contains("nothing was stored"), "{text}");
+    assert_eq!(text.matches("nothing was stored").count(), 1, "{text}");
     assert!(text.contains(&dir.display().to_string()), "{text}");
     assert_eq!(stored(&fx), before);
     assert!(gone(&fx, &items));
@@ -679,6 +679,39 @@ fn whether_the_login_was_stored_is_what_reconciliation_made_true() {
 }
 
 #[test]
+fn a_failed_commit_says_what_it_stored() {
+    let fails_to_write = |vault: Option<&[u8]>, unreadable: bool| {
+        let fx = Fx::login_ready();
+        let a = fx.add("a@x.co", "rt-a");
+        if let Some(bytes) = vault {
+            fx.put_vault(&a, bytes);
+        }
+        let epoch = row(&fx, &a).login_epoch;
+        let started = begin(&fx, &for_account(&fx, &a), &mut Vec::new());
+        fx.child_logs_in(&started, "a@x.co", "rt-new");
+        fx.oracle.set(Some(owner("a@x.co")));
+        fx.kc.set_fail_write(SERVICE, true);
+        fx.kc.set_unreadable(SERVICE, a.as_str(), unreadable);
+        let err = finish(&fx, started).unwrap_err();
+        assert_eq!(err.kind(), "vault", "{err}");
+        assert_eq!(login_dirs(&fx), 0);
+        (err.to_string(), row(&fx, &a).login_epoch - epoch)
+    };
+    let mut same = Fx::credential_json("a@x.co", "rt-new");
+    same["claudeAiOauth"]["accessToken"] = json!("at-other");
+    let same = same.to_string().into_bytes();
+
+    let (text, moved) = fails_to_write(Some(&same), false);
+    assert!(text.ends_with("; the login was stored"), "{text}");
+    assert_eq!(moved, 1);
+    let (text, _) = fails_to_write(None, true);
+    assert!(text.ends_with("; the login may have been stored"), "{text}");
+    let (text, moved) = fails_to_write(None, false);
+    assert!(!text.contains("stored"), "{text}");
+    assert_eq!(moved, 0);
+}
+
+#[test]
 fn an_unverified_or_foreign_credential_is_never_stored() {
     let fx = Fx::login_ready();
     let a = fx.add("a@x.co", "rt-a");
@@ -703,6 +736,30 @@ fn an_unverified_or_foreign_credential_is_never_stored() {
         }
         assert_eq!(fx.vault_bytes(&a), vault);
         assert_eq!(login_dirs(&fx), 0);
+    }
+
+    let engine = fx.engine_with_oracle(Arc::new(SignalledWhileAnswering(fx.env.clone())));
+    let started = begin(&fx, &for_account(&fx, &a), &mut Vec::new());
+    fx.child_logs_in(&started, "a@x.co", "rt-new");
+    let err = engine
+        .finish_login(started, Ok(ChildEnd::Exited(0)))
+        .unwrap_err();
+    assert_eq!(
+        (err.kind(), err.signal()),
+        ("interrupted", Some(2)),
+        "{err}"
+    );
+    assert_eq!(fx.vault_bytes(&a), vault);
+    assert_eq!(login_dirs(&fx), 0);
+}
+
+/// An oracle that gives no answer because a signal arrived while it was asked.
+struct SignalledWhileAnswering(Env);
+
+impl Oracle for SignalledWhileAnswering {
+    fn resolve(&self, _: &dyn Provider, _: &Credential) -> Option<Identity> {
+        self.0.cancel.request(2);
+        None
     }
 }
 
@@ -909,6 +966,9 @@ fn a_failed_login_changes_nothing_and_leaves_no_directory() {
     fx.oracle.set(Some(owner("a@x.co")));
     let signalled = |started: &LoginStarted| {
         fx.child_logs_in(started, "a@x.co", "rt-new");
+        let item = &items_of(started)[0];
+        fx.kc
+            .set_unreadable_secret(&item.service, &item.account, true);
         fx.env.cancel.request(2);
     };
     fails(&fx, &for_account(&fx, &a), signalled, DONE, "interrupted");

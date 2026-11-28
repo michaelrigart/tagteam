@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use tagteam_core::validate::normalize_alias;
 use tagteam_core::{AccountId, IdentityKey, ProviderId};
-use tagteam_provider::{Provider, Read, StoredLogin};
+use tagteam_provider::{Provider, StoredLogin};
 
 use crate::engine::{Engine, GuardRequest};
 use crate::error::{EngineError, SessionOwner};
@@ -247,13 +247,7 @@ impl Engine {
             identity.account_uuid.as_deref(),
             &identity.label,
         )?;
-        // §12.5: whether the live identity names the account, read under its lock. One that
-        // cannot be read leaves the evidence undecidable, so nothing is written (B.1).
-        let live_names_account = match p.live_identity(&self.env) {
-            Read::Present(live) => p.identity_key(&live) == v.key,
-            Read::Absent => false,
-            Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
-        };
+        let live_names_account = self.live_names(p, &v.key)?;
         let prep = Prepared {
             existing: Some(row.clone()),
             occupant: None,

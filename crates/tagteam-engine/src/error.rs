@@ -333,14 +333,11 @@ pub enum EngineError {
     )]
     ApiKeyLogin { position: u32 },
     /// Login spec §3.3 step 4, §3.4: the child failed, or what it left cannot be stored.
-    #[error("the login did not complete: {why}; nothing was stored")]
+    #[error("{}; nothing was stored", self.refusal_reason())]
     LoginFailed { why: String },
     /// Login spec §3.5: the browser logged in as another account; `browser` is the dotted key
     /// of the browser command that applied.
-    #[error(
-        "the browser logged in as {got}, not {expected}{}; nothing was stored",
-        browser.as_deref().map_or_else(String::new, |b| format!(", with the browser command `{b}`"))
-    )]
+    #[error("{}; nothing was stored", self.refusal_reason())]
     LoginMismatch {
         got: String,
         expected: String,
@@ -348,13 +345,19 @@ pub enum EngineError {
     },
     /// Login spec §3.4 "Ownership": the oracle attributed the new login's credential to another
     /// identity.
-    #[error("the new login's credential belongs to {found}, not {expected}; nothing was stored")]
+    #[error("{}; nothing was stored", self.refusal_reason())]
     LoginOwnerMismatch { expected: String, found: String },
     /// Login spec §3.4 "Ownership": the oracle gave no answer.
-    #[error(
-        "could not verify that the new login belongs to {label}, so nothing was stored; try again"
-    )]
+    #[error("{}, so nothing was stored; try again", self.refusal_reason())]
     LoginUnverified { label: String },
+    /// Login spec §3.7: `source`, from a `commit_login` that failed although what it recorded
+    /// says the login was, or may have been, stored; `said` says which. It reads as `source`
+    /// does: its `kind()` and its `signal()`.
+    #[error("{source}; {said}")]
+    LoginCommitFailed {
+        said: String,
+        source: Box<EngineError>,
+    },
 }
 
 /// Which guard refused, which decides its wording (review refactor §8.4).
@@ -720,7 +723,9 @@ impl EngineError {
             EngineError::Transfer(e) => e.kind(),
             EngineError::Io(_) => "io",
             EngineError::DeletionRefused { .. } => "deletion-refused",
-            EngineError::AtPath { source, .. } => source.kind(),
+            EngineError::AtPath { source, .. } | EngineError::LoginCommitFailed { source, .. } => {
+                source.kind()
+            }
             EngineError::Interrupted(_) => "interrupted",
             EngineError::LoginCleanupFailed { .. } => "login-cleanup-failed",
             EngineError::LoginUnsupported { .. } => "login-unsupported",
@@ -738,7 +743,9 @@ impl EngineError {
     pub fn signal(&self) -> Option<i32> {
         match self {
             EngineError::Interrupted(signal) => Some(*signal),
-            EngineError::AtPath { source, .. } => source.signal(),
+            EngineError::AtPath { source, .. } | EngineError::LoginCommitFailed { source, .. } => {
+                source.signal()
+            }
             _ => self.lock_error().and_then(LockError::signal),
         }
     }
@@ -753,6 +760,31 @@ impl EngineError {
             | EngineError::Provider(ProviderError::Lock(e))
             | EngineError::Settings(SettingsError::Lock(e)) => Some(e),
             _ => None,
+        }
+    }
+
+    /// Why a login stored nothing, without the "nothing was stored" a login refusal's own text
+    /// adds, so a failed cleanup's text says it once (login spec §3.7); any other error's text.
+    pub(crate) fn refusal_reason(&self) -> String {
+        match self {
+            EngineError::LoginFailed { why } => format!("the login did not complete: {why}"),
+            EngineError::LoginMismatch {
+                got,
+                expected,
+                browser,
+            } => format!(
+                "the browser logged in as {got}, not {expected}{}",
+                browser
+                    .as_deref()
+                    .map_or_else(String::new, |b| format!(", with the browser command `{b}`"))
+            ),
+            EngineError::LoginOwnerMismatch { expected, found } => {
+                format!("the new login's credential belongs to {found}, not {expected}")
+            }
+            EngineError::LoginUnverified { label } => {
+                format!("could not verify that the new login belongs to {label}")
+            }
+            other => other.to_string(),
         }
     }
 
@@ -1251,6 +1283,13 @@ mod tests {
                 EngineError::LoginUnverified { label: "a".into() },
                 "login-unverified",
             ),
+            (
+                EngineError::LoginCommitFailed {
+                    said: "the login was stored".into(),
+                    source: Box::new(EngineError::Vault(VaultError::Verify)),
+                },
+                "vault",
+            ),
         ];
         let refusals = [
             DeletionRefusal::LiveLoginKeychain {
@@ -1355,6 +1394,14 @@ mod tests {
         assert_eq!(
             EngineError::AtPath {
                 path: PathBuf::from("x"),
+                source: Box::new(EngineError::Interrupted(2)),
+            }
+            .signal(),
+            Some(2)
+        );
+        assert_eq!(
+            EngineError::LoginCommitFailed {
+                said: "the login may have been stored".into(),
                 source: Box::new(EngineError::Interrupted(2)),
             }
             .signal(),

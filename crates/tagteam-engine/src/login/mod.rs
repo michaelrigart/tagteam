@@ -262,7 +262,7 @@ impl Engine {
         }
         let end = end.unwrap_or_else(|| match &stored {
             Ok(_) => LoginEnd::Stored,
-            Err(e) => LoginEnd::NotStored(e.to_string()),
+            Err(e) => LoginEnd::NotStored(e.refusal_reason()),
         });
         self.clean_up_login_dir(started.dir, end)?;
         stored
@@ -301,12 +301,15 @@ impl Engine {
             .record()
             .expect("set-up writes the record before it returns")
             .spelling;
-        let identity = match p.profile_identity(&self.env, &home) {
+        let identity = p.profile_identity(&self.env, &home);
+        let cred = p.read_profile_credential(&self.env, &home, spelling);
+        self.check_cancel()?;
+        let identity = match identity {
             Read::Present(identity) => identity,
             Read::Absent => return Err(failed("it wrote no identity")),
             Read::Unreadable(_) => return Err(failed("its identity cannot be read")),
         };
-        let cred = match p.read_profile_credential(&self.env, &home, spelling) {
+        let cred = match cred {
             Read::Present(c) if c.provenance() == Provenance::Degraded => {
                 return Err(EngineError::DegradedRead);
             }
@@ -348,7 +351,9 @@ impl Engine {
             _ => {}
         }
 
-        let Some(owner) = oracle_resolved(self.oracle.resolve(p, &cred)) else {
+        let answer = self.oracle.resolve(p, &cred);
+        self.check_cancel()?;
+        let Some(owner) = oracle_resolved(answer) else {
             return Err(EngineError::LoginUnverified {
                 label: identity.label.clone(),
             });
@@ -378,11 +383,7 @@ impl Engine {
         )?;
         let locks = self.lock_prepared(&prep)?;
         self.recheck(p, &store, started, &prep, &identity, claimed_uuid)?;
-        let live_names_account = match p.live_identity(&self.env) {
-            Read::Present(live) => p.identity_key(&live) == p.identity_key(&identity),
-            Read::Absent => false,
-            Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
-        };
+        let live_names_account = self.live_names(p, &p.identity_key(&identity))?;
 
         let kind = p.classify(cred.bytes());
         let before = store.account(&prep.id)?;
@@ -413,9 +414,21 @@ impl Engine {
                 done
             }
             Err(e) => {
-                *end =
-                    Some(self.what_was_stored(&store, p, &prep, before.as_ref(), cred.bytes(), &e));
-                return Err(e);
+                let read =
+                    self.what_was_stored(&store, p, &prep, before.as_ref(), cred.bytes(), &e);
+                let said = match &read {
+                    LoginEnd::Stored => Some("the login was stored"),
+                    LoginEnd::MaybeStored(_) => Some("the login may have been stored"),
+                    LoginEnd::NotStored(_) => None,
+                };
+                *end = Some(read);
+                return Err(match said {
+                    Some(said) => EngineError::LoginCommitFailed {
+                        said: said.to_owned(),
+                        source: Box::new(e),
+                    },
+                    None => e,
+                });
             }
         };
 

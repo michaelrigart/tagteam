@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use tagteam_core::validate::{is_valid_email, normalize_alias};
-use tagteam_core::{AccountId, ProviderId};
+use tagteam_core::{AccountId, IdentityKey, ProviderId};
 use tagteam_provider::profile::{ProfileMarker, canonical_profile_path, profile_path};
 use tagteam_provider::{Credential, Identity, Provenance, Provider, Read};
 
@@ -1039,15 +1039,7 @@ impl Engine {
                 identity.label, existing.kind
             )));
         }
-        // §12.5: whether the live identity names this account, read now that its lock is
-        // held: a file read, with no Keychain. One that cannot be read leaves the evidence
-        // undecidable, and either guess can cost a replacement its protection, so nothing is
-        // written (B.1).
-        let live_names_account = match p.live_identity(&self.env) {
-            Read::Present(live) => p.identity_key(&live) == p.identity_key(&identity),
-            Read::Absent => false,
-            Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
-        };
+        let live_names_account = self.live_names(p.as_ref(), &p.identity_key(&identity))?;
         let (account, created) = self.commit_login(
             &store,
             p.as_ref(),
@@ -1074,6 +1066,22 @@ impl Engine {
             created,
             notices: vec![],
         })
+    }
+
+    /// §12.5: whether the live identity names the login whose identity key is `key`, read under
+    /// that account's lock: a file read, with no Keychain. One that cannot be read leaves the
+    /// evidence undecidable, and either guess can cost a replacement its protection, so nothing
+    /// is written (B.1).
+    pub(crate) fn live_names(
+        &self,
+        p: &dyn Provider,
+        key: &IdentityKey,
+    ) -> Result<bool, EngineError> {
+        match p.live_identity(&self.env) {
+            Read::Present(live) => Ok(p.identity_key(&live) == *key),
+            Read::Absent => Ok(false),
+            Read::Unreadable(e) => Err(EngineError::Unreadable(e)),
+        }
     }
 
     /// Never creates the store (§5): a missing store means a missing account, not an empty
