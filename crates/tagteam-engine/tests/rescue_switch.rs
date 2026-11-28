@@ -157,6 +157,7 @@ fn a_superseded_rescue_does_not_block_the_switch() {
     let older = fx.cc.fingerprint(&credential("a@x.co", "rt-a-0")).unwrap();
     let path = fx.plant_rescue(&a, older.as_str(), &credential("a@x.co", "rt-a-stale"));
     fx.switch_to(&a, false).unwrap();
+    assert_eq!(fx.vault_refresh_token(&a).as_deref(), Some("rt-a"));
     assert_eq!(fx.live_refresh_token().as_deref(), Some("rt-a"));
     assert!(path.exists(), "left alone, never activated");
 }
