@@ -860,6 +860,7 @@ mod tests {
 
         let mut ctx = fixture("rt-live", "rt-vault");
         let credentials = ctx.paths(&ctx.live()).credentials_file;
+        let held = fs::read(&credentials).unwrap();
         let mut report = Report::default();
         let refused = teardown(&mut ctx, false, &mut report).unwrap_err().0;
         assert!(
@@ -867,7 +868,7 @@ mod tests {
             "{refused}"
         );
         assert!(ctx.layout.scratch.is_dir());
-        assert!(credentials.is_file());
+        assert_eq!(fs::read(&credentials).unwrap(), held);
         assert_eq!(
             report.teardown,
             Some(vec![
@@ -881,11 +882,11 @@ mod tests {
 
         let mut ctx = fixture("rt-same", "rt-same");
         let mut report = Report::default();
-        teardown(&mut ctx, false, &mut report).unwrap();
+        teardown(&mut ctx, true, &mut report).unwrap();
         let steps = report.teardown.unwrap();
         assert!(steps.contains(&TAKEN_INTO_VAULT), "{steps:?}");
         assert_eq!(steps.last(), Some(&TEARDOWN_LAST));
-        assert!(!ctx.layout.scratch.exists());
+        fs::remove_dir_all(&ctx.layout.scratch).unwrap();
         fs::remove_dir_all(&ctx.layout.state).unwrap();
     }
 

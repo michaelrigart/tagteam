@@ -683,6 +683,23 @@ fn a_delayed_split_answer_leaves_an_open_dialog_open() {
 type Typed<'a> = &'a [(Duration, &'a [u8])];
 
 #[test]
+fn after_an_answer_esc_acts_at_once() {
+    let home = Home::new();
+    let mut tui = asking(&home);
+    tui.wait_for_output(LONG, "the query", QUERY);
+    tui.type_keys(&[ANSWER, SHORT_DA1].concat());
+    tui.type_keys(b"?");
+    tui.wait_for(Duration::from_secs(2), "help", help);
+    tui.type_keys(b"\x1b");
+    // A lone Esc held for the next key is never released by time: any bound under the quiet
+    // second tells the two apart.
+    tui.wait_for(Duration::from_millis(900), "help closed", |s| {
+        accounts(s) && !help(s)
+    });
+    quit(tui);
+}
+
+#[test]
 fn a_truncated_answer_holds_the_keys_until_it_ends() {
     // (what it is called, what the terminal sends first, what is typed while it is held.)
     let scripts: [(&str, &[u8], Typed); 3] = [

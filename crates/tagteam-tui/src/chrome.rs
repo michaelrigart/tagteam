@@ -727,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn every_autoswitch_header_row_fits_at_120_and_80_columns() {
+    fn the_widest_autoswitch_header_rows_fit_at_120_and_80_columns() {
         // S§3.3: the widest rows. A backoff reads as the daemon's: "in this window" and the
         // backoff together are 72 columns, 7 more than the header's room.
         let lane = |job: StatusProvider, snap: AccountsSnapshot| {

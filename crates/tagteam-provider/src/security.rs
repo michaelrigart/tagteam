@@ -1829,13 +1829,13 @@ mod tests {
         );
         let r = ProcessRunner.run(
             "/bin/sh",
-            &s(&["-c", "printf err >&2; exit 3"]),
+            &s(&["-c", "printf out; printf err >&2; exit 3"]),
             None,
             Duration::from_secs(5),
             None,
         );
         assert!(
-            matches!(&r, RunResult::Exited { code: 3, stderr, .. } if stderr == b"err"),
+            matches!(&r, RunResult::Exited { code: 3, stdout, stderr } if stdout == b"out" && stderr == b"err"),
             "{r:?}"
         );
         let r = ProcessRunner.run(
