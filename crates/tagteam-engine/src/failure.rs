@@ -138,6 +138,16 @@ mod tests {
             (Provider(TransientKind::Http(429)), "http-429"),
             (Other("x-new".into()), "x-new"),
         ] {
+            match &kind {
+                NoAccessToken | Http401 | RefreshFailed | KeychainUnavailable | ProfileDrifted
+                | LiveReplaced | ForeignCredential | VaultAbsent | TokenExpired | OverBudget => {
+                    assert!(
+                        FailureKind::NAMED.contains(&kind),
+                        "{kind:?} is missing from NAMED"
+                    )
+                }
+                Provider(_) | Other(_) => {}
+            }
             assert_eq!(kind.as_str(), s);
             assert_eq!(FailureKind::parse(s), kind, "{s}");
         }
@@ -179,40 +189,6 @@ mod tests {
         assert!(kind == "http-429");
         assert!(kind != "http-401");
         assert!(&FailureKind::Other("x-new".into()) == "x-new");
-    }
-
-    #[test]
-    fn named_lists_every_named_variant() {
-        fn listed(v: FailureKind) {
-            match v {
-                FailureKind::NoAccessToken
-                | FailureKind::Http401
-                | FailureKind::RefreshFailed
-                | FailureKind::KeychainUnavailable
-                | FailureKind::ProfileDrifted
-                | FailureKind::LiveReplaced
-                | FailureKind::ForeignCredential
-                | FailureKind::VaultAbsent
-                | FailureKind::TokenExpired
-                | FailureKind::OverBudget => {
-                    assert!(
-                        FailureKind::NAMED.contains(&v),
-                        "{v:?} is missing from NAMED"
-                    )
-                }
-                FailureKind::Provider(_) | FailureKind::Other(_) => {}
-            }
-        }
-        listed(FailureKind::NoAccessToken);
-        listed(FailureKind::Http401);
-        listed(FailureKind::RefreshFailed);
-        listed(FailureKind::KeychainUnavailable);
-        listed(FailureKind::ProfileDrifted);
-        listed(FailureKind::LiveReplaced);
-        listed(FailureKind::ForeignCredential);
-        listed(FailureKind::VaultAbsent);
-        listed(FailureKind::TokenExpired);
-        listed(FailureKind::OverBudget);
     }
 
     #[test]

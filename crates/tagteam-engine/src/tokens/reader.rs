@@ -476,18 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_file_is_skipped() {
-        let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("s.jsonl");
-        fs::write(&path, b"one\ntwo\n").unwrap();
-        let (lines, row) = index(&path, None);
-        assert_eq!(lines, ["one", "two"]);
-        assert_eq!((row.offset, row.size), (8, 8));
-        assert!(unchanged(&meta(&path), Some(&row)));
-        assert!(!unchanged(&meta(&path), None), "a file with no row is read");
-    }
-
-    #[test]
     fn a_partial_checkpoint_is_never_skipped() {
         // A read the budget stopped stores size -1 (spec §5.2 step 4): the next refresh reads
         // the file again, from the offset it reached.
@@ -506,20 +494,6 @@ mod tests {
         let (rest, row) = index(&path, Some(&row));
         assert_eq!(rest, ["two", "three"]);
         assert_eq!((row.offset, row.size), (14, 14));
-    }
-
-    #[test]
-    fn an_append_resumes_at_the_offset() {
-        let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("s.jsonl");
-        fs::write(&path, b"one\n").unwrap();
-        let (_, row) = index(&path, None);
-        append(&path, b"two\nthree\n");
-        assert!(!unchanged(&meta(&path), Some(&row)));
-        assert_eq!(open_at(&path, Some(&row)).unwrap().start(), 4);
-        let (lines, row) = index(&path, Some(&row));
-        assert_eq!(lines, ["two", "three"]);
-        assert_eq!(row.offset, 14);
     }
 
     #[test]
@@ -571,6 +545,10 @@ mod tests {
         fs::write(&path, b"one\ntwo\n").unwrap();
         let (_, row) = index(&path, None);
         append(&path, b"three\n");
+        assert!(
+            !unchanged(&meta(&path), Some(&row)),
+            "a grown file is read again"
+        );
         let open = open_at(&path, Some(&row)).unwrap();
         assert_eq!(open.start(), 8);
         let (lines, _, reader) = read_lines(&open, Limits::SPEC, None, &Cancel::new());

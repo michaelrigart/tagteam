@@ -1847,6 +1847,10 @@ mod tests {
             )
         };
         assert_eq!(
+            at(ALL_ABOVE, 50.0),
+            "every account is above 50%, and none is far enough ahead to switch to"
+        );
+        assert_eq!(
             at(ALL_ABOVE, 90.0),
             "every account is above 90%, and none is far enough ahead to switch to"
         );
@@ -1985,13 +1989,6 @@ mod tests {
             trigger(Trigger::ConsumeFirst),
             "to use up the account that resets first"
         );
-    }
-
-    #[test]
-    fn a_threshold_is_whole_unless_it_has_a_fraction() {
-        assert_eq!(threshold(90.0), "90%");
-        assert_eq!(threshold(92.5), "92.5%");
-        assert_eq!(threshold(50.0), "50%");
     }
 
     #[test]
