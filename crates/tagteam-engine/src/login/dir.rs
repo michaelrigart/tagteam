@@ -393,6 +393,13 @@ impl Done {
     }
 }
 
+/// Whether `item` is one of `guarded`'s, by its service whatever its account: a service is a
+/// hash of the spelling, and the account the `USER` it was named under, which may have changed
+/// since a profile was made.
+fn is_guarded(guarded: &BTreeSet<ItemName>, item: &ItemName) -> bool {
+    guarded.iter().any(|g| g.service == item.service)
+}
+
 /// Removes `path` as what it is, never through a link; one that is not there is done.
 fn remove_entry(path: &Path) -> io::Result<()> {
     let removed = match fs::symlink_metadata(path) {
@@ -456,9 +463,12 @@ impl Engine {
     /// does not pass deletes nothing.
     /// 1. `verify`. A leftover that fails it is left. A directory this process set up that
     ///    fails it is never read: when the record it holds in memory passes checks 2 and 3,
-    ///    its items are deleted, and nothing else is.
+    ///    its items are deleted, and nothing else is. With `login/` itself no real directory,
+    ///    check 3 cannot list the other logins' claims, so nothing is deleted; with `login/`
+    ///    gone entirely, no other login can claim anything, so the items are deleted.
     /// 2. The record names only what its provider would for its spelling and its one account.
-    /// 3. No recorded item is guarded, or claimed by another login whose lock is held.
+    /// 3. No recorded item is guarded (by service, whatever the account), or claimed by another
+    ///    login whose lock is held.
     /// 4. `refuse_live_files_at` for every registered provider.
     /// 5. Each recorded item; then `home`, then every other child but `record` and `lock`.
     /// 6. `record`, `lock` and the directory.
@@ -578,7 +588,7 @@ impl Engine {
         let guarded = self.guarded_items().map_err(|e| {
             format!("the Keychain items no login may delete could not be listed: {e}")
         })?;
-        if record.items.iter().any(|item| guarded.contains(item)) {
+        if record.items.iter().any(|item| is_guarded(&guarded, item)) {
             return Err(
                 "its `record` names a Keychain item of a live login or a session profile".into(),
             );

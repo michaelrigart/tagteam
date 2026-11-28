@@ -147,12 +147,31 @@ fn a_sweep_by_another_user_deletes_the_recorded_item() {
     for item in &planted.items {
         fx.kc.put(&item.service, "other", b"other's item");
     }
+    // A session profile made while USER was `tester`: its items are `tester`'s, and a record
+    // naming them is left by a sweep that names the profile's items for `other`.
+    let profile = fx.env.data_dir().join("sessions/made-by-tester");
+    fs::create_dir_all(&profile).unwrap();
+    let profile_spelling = fx.cc.profile_spelling(&fs::canonicalize(&profile).unwrap());
+    let names_the_profile = fx.plant_login(
+        "00000000000000f1",
+        Plant {
+            spelling: Some(profile_spelling.clone()),
+            credential: true,
+            ..Plant::default()
+        },
+    );
+    assert_eq!(
+        names_the_profile.items,
+        fx.cc.home_items(&fx.env, &profile_spelling)
+    );
     let mut env = fx.env.clone();
     env.user = Some("other".into());
 
     let warnings = sweep_by(fx.engine_with_env(env));
 
-    assert!(warnings.is_empty(), "{warnings:?}");
+    the_warning_naming(&warnings, &names_the_profile.dir);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_kept(&fx, &names_the_profile.items, &names_the_profile.credential);
     for item in &planted.items {
         assert!(fx.kc.get(&item.service, "tester").is_none(), "{item:?}");
         assert_eq!(

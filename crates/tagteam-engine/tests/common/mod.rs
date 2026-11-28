@@ -1339,8 +1339,6 @@ pub struct Plant {
     pub items: Option<Vec<ItemName>>,
     /// `record`'s bytes as they are, in place of the one built from `spelling` and `items`.
     pub record: Option<Vec<u8>>,
-    /// No `record`, as a set-up interrupted before it leaves.
-    pub unrecorded: bool,
     /// Each item put in `fx.kc`, and `home/.credentials.json` written, all holding
     /// `Planted::credential`.
     pub credential: bool,
@@ -1376,28 +1374,22 @@ impl Fx {
         let items = plant
             .items
             .unwrap_or_else(|| self.cc.home_items(&self.env, &spelling));
-        let record = match plant.record {
-            Some(bytes) => Some(bytes),
-            None if plant.unrecorded => None,
-            None => Some(
-                json!({
-                    "format": "tagteam-login",
-                    "version": 1,
-                    "provider": self.provider().as_str(),
-                    "spelling": spelling,
-                    "items": items
-                        .iter()
-                        .map(|i| json!({"service": i.service, "account": i.account}))
-                        .collect::<Vec<_>>(),
-                })
-                .to_string()
-                .into_bytes(),
-            ),
-        };
-        if let Some(bytes) = record {
-            fs::write(dir.join("record"), bytes).unwrap();
-            fs::set_permissions(dir.join("record"), fs::Permissions::from_mode(0o600)).unwrap();
-        }
+        let record = plant.record.unwrap_or_else(|| {
+            json!({
+                "format": "tagteam-login",
+                "version": 1,
+                "provider": self.provider().as_str(),
+                "spelling": spelling,
+                "items": items
+                    .iter()
+                    .map(|i| json!({"service": i.service, "account": i.account}))
+                    .collect::<Vec<_>>(),
+            })
+            .to_string()
+            .into_bytes()
+        });
+        fs::write(dir.join("record"), record).unwrap();
+        fs::set_permissions(dir.join("record"), fs::Permissions::from_mode(0o600)).unwrap();
         let credential = Self::credential_json("login@x.co", &format!("rt-{name}"))
             .to_string()
             .into_bytes();
