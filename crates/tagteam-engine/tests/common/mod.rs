@@ -20,6 +20,7 @@ use tagteam_engine::account_lock::AccountLock;
 use tagteam_engine::auto::{AutoEvent, EventSink};
 use tagteam_engine::lifecycle::{AddOptions, AddTokenOptions};
 use tagteam_engine::login::dir::login_root;
+use tagteam_engine::login::{LoginRequest, Replace};
 use tagteam_engine::oracle::Oracle;
 use tagteam_engine::registry::ProviderRegistry;
 use tagteam_engine::session::detect_run_shell;
@@ -1422,8 +1423,13 @@ pub struct FakeFx {
 
 impl FakeFx {
     pub fn new() -> Self {
+        Self::with_fake(FakeAgent::new().with_lock_budget(Duration::from_secs(2)))
+    }
+
+    /// `new` over `fake`, as the test built it.
+    pub fn with_fake(fake: FakeAgent) -> Self {
         let fx = Fx::new();
-        let fake = Arc::new(FakeAgent::new().with_lock_budget(Duration::from_secs(2)));
+        let fake = Arc::new(fake);
         let engine = Self::build(&fx, &fake, EventSource::Cli);
         FakeFx { fx, fake, engine }
     }
@@ -2230,6 +2236,32 @@ impl Fx {
     /// An engine for this fixture's own home whose `PATH` is `dir`.
     pub fn engine_on_path(&self, dir: &Path) -> Engine {
         self.engine_with_env(Self::with_path(&self.env, dir))
+    }
+
+    /// A fixture whose `PATH` is `<root>/bin`, holding a `claude` that no engine test runs.
+    pub fn login_ready() -> Self {
+        Self::login_ready_on(Platform::MacOs)
+    }
+
+    pub fn login_ready_on(platform: Platform) -> Self {
+        let fx = Self::with(platform, |e| {
+            let bin = e.home.parent().unwrap().join("bin");
+            e.vars.insert("PATH".into(), bin.into_os_string());
+        });
+        fx.fake_bin("claude");
+        fx
+    }
+
+    /// A login of Claude Code that names no account, email, position or alias.
+    pub fn login_request(&self) -> LoginRequest {
+        LoginRequest {
+            provider: self.provider(),
+            account: None,
+            email: None,
+            position: None,
+            alias: None,
+            replace: Replace::Ask,
+        }
     }
 
     /// `~/<rel>` under `~/work`, created: a directory `run` starts in (§12.1).

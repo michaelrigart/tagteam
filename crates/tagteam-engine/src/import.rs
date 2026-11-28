@@ -363,7 +363,7 @@ impl Engine {
     }
 
     /// ` --provider <id>` for a provider other than the default, for a command a notice names.
-    fn provider_flag(&self, provider: &ProviderId) -> String {
+    pub(crate) fn provider_flag(&self, provider: &ProviderId) -> String {
         if provider == &self.default_provider {
             String::new()
         } else {

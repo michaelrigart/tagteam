@@ -2,6 +2,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use tagteam_core::AccountId;
 use tagteam_provider::doctor::quoted;
 use tagteam_provider::{LockError, Provider, ProviderError, ReadError};
 
@@ -73,7 +74,11 @@ pub enum EngineError {
     #[error("the live login changed while it was being checked; run the command again")]
     LiveMoved,
     #[error("position {position} holds {occupant}; confirm to replace it, or pass --yes")]
-    NeedsConfirmation { position: u32, occupant: String },
+    NeedsConfirmation {
+        position: u32,
+        occupant: String,
+        id: AccountId,
+    },
     #[error(
         "the live login for {label} belongs to a different account than the stored {label} \
          (for example a reused email); remove the stored account before adding this login"
@@ -312,6 +317,21 @@ pub enum EngineError {
         detail: String,
         left: String,
     },
+    /// Login spec §3.1: the provider has no login tagteam can run. `flag` is the provider's
+    /// ` --provider <id>`, empty for the default.
+    #[error("{app} has no login tagteam can run; log in with it, then run `tagteam add{flag}`")]
+    LoginUnsupported { app: &'static str, flag: String },
+    /// Login spec §3.3 step 1: the vault's Keychain refused a write of the account's own item,
+    /// so a new login could not be stored.
+    #[error(
+        "the vault cannot be written in this session (the Keychain refused a write of {label}'s item, position {position}), so a new login could not be stored; run tagteam from the desktop login session, then retry"
+    )]
+    VaultUnwritable { position: u32, label: String },
+    /// Login spec §3.1: an API-key account holds a key, not a login.
+    #[error(
+        "position {position} is an API-key account: it holds a key, not a login, so there is no login to renew (`tagteam add-token` stores keys)"
+    )]
+    ApiKeyLogin { position: u32 },
 }
 
 /// Which guard refused, which decides its wording (review refactor §8.4).
@@ -680,6 +700,9 @@ impl EngineError {
             EngineError::AtPath { source, .. } => source.kind(),
             EngineError::Interrupted(_) => "interrupted",
             EngineError::LoginCleanupFailed { .. } => "login-cleanup-failed",
+            EngineError::LoginUnsupported { .. } => "login-unsupported",
+            EngineError::VaultUnwritable { .. } => "vault-unwritable",
+            EngineError::ApiKeyLogin { .. } => "api-key-account",
         }
     }
 
@@ -852,6 +875,7 @@ mod tests {
                 EngineError::NeedsConfirmation {
                     position: 1,
                     occupant: "a".into(),
+                    id: AccountId::from_string("a"),
                 },
                 "needs-confirmation",
             ),
@@ -1165,6 +1189,21 @@ mod tests {
                 },
                 "login-cleanup-failed",
             ),
+            (
+                EngineError::LoginUnsupported {
+                    app: "App",
+                    flag: String::new(),
+                },
+                "login-unsupported",
+            ),
+            (
+                EngineError::VaultUnwritable {
+                    position: 1,
+                    label: "a".into(),
+                },
+                "vault-unwritable",
+            ),
+            (EngineError::ApiKeyLogin { position: 1 }, "api-key-account"),
         ];
         let refusals = [
             DeletionRefusal::LiveLoginKeychain {

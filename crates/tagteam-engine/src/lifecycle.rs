@@ -601,7 +601,7 @@ impl Engine {
     /// lock is taken, and each re-checks the authoritative value under the lock via
     /// `prepare`. `move_to` calls this after the lock is already held, where this call's own
     /// check is the authoritative one.
-    fn next_position_precheck(
+    pub(crate) fn next_position_precheck(
         &self,
         provider: &ProviderId,
         position: Option<u32>,
@@ -644,6 +644,7 @@ impl Engine {
                 return Err(EngineError::NeedsConfirmation {
                     position: pos,
                     occupant: o.label.clone(),
+                    id: o.id.clone(),
                 });
             }
         }
@@ -1052,7 +1053,7 @@ impl Engine {
 
     /// Never creates the store (§5): a missing store means a missing account, not an empty
     /// one to open.
-    fn managed_row(&self, id: &AccountId) -> Result<AccountRow, EngineError> {
+    pub(crate) fn managed_row(&self, id: &AccountId) -> Result<AccountRow, EngineError> {
         let row = match self.existing_store()? {
             Some(s) => s.account(id)?,
             None => None,
