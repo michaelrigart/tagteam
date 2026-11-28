@@ -162,6 +162,10 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   and the CLI asks, then starts again with `Replace::Account(id)`, which refuses if the position
   now holds another account. `--yes` is `Replace::Any`, bound to the occupant `start_login`
   finds. `LoginStarted` carries that id as `Expected::occupant`.
+- **A live credential linked to a vault file** is never written through: the row a login
+  replaces gets `refuse_live_vault_files`, as an occupant it removes does. `start_login`'s probe
+  writes no file (the file vault's `probe_write` is the trait's `Ok(true)`, `vault.rs:61-65`;
+  only `KeychainVault` overrides it), so it needs none.
 - **Rechecked under the store's locks**, since the browser may be open for minutes: one
   `recheck`, after `lock_prepared` (whose reconciliation of a pending replacement may change the
   row), re-establishes `Expected` in account ids: with ACCOUNT, `prep.id` is that id and its
@@ -246,11 +250,11 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | Task | Depends on | Tier | Non-test lines |
 |---|---|---|---|
 | 1 Provider side | none | sp-standard | ~150 |
-| 2 The browser command | 1 | sp-mechanical | ~180 |
+| 2 The browser command | 1 | sp-mechanical | ~185 |
 | 3 A login directory, held, checked and cleaned up | 2 | sp-architect | ~260 |
 | 4 Setting up a login directory | 3 | sp-standard | ~180 |
 | 5 `start_login` | 4 | sp-standard | ~145 |
-| 6 `finish_login` | 5 | sp-architect | ~280 |
+| 6 `finish_login` | 5 | sp-architect | ~285 |
 | 7 The fake `claude` | 6 | sp-mechanical | 0 (test support) |
 | 8 The command | 7 | sp-standard | ~185 |
 | 9 Purge and doctor | 8 | sp-standard | ~170 |
@@ -429,7 +433,10 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   ending ", so this login was not started": an applying entry that is malformed (its `why`); two
   applying entries whose words differ (naming both); a first word `find_on_path(word,
   env.var("PATH"))` does not find ("runs `{word}`, which is not on PATH"). The path it finds is
-  `program`, never converted to a string.
+  `program`, never converted to a string, and absolute (Rulings, "The program"): `find_on_path`
+  returns a relative word with a `/` as it is (`process.rs:633-636`), so a relative result is
+  joined to the current directory, as `find_on_path` joins a relative `PATH` entry
+  (`:643-648`).
 
 - [ ] **Step 1: Write the failing tests.**
   - `tests/settings.rs`: `login_browser_entries_are_read_as_written` (a `browser`, an alias and an
@@ -447,6 +454,9 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
       `program == "/bin/sh"` (c's resolved on PATH) and `args` `["w"]` for a, `["e"]` for b and
       `["default"]` for c; `Email("B@X.CO")` gives b's, `Anyone` the default; no file gives
       `None`.
+    - `a_relative_program_is_made_absolute`: `browsers."work"` whose first word is a relative
+      path with a `/`, from the test's working directory to an executable in a temporary
+      directory: `program` is absolute and names that executable.
     - `a_program_under_a_path_that_is_not_utf8_keeps_its_bytes` (`#[cfg(target_os =
       "linux")]`): `PATH` a directory named `d` + byte `0xff` holding an executable `br`, and
       `browsers."work" = ["br"]`: `program` is exactly that path, byte for byte.
@@ -666,8 +676,9 @@ first, then `record`, `lock` and the directory.
   1. `real_login_root`, creating `login/` 0700 non-recursively when absent (a link or a file
      there refuses, and nothing is made);
   2. `sweep_login_dirs_under`, whose warnings become `SetUp::warnings`;
-  3. per name (the queue first under test-hooks, else random): create `<root>/<name>` 0700
-     non-recursively (an existing name is the next try); `hooks::point("login-dir-made")`;
+  3. per name (the queue first under test-hooks, else as Rulings' "Random name" says): create
+     `<root>/<name>` 0700 non-recursively (an existing name is the next try);
+     `hooks::point("login-dir-made")`;
      `FlockGuard::try_lock(<dir>/lock)`, making the candidate a `HeldDir` (`owned`); `home/`
      0700; `spelling = p.profile_spelling(&fs::canonicalize(home)?)`, which must name `home`
      itself: a `spelling` whose `symlink_metadata` is not `home`'s `FileId` (Linux, where NFC
@@ -957,7 +968,10 @@ first, then `record`, `lock` and the directory.
   - with `expected.account`: `prep.id` another account, or no row, is `NoSuchAccount(position)`
     (`prepare` finds the row by the login's identity key, which no replacement changes);
   - the row the login would replace (`prep.existing`, read again), with or without ACCOUNT: a
-    `managed_key_axis` kind is `ApiKeyLogin` (S§3.1 refuses an API-key account);
+    `managed_key_axis` kind is `ApiKeyLogin` (S§3.1 refuses an API-key account); and
+    `refuse_live_vault_files` (`lifecycle.rs:372`), since `commit_login` rewrites its
+    `vault/<id>.json` and `<id>.prev.json` by rename, which a live credential linked to either
+    would follow (the occupant's are checked by `refuse_destroying`, `:365`);
   - `check_identity_conflict` on the row, as `add` runs it again (`lifecycle.rs:885-889`);
   - the account `prep.occupant` would remove, when there is one, other than
     `expected.occupant`, is `NeedsConfirmation` naming it (no occupant, as when the login
@@ -1029,10 +1043,16 @@ first, then `record`, `lock` and the directory.
     vaults; no new account. The same with b at 2 and the child as `b@x.co`: stored in place, b's
     login renewed, nothing removed.
   - `a_login_whose_directory_was_replaced_never_reads_it`: after `child_logs_in`, `home` is
-    replaced by a link to another config home holding another identity and credential: the error
-    is `login-cleanup-failed` saying "nothing was stored"; the engine, from
+    replaced by a link to another config home holding the requested identity and a readable
+    credential of its own (so nothing but `verify` refuses it before the oracle): the error is
+    `login-cleanup-failed` saying "nothing was stored"; the engine, from
     `fx.engine_with_oracle` (`common/mod.rs:947`) with a test-local oracle that counts its calls,
     called it zero times; vaults and rows unchanged; the recorded item is gone.
+  - `a_live_credential_linked_to_the_account_s_vault_file_is_never_written_through`: Linux, a's
+    vault file linked as the live `.credentials.json`, as
+    `a_live_credential_that_links_to_an_accounts_vault_file_refuses_a_provider_purge`
+    (`tests/purge.rs:2198`) builds it, then `login a` as `a@x.co`: kind `deletion-refused`, the
+    live file's bytes and a's vault unchanged, no entries under `login_root`.
   - `a_login_whose_directory_went_while_the_oracle_answered_stores_nothing`: an engine from
     `fx.engine_with_oracle` whose oracle renames the login directory away, then answers
     `owner(email)`: `login-cleanup-failed` saying "nothing was stored" and naming the directory;
@@ -1350,8 +1370,9 @@ first, then `record`, `lock` and the directory.
     - `login 1` with `FAKE_CLAUDE_HOLD`; once ready, SIGKILL tagteam;
     - `purge --yes --json` is `login-running`, naming the directory;
     - `login 2` (no hold) succeeds, and the first directory and its item file are still there;
-    - create the hold file and wait for the first call's `exit`; then `login 2` again removes
-      the first directory and its item file.
+    - create the hold file, then wait (10 s deadline) until `probe_lock(<first dir>/lock)` is
+      `Free`: the fake notes `exit` before it exits, so its note does not show the inherited
+      descriptor gone; then `login 2` again removes the first directory and its item file.
 - [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --features
   test-hooks --test purge --test doctor --test login_dir`; unsandboxed, `cargo test -p tagteam
   --locked --features test-support --test login_cli a_login_whose`; `cargo test -p tagteam
@@ -1392,14 +1413,20 @@ first, then `record`, `lock` and the directory.
   --test freshen --test doctor --lib`; `cargo test -p tagteam --locked --features test-support
   --test cli --test tui_cli --test app` (unsandboxed); `cargo test -p tagteam --locked
   --features test-support --lib render`.
-- [ ] **Step 3: Change the texts.** Then this prints nothing. The one line it drops is
-  `LoginUnsupported`'s text (Task 5), whose "then run `tagteam add`" is meant: a provider with
-  no login has only `add`.
+- [ ] **Step 3: Change the texts.** Then this command, run in the checkout, prints exactly the
+  allow-list below, a count per file, so a missed remedy shows as a file or a count that is not
+  on it:
   ```sh
-  rg -n 'then run `tagteam add|tagteam add` again|again with `tagteam add|then `tagteam add|add --position' \
-    crates/tagteam-engine/src crates/tagteam-cc/src crates/tagteam/src \
-    | rg -v 'has no login tagteam can run'
+  rg -c 'then run `tagteam add|tagteam add` again|again with `tagteam add|then `tagteam add|add --position' crates/tagteam-engine/src crates/tagteam-cc/src crates/tagteam/src
   ```
+  ```text
+  crates/tagteam-engine/src/error.rs:1
+  crates/tagteam/src/auto.rs:1
+  ```
+  in either order. They are the intended matches: `error.rs`'s is `LoginUnsupported`'s text
+  (Task 5), whose "then run `tagteam add`" is meant, since a provider with no login has only
+  `add`; `auto.rs:459`'s is a test fixture's doc comment that describes logging in with `claude
+  /login`, then `tagteam add`. A new intended match is added here, by file and count, with why.
 - [ ] **Step 4: Run Step 2's commands; expect PASS.**
 - [ ] **Step 5: Commit**: "Point every new-login remedy at tagteam login".
 
@@ -1420,6 +1447,8 @@ first, then `record`, `lock` and the directory.
     10.5: S§3.1–§3.8 in brief, pointing at the login spec;
   - §10.5: step 2's summary lists login directories; step 6 refuses while a `login` runs; the full
     purge cleans up `login/`;
+  - "Clearing a quarantine" (`:960-966`): `login` joins `add`, `add-token` and `import` in
+    clearing it explicitly (S§4: `login N` clears a quarantine);
   - §12.5 (`:2504`): `login` among the explicit replacements. After the activation-epoch passage:
     it shares `import`'s session-owner warning; what it says about switching follows the live
     identity (S§3.6); a new account the live identity names records the same evidence.
@@ -1438,8 +1467,10 @@ first, then `record`, `lock` and the directory.
 
 - [ ] **Step 1: Write the documents.**
 - [ ] **Step 2: Check** that no README or SECURITY sentence promises more than Tasks 1–10 build,
-  and that no core-spec passage listing `add`, `add-token` and `import` as the explicit
-  replacements is left unamended (`rg -n 'add-token. and .import' docs/superpowers/specs/2026-09-26-tagteam-core-cli-design.md`).
+  and that the two core-spec lines that list the explicit replacers now name `login`:
+  `rg -n 'replace a login wholesale|clear it explicitly' docs/superpowers/specs/2026-09-26-tagteam-core-cli-design.md`
+  prints the `:626` and `:962` passages (as amended), each holding `` `login` `` with its
+  backticks, and no other line.
 - [ ] **Step 3: Commit**: "Record tagteam login in the core spec, README, SECURITY and CHANGELOG".
 
 ### Task 12: Linux probe of `BROWSER` by hand (controller, unsandboxed, no code)
@@ -1447,22 +1478,34 @@ first, then `record`, `lock` and the directory.
 **Depends on:** none. Run it first: if Linux ignores `BROWSER`, the line stops (S§1.3).
 
 S§1.3 repeats the probe of 2026-11-28 on Linux, in the Docker setup CONTRIBUTING describes
-(`CONTRIBUTING.md:83-97`: `rust:1.100.1`, `--init`, a non-root user with a passwd entry, `HOME`
-outside `/tmp`). Nothing of the checkout is mounted or built. Everything is made new inside a
-`--rm` container, and the verdict is the container's exit status, so nothing can pass on an
-earlier run's output. The URL is never printed: only "one argument", "https" and "redirect to
-localhost", and on a failure which check failed. The child's output, which holds the URL with
-its `state` and `code_challenge`, stays in the container and goes with it. Installing Claude
-Code needs the network; if Docker cannot connect, suspect the outbound firewall first.
+(`CONTRIBUTING.md:83-97`: `--init`, a non-root user with a passwd entry, `HOME` outside `/tmp`),
+with one departure: the image is `ubuntu:22.04` with `curl ca-certificates procps util-linux
+bsdutils`, since the `rust:1.100.1` image CONTRIBUTING names is not on Docker Hub ("not found")
+and the probe needs no Rust. Nothing of the checkout is built. Everything the probe judges is
+made new inside a `--rm` container, and the verdict is the container's exit status, so nothing
+can pass on an earlier run's output. The URL is never printed: only "one argument", "https" and
+"redirect to localhost", and on a failure which check failed. The child's output, which holds the
+URL with its `state` and `code_challenge`, stays in the container and goes with it. Installing
+Claude Code needs the network; if Docker cannot connect, suspect the outbound firewall first.
 
-- [ ] **Step 1:** run this as a Bash call of its own, `docker` first and alone (CLAUDE.md's
-  excluded commands); the call's exit status is the verdict. Each `INNER`, `REC` and `OUTER`
-  terminator starts its line when pasted:
+- [ ] **Step 1: Write the two scripts** with the Write tool, as
+  `<checkout>/.superpowers/probe/outer.sh` and `inner.sh` (untracked: `.gitignore:2`), without
+  the plan's two-space indent, and readable by others (0644), since the container's user is uid
+  1000. `outer.sh` runs as root:
   ```sh
-  docker run --rm -i --init rust:1.100.1 bash -s <<'OUTER'
+  #!/bin/bash
   set -euo pipefail
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq curl ca-certificates procps util-linux bsdutils > /dev/null
   useradd -m -u 1000 tester
-  setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/home/tester USER=tester bash -s <<'INNER'
+  exec setpriv --reuid=1000 --regid=1000 --clear-groups \
+    env HOME=/home/tester USER=tester bash /probe/inner.sh
+  ```
+  `inner.sh` runs as `tester`. The redirect must be exactly `http://localhost`, an optional
+  numeric port, then `/` or its end: no userinfo, no other host, and one `redirect_uri` only:
+  ```sh
+  #!/bin/bash
   set -euo pipefail
   curl -fsSL https://claude.ai/install.sh | bash
   export PATH="$HOME/.local/bin:$PATH"
@@ -1490,22 +1533,34 @@ Code needs the network; if Docker cannot connect, suspect the outbound firewall 
   n=$(tr -cd '\0' < "$probe/browser.args" | wc -c)
   [ "$n" -eq 1 ] || fail "the recorder got $n arguments, not one"
   url=$(tr -d '\0' < "$probe/browser.args")
-  case "$url" in https://*) echo "probe: one argument, https" ;; *) fail "not an https URL" ;; esac
-  ru=$(printf '%s' "$url" | sed -n 's/.*[?&]redirect_uri=\([^&]*\).*/\1/p')
+  [[ $url == https://* ]] || fail "not an https URL"
+  echo "probe: one argument, https"
+  query=${url#*\?}
+  [ "$query" != "$url" ] || fail "the URL has no query"
+  ru=; count=0
+  IFS='&' read -ra params <<< "$query"
+  for kv in "${params[@]}"; do
+    if [[ $kv == redirect_uri=* ]]; then ru=${kv#redirect_uri=}; count=$((count + 1)); fi
+  done
+  [ "$count" -eq 1 ] || fail "the URL has $count redirect_uri parameters, not one"
   ru=$(printf '%b' "$(printf '%s' "$ru" | sed 's/%/\\x/g')")
-  case "$ru" in
-    http://localhost:*/*|http://localhost/*) echo "probe: redirect to localhost" ;;
-    *) fail "redirect_uri is not on localhost" ;;
-  esac
+  re='^http://localhost(:[0-9]{1,5})?(/|$)'
+  [[ $ru =~ $re ]] || fail "redirect_uri is not exactly on localhost"
+  echo "probe: redirect to localhost"
   echo "probe: PASS"
-  INNER
-  OUTER
   ```
-- [ ] **Step 2:** Expected: exit status 0, the last line `probe: PASS`, after `claude --version`'s
+- [ ] **Step 2: Run** this as a Bash call of its own, nothing before or after it (`docker` runs
+  unsandboxed here only as a plain command: no heredoc, pipe or prefix); the call's exit status
+  is the verdict:
+  ```sh
+  docker run --rm --init -v <checkout>/.superpowers/probe:/probe:ro ubuntu:22.04 bash /probe/outer.sh
+  ```
+  `<checkout>` is the line's checkout, by its absolute path.
+- [ ] **Step 3:** Expected: exit status 0, the last line `probe: PASS`, after `claude --version`'s
   line. Any other status fails the task, whatever was printed before. If the recorder got nothing
   while `claude` was still running (Linux ignores `BROWSER`), **stop the line and report it to
-  Michael** with the output (S§1.3); do not finish the branch. Record the outcome and the Claude
-  Code version in the PR body.
+  Michael** with the output (S§1.3); do not finish the branch. Record the outcome, the image and
+  the Claude Code version in the PR body.
 
 ### Task 13: Verification (controller, unsandboxed)
 
