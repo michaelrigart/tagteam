@@ -18,6 +18,10 @@ use self::dir::{HeldDir, SetUp};
 pub mod browser;
 pub mod dir;
 
+/// The domain of the email `add-token` makes up for an account added without one (§10.2): no
+/// login page can be filled in with it.
+const PLACEHOLDER_DOMAIN: &str = "@token.local";
+
 /// What `tagteam login` was asked for (login spec §3.1).
 pub struct LoginRequest {
     pub provider: ProviderId,
@@ -149,7 +153,7 @@ impl Engine {
                         label: row.label,
                     });
                 }
-                row.email
+                row.email.filter(|e| !e.ends_with(PLACEHOLDER_DOMAIN))
             }
             None => req.email.clone(),
         };

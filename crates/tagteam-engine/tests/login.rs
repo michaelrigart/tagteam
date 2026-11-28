@@ -206,4 +206,13 @@ fn start_login_sets_up_the_login_command() {
     fs::remove_file(config_path(&fx.env)).unwrap();
     let plain = begin(&fx, &for_account(&fx, &a), &mut Vec::new());
     assert!(plain.spec().set.iter().all(|(name, _)| name != "BROWSER"));
+
+    let token = fx
+        .engine
+        .add_token(fx.add_token_options("sk-ant-oat01-setup"))
+        .unwrap()
+        .account;
+    assert_eq!(token.email.as_deref(), Some("setup-token-3@token.local"));
+    let placeholder = begin(&fx, &for_account(&fx, &token.id), &mut Vec::new());
+    assert_eq!(placeholder.spec().args, fx.cc.login_args(None).unwrap());
 }
