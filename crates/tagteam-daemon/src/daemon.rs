@@ -703,6 +703,29 @@ mod tests {
     }
 
     #[test]
+    fn a_store_migrated_past_this_build_stops_the_daemon_for_a_restart() {
+        // D4.5: a newer tagteam migrates the store after this daemon started on a store it could
+        // open. The upgrade watch ends serving, and the daemon exits to be restarted (75).
+        let home = Fx::new();
+        home.add_as("a@b.example", "Acme", None);
+        let started = Daemon::start(&home.engine, options(&home), &mut |n| panic!("{n}")).unwrap();
+        rusqlite::Connection::open(home.env.data_dir().join("tagteam.db"))
+            .unwrap()
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        let sink = Emitted::new(&home.clock);
+        let exit = started.serve(&sink, &Slices::none(&home.clock), &mut || 0.0);
+        assert_eq!(exit, DaemonExit::Restart);
+        let events: Vec<DaemonEvent> = sink.events().into_iter().map(|(_, e)| e).collect();
+        assert_eq!(
+            events.last(),
+            Some(&DaemonEvent::Stopping {
+                reason: StopReason::Schema
+            })
+        );
+    }
+
+    #[test]
     fn a_signal_while_waiting_for_daemon_lock_ends_start_interrupted() {
         // §14.1: the wait is a cancellation point. A lock whose record is not written yet is
         // held by "another process".

@@ -817,7 +817,83 @@ mod tests {
     }
 
     #[test]
-    fn a_signal_ends_the_children_then_locks_the_vault_then_lets_go_of_the_lock() {
+    fn teardown_keeps_everything_unless_the_vault_holds_the_live_generation() {
+        let _serial = crate::compat::sys::serial();
+        use crate::compat::keychain::random_hex;
+        use crate::compat::report::Redactor;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        const ID: &str = "01a";
+        let credential = |refresh: &str| {
+            json!({"claudeAiOauth": {"accessToken": "at", "refreshToken": refresh, "expiresAt": 1}})
+                .to_string()
+        };
+        // A scratch directory with its default home holding `live`'s generation, and a compat
+        // store whose vault holds `vault`'s, in the live phase, with a `tagteam` that switches
+        // and adds without a word of complaint.
+        let fixture = |live: &str, vault: &str| {
+            let scratch = make_scratch().unwrap();
+            let state =
+                std::env::temp_dir().join(format!("xtask-teardown-{}", random_hex().unwrap()));
+            fs::create_dir_all(&state).unwrap();
+            let state = fs::canonicalize(state).unwrap();
+            let fake = scratch.join("tagteam");
+            fs::write(
+                &fake,
+                "#!/bin/sh\n[ \"$1\" = switch ] && echo '{\"switched\":true}'\nexit 0\n",
+            )
+            .unwrap();
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+            let mut ctx = Ctx::offline(&scratch, &state, fake, Redactor::default());
+            ctx.oauth = Account {
+                id: ID.into(),
+                position: 1,
+                email: "t@x.co".into(),
+            };
+            ctx.live_active = true;
+            fs::write(ctx.paths(&ctx.live()).credentials_file, credential(live)).unwrap();
+            let dir = ctx.layout.data_dir().join("vault");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{ID}.json")), credential(vault)).unwrap();
+            ctx
+        };
+
+        let mut ctx = fixture("rt-live", "rt-vault");
+        let credentials = ctx.paths(&ctx.live()).credentials_file;
+        let mut report = Report::default();
+        let refused = teardown(&mut ctx, false, &mut report).unwrap_err().0;
+        assert!(
+            refused.contains("the vault does not hold the default home's generation"),
+            "{refused}"
+        );
+        assert!(ctx.layout.scratch.is_dir());
+        assert!(credentials.is_file());
+        assert_eq!(
+            report.teardown,
+            Some(vec![
+                "daemons stopped",
+                "account activated into the default home"
+            ]),
+            "it stops before {TAKEN_INTO_VAULT:?}"
+        );
+        fs::remove_dir_all(&ctx.layout.scratch).unwrap();
+        fs::remove_dir_all(&ctx.layout.state).unwrap();
+
+        let mut ctx = fixture("rt-same", "rt-same");
+        let mut report = Report::default();
+        teardown(&mut ctx, false, &mut report).unwrap();
+        let steps = report.teardown.unwrap();
+        assert!(steps.contains(&TAKEN_INTO_VAULT), "{steps:?}");
+        assert_eq!(steps.last(), Some(&TEARDOWN_LAST));
+        assert!(!ctx.layout.scratch.exists());
+        fs::remove_dir_all(&ctx.layout.state).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_child_a_dropped_vault_and_a_released_run_lock_each_do_their_part() {
+        // The order below is this test's own scopes, not `run()`'s: `run()` is not exercised. Each
+        // part is pinned on its own: the child's group ends, the vault locks when it drops, the
+        // run lock excludes until it is released, and the exit is 143.
         let _serial = crate::compat::sys::serial();
         use crate::compat::keychain::{Relock, Unlocked};
         use crate::compat::sys::{Cmd, signal, wait_until};
