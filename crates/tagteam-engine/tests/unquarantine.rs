@@ -72,37 +72,26 @@ fn add_token_over_a_quarantined_token_account_records_account_replaced() {
 
 #[test]
 fn a_landed_replacement_reconciled_by_the_next_lock_holder_records_account_replaced() {
-    // §12.5: the replacer died after its vault write; the next holder installs the login.
-    let fx = Fx::new();
-    let a = fx.add("a@x.co", "rt-a");
-    fx.add("b@x.co", "rt-b"); // live
-    quarantine(&fx, &a);
-    fx.begin_replacement(
-        &a,
-        &credential("a@x.co", "rt-a9"),
-        &Fx::oauth_account("a@x.co"),
-        "oauth",
-    );
-    drop(fx.engine.lock_account(&a).unwrap());
-    assert_eq!(unquarantines(&fx), one(&a, "account-replaced", "cli"));
-}
-
-#[test]
-fn a_landed_replacement_reconciled_under_the_daemon_records_the_daemon() {
-    // The replacer died after its vault write; the daemon is the next lock holder, so the release
-    // it finishes is recorded as the daemon's, not as `cli` (review refactor §11).
-    let fx = Fx::new();
-    let a = fx.add("a@x.co", "rt-a");
-    fx.add("b@x.co", "rt-b"); // live
-    quarantine(&fx, &a);
-    fx.begin_replacement(
-        &a,
-        &credential("a@x.co", "rt-a9"),
-        &Fx::oauth_account("a@x.co"),
-        "oauth",
-    );
-    drop(fx.engine_as(EventSource::Daemon).lock_account(&a).unwrap());
-    assert_eq!(unquarantines(&fx), one(&a, "account-replaced", "daemon"));
+    // §12.5: the replacer died after its vault write; the next holder installs the login, and the
+    // release it finishes is recorded as that holder's own (review refactor §11).
+    for source in [EventSource::Cli, EventSource::Daemon] {
+        let fx = Fx::new();
+        let a = fx.add("a@x.co", "rt-a");
+        fx.add("b@x.co", "rt-b"); // live
+        quarantine(&fx, &a);
+        fx.begin_replacement(
+            &a,
+            &credential("a@x.co", "rt-a9"),
+            &Fx::oauth_account("a@x.co"),
+            "oauth",
+        );
+        drop(fx.engine_as(source).lock_account(&a).unwrap());
+        assert_eq!(
+            unquarantines(&fx),
+            one(&a, "account-replaced", source.as_str()),
+            "{source:?}"
+        );
+    }
 }
 
 #[test]
@@ -141,30 +130,22 @@ fn a_capture_of_an_account_with_no_quarantine_records_nothing() {
 fn a_refresh_after_the_gate_releases_a_stale_quarantine_records_one_event() {
     // §7.4: the gate releases a quarantine bound to an older generation, then its refresh
     // writes a new fingerprint through `persist_generation`, which finds nothing left to clear.
-    let fx = Fx::new();
-    let a = due(&fx);
-    fx.script_refresh(Some("rt-a3"));
-    fx.quarantine(&a, "invalid_grant", "sha256:an-older-generation");
-    let snapshot = fx.vault_bytes(&a).unwrap();
-    fx.engine
-        .refresh_stored(fx.cc.as_ref(), &a, &snapshot)
-        .unwrap();
-    assert_eq!(fx.vault_refresh_token(&a).as_deref(), Some("rt-a3"));
-    assert_eq!(unquarantines(&fx), one(&a, "credentials-replaced", "cli"));
-}
-
-#[test]
-fn the_gate_s_release_under_auto_records_auto() {
-    let fx = Fx::new();
-    let a = due(&fx);
-    fx.script_refresh(Some("rt-a3"));
-    fx.quarantine(&a, "invalid_grant", "sha256:an-older-generation");
-    let snapshot = fx.vault_bytes(&a).unwrap();
-    fx.engine_as(EventSource::Auto)
-        .refresh_stored(fx.cc.as_ref(), &a, &snapshot)
-        .unwrap();
-    assert_eq!(fx.vault_refresh_token(&a).as_deref(), Some("rt-a3"));
-    assert_eq!(unquarantines(&fx), one(&a, "credentials-replaced", "auto"));
+    for source in [EventSource::Cli, EventSource::Auto] {
+        let fx = Fx::new();
+        let a = due(&fx);
+        fx.script_refresh(Some("rt-a3"));
+        fx.quarantine(&a, "invalid_grant", "sha256:an-older-generation");
+        let snapshot = fx.vault_bytes(&a).unwrap();
+        fx.engine_as(source)
+            .refresh_stored(fx.cc.as_ref(), &a, &snapshot)
+            .unwrap();
+        assert_eq!(fx.vault_refresh_token(&a).as_deref(), Some("rt-a3"));
+        assert_eq!(
+            unquarantines(&fx),
+            one(&a, "credentials-replaced", source.as_str()),
+            "{source:?}"
+        );
+    }
 }
 
 #[test]

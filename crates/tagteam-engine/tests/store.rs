@@ -462,17 +462,29 @@ fn a_malformed_prior_journal_snapshot_is_reported_not_silently_dropped() {
     };
     s.insert_journal(&held_guard(&env), &j).unwrap();
     drop(s);
-    {
-        // A `prior` snapshot missing a required field: valid JSON, not a valid JournalRow.
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute(
-            "UPDATE switch_journal SET prior = ?1 WHERE provider = ?2",
-            rusqlite::params![r#"{"provider":"claude-code"}"#, "claude-code"],
-        )
-        .unwrap();
+    let array = r#"["claude-code",1,2,"a","b",null,null,"sha256:b",null,5,null]"#;
+    let nested = format!(
+        r#"{{"provider":"claude-code","holder_pid":1,"holder_start":2,"from_id":"a","to_id":"b","from_fp":null,"from_identity":null,"to_fp":"sha256:b","to_epoch":null,"started_at":5,"prior":{array}}}"#
+    );
+    let priors = [
+        // Missing a required field: valid JSON, not a valid JournalRow.
+        r#"{"provider":"claude-code"}"#.to_owned(),
+        // A pid that does not fit a u32.
+        r#"{"provider":"claude-code","holder_pid":4294967296,"holder_start":2,"from_id":"a","to_id":"b","from_fp":null,"from_identity":null,"to_fp":"sha256:b","to_epoch":null,"started_at":5,"prior":null}"#.to_owned(),
+        array.to_owned(),
+        nested,
+    ];
+    for prior in priors {
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE switch_journal SET prior = ?1 WHERE provider = ?2",
+                rusqlite::params![prior, "claude-code"],
+            )
+            .unwrap();
+        let s = Store::open(&path).unwrap();
+        assert!(s.journal(&cc()).is_err(), "{prior}");
     }
-    let s = Store::open(&path).unwrap();
-    assert!(s.journal(&cc()).is_err());
 }
 
 #[test]
@@ -1664,79 +1676,6 @@ fn a_prior_snapshot_is_stored_as_it_was() {
         .to_string()
     );
     assert_eq!(s.journal(&cc()).unwrap().unwrap(), replaced);
-}
-
-#[test]
-fn a_prior_snapshot_whose_pid_exceeds_u32_is_malformed() {
-    let d = tempfile::tempdir().unwrap();
-    let env = Env::for_test(d.path());
-    let path = d.path().join("t.db");
-    let s = Store::open(&path).unwrap();
-    let a = add(&s, &cc(), "a", "a@x.co", 1);
-    let b = add(&s, &cc(), "b", "b@x.co", 2);
-    let j = JournalRow {
-        provider: cc(),
-        holder: ProcessStamp { pid: 1, start: 2 },
-        from_id: Some(a),
-        to_id: b,
-        from_fp: None,
-        from_identity: None,
-        to_fp: "sha256:b".into(),
-        to_epoch: None,
-        started_at: 5,
-        prior: None,
-    };
-    s.insert_journal(&held_guard(&env), &j).unwrap();
-    drop(s);
-    let prior = r#"{"provider":"claude-code","holder_pid":4294967296,"holder_start":2,"from_id":"a","to_id":"b","from_fp":null,"from_identity":null,"to_fp":"sha256:b","to_epoch":null,"started_at":5,"prior":null}"#;
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute(
-            "UPDATE switch_journal SET prior = ?1 WHERE provider = ?2",
-            rusqlite::params![prior, "claude-code"],
-        )
-        .unwrap();
-    let s = Store::open(&path).unwrap();
-    assert!(s.journal(&cc()).is_err());
-}
-
-#[test]
-fn a_prior_snapshot_stored_as_an_array_is_malformed() {
-    let d = tempfile::tempdir().unwrap();
-    let env = Env::for_test(d.path());
-    let path = d.path().join("t.db");
-    let s = Store::open(&path).unwrap();
-    let a = add(&s, &cc(), "a", "a@x.co", 1);
-    let b = add(&s, &cc(), "b", "b@x.co", 2);
-    let j = JournalRow {
-        provider: cc(),
-        holder: ProcessStamp { pid: 1, start: 2 },
-        from_id: Some(a),
-        to_id: b,
-        from_fp: None,
-        from_identity: None,
-        to_fp: "sha256:b".into(),
-        to_epoch: None,
-        started_at: 5,
-        prior: None,
-    };
-    s.insert_journal(&held_guard(&env), &j).unwrap();
-    drop(s);
-    let array = r#"["claude-code",1,2,"a","b",null,null,"sha256:b",null,5,null]"#;
-    let nested = format!(
-        r#"{{"provider":"claude-code","holder_pid":1,"holder_start":2,"from_id":"a","to_id":"b","from_fp":null,"from_identity":null,"to_fp":"sha256:b","to_epoch":null,"started_at":5,"prior":{array}}}"#
-    );
-    for prior in [array.to_owned(), nested] {
-        rusqlite::Connection::open(&path)
-            .unwrap()
-            .execute(
-                "UPDATE switch_journal SET prior = ?1 WHERE provider = ?2",
-                rusqlite::params![prior, "claude-code"],
-            )
-            .unwrap();
-        let s = Store::open(&path).unwrap();
-        assert!(s.journal(&cc()).is_err(), "{prior}");
-    }
 }
 
 #[test]
