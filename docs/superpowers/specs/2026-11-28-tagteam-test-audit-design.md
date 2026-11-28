@@ -353,8 +353,11 @@ increments, because no non-test code changes.
 
 Recorded at the end of the run; the sections above are as signed.
 
-- Test count: 4,814 before, 4,796 after. Twelve new gap tests, three existing tests extended,
-  four tests replaced by three, 31 removed or merged.
+- Test count: 4,814 before, 4,796 after: 17 new tests and 35 gone. The new ones are twelve gap
+  tests, the three replacements of §5, and two that took merges (the rollback table test and
+  the unattributed drill in the engine's token view). The ones gone are the four that §5
+  replaced and 31 removed or merged. Four existing tests were extended for §4.7: one in
+  `pace.rs`, one in `update.rs` and two in `security.rs`.
 - The second `LiveMoved` (§4.5) is reachable by the two-rescue route and has its test.
 - Rows of §6 that were not acted on after all, their tests kept. In each, no mutation made the
   survivor fail at the moved assertion, or the removed test turned out to be the only one of its
