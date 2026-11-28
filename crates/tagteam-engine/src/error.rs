@@ -303,6 +303,15 @@ pub enum EngineError {
     /// reports its own `LockError::Interrupted`; `signal()` reads either.
     #[error("interrupted")]
     Interrupted(i32),
+    /// Login spec §3.7: the cleanup of a login's directory stopped. `said` is how the login
+    /// ended, `left` what remains of the directory and its Keychain items.
+    #[error("{said}, but {} could not be cleaned up ({detail}); {left}", dir.display())]
+    LoginCleanupFailed {
+        dir: PathBuf,
+        said: String,
+        detail: String,
+        left: String,
+    },
 }
 
 /// Which guard refused, which decides its wording (review refactor §8.4).
@@ -670,6 +679,7 @@ impl EngineError {
             EngineError::DeletionRefused { .. } => "deletion-refused",
             EngineError::AtPath { source, .. } => source.kind(),
             EngineError::Interrupted(_) => "interrupted",
+            EngineError::LoginCleanupFailed { .. } => "login-cleanup-failed",
         }
     }
 
@@ -1146,6 +1156,15 @@ mod tests {
                 "interrupted",
             ),
             (EngineError::Interrupted(1), "interrupted"),
+            (
+                EngineError::LoginCleanupFailed {
+                    dir: PathBuf::from("x"),
+                    said: "nothing was stored".into(),
+                    detail: "d".into(),
+                    left: "l".into(),
+                },
+                "login-cleanup-failed",
+            ),
         ];
         let refusals = [
             DeletionRefusal::LiveLoginKeychain {

@@ -3,15 +3,17 @@
 //! login left.
 
 use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read as _};
 use std::os::fd::RawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tagteam_core::ProviderId;
+use tagteam_provider::atomic::write_atomic_private;
 use tagteam_provider::profile::{ProfileMarker, canonical_profile_path};
 use tagteam_provider::{
     Env, FlockGuard, ItemName, LockProbe, MutationGuard, Provider, Read, ReadError, probe_lock,
@@ -21,10 +23,13 @@ use crate::engine::Engine;
 use crate::error::EngineError;
 use crate::fsutil::{FileId, absent};
 use crate::hooks;
+use crate::login::browser::BrowserCommand;
 
 const LOCK: &str = "lock";
 const RECORD: &str = "record";
 const HOME: &str = "home";
+const OPEN_URL: &str = "open-url";
+const NAME_TRIES: usize = 16;
 const RECORD_FORMAT: &str = "tagteam-login";
 const RECORD_VERSION: i64 = 1;
 
@@ -105,6 +110,23 @@ impl LoginRecord {
             Ok(record) => Read::Present(record),
             Err(detail) => unreadable(detail.into()),
         }
+    }
+
+    /// Writes `record` in `dir`, 0600.
+    pub(crate) fn write(&self, dir: &Path) -> io::Result<()> {
+        let items: Vec<Value> = self
+            .items
+            .iter()
+            .map(|i| json!({"service": i.service, "account": i.account}))
+            .collect();
+        let bytes = serde_json::to_vec(&json!({
+            "format": RECORD_FORMAT,
+            "version": RECORD_VERSION,
+            "provider": self.provider.as_str(),
+            "spelling": self.spelling,
+            "items": items,
+        }))?;
+        write_atomic_private(&dir.join(RECORD), &bytes, 0o600)
     }
 
     fn parse(v: &Value) -> Result<LoginRecord, &'static str> {
@@ -367,6 +389,20 @@ struct Done {
 }
 
 impl Done {
+    /// A cleanup of `dir` that has done nothing yet.
+    fn of(dir: &HeldDir) -> Done {
+        Done {
+            dir: dir.path.clone(),
+            home_left: dir.home.is_some(),
+            items: dir
+                .record
+                .iter()
+                .flat_map(|r| &r.items)
+                .map(|item| (item.clone(), ItemState::NotDeleted))
+                .collect(),
+        }
+    }
+
     fn stop(self, detail: impl Into<String>, dir_ours: bool) -> Unclean {
         Unclean {
             dir: self.dir,
@@ -477,16 +513,7 @@ impl Engine {
         mut dir: HeldDir,
         _guard: &MutationGuard,
     ) -> Result<(), Unclean> {
-        let mut done = Done {
-            dir: dir.path.clone(),
-            home_left: dir.home.is_some(),
-            items: dir
-                .record
-                .iter()
-                .flat_map(|r| &r.items)
-                .map(|item| (item.clone(), ItemState::NotDeleted))
-                .collect(),
-        };
+        let mut done = Done::of(&dir);
         if !dir.verify(&self.env) {
             let (true, Some(record)) = (dir.owned, &dir.record) else {
                 return Err(done.stop(MOVED, false));
@@ -753,5 +780,211 @@ impl Engine {
             }
         }
         Ok(claims)
+    }
+}
+
+/// How the login a cleanup follows ended, for its error: what `finish_login` read, never assumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginEnd {
+    Stored,
+    NotStored(String),
+    MaybeStored(String),
+}
+
+/// A login directory set up and held, and the launcher in it when a browser command applies.
+#[derive(Debug)]
+pub struct SetUp {
+    pub dir: HeldDir,
+    pub launcher: Option<PathBuf>,
+}
+
+/// What a candidate directory turned out to be.
+enum Filled {
+    /// Another login's or a profile's Keychain items are under its name.
+    Taken,
+    Ready(Option<PathBuf>),
+}
+
+/// `open-url` (login spec §3.3): `exec`s `command`'s words single-quoted, `"$1"` last. The words
+/// are bytes: the program's path need not be UTF-8.
+fn launcher_script(command: &BrowserCommand) -> Vec<u8> {
+    let words = std::iter::once(command.program.as_os_str().as_bytes())
+        .chain(command.args.iter().map(|a| a.as_bytes()));
+    let mut script = b"#!/bin/sh\nexec".to_vec();
+    for word in words {
+        script.extend_from_slice(b" '");
+        for &byte in word {
+            if byte == b'\'' {
+                script.extend_from_slice(b"'\\''");
+            } else {
+                script.push(byte);
+            }
+        }
+        script.push(b'\'');
+    }
+    script.extend_from_slice(b" \"$1\"\n");
+    script
+}
+
+impl Engine {
+    /// Login spec §3.3 step 2, under one short hold of the mutation guard. The sweep's
+    /// warnings are pushed onto `warnings` as it makes them, so they survive an error after it.
+    /// Until it returns `SetUp` it owns its candidate: an error before the candidate's lock is
+    /// held removes the empty directory, and from the lock on every error is returned only
+    /// after the candidate's cleanup.
+    pub fn set_up_login_dir(
+        &self,
+        p: &dyn Provider,
+        browser: Option<&BrowserCommand>,
+        warnings: &mut Vec<String>,
+    ) -> Result<SetUp, EngineError> {
+        let guard = self.acquire_guard(MutationGuard::TIMEOUT)?;
+        let root = match real_login_root(&self.env)? {
+            Some(root) => root,
+            None => {
+                let root = login_root(&self.env);
+                DirBuilder::new()
+                    .mode(0o700)
+                    .create(&root)
+                    .map_err(|e| at(&root, e))?;
+                root
+            }
+        };
+        warnings.extend(self.sweep_login_dirs_under(&guard));
+        for _ in 0..NAME_TRIES {
+            let path = root.join(self.login_name());
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(at(&path, e).into()),
+            }
+            let mut dir = self.hold_candidate(&path).inspect_err(|_| {
+                let _ = fs::remove_dir(&path);
+            })?;
+            match self.fill_candidate(p, browser, &mut dir) {
+                Ok(Filled::Ready(launcher)) => return Ok(SetUp { dir, launcher }),
+                Ok(Filled::Taken) => {
+                    self.clean_login_dir(dir, &guard).map_err(|u| {
+                        io::Error::other(format!("{}: {}; {}", u.dir.display(), u.detail, u.left()))
+                    })?;
+                }
+                Err(e) => {
+                    if self.clean_login_dir(dir, &guard).is_err() {
+                        tracing::warn!(
+                            "a login directory that could not be set up could not be cleaned up either"
+                        );
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Err(io::Error::other(format!(
+            "no login directory name with new Keychain items in {NAME_TRIES} tries"
+        ))
+        .into())
+    }
+
+    /// The next name to try: a queued one under test-hooks, else 16 random lowercase hex digits.
+    fn login_name(&self) -> String {
+        #[cfg(feature = "test-hooks")]
+        if let Some(name) = self.login_names.lock().unwrap().pop_front() {
+            return name;
+        }
+        format!("{:016x}", fastrand::u64(..))
+    }
+
+    /// The directory just made at `path`, its `lock` taken.
+    fn hold_candidate(&self, path: &Path) -> Result<HeldDir, EngineError> {
+        hooks::point(self, "login-dir-made")?;
+        let lock = FlockGuard::try_lock(&path.join(LOCK))
+            .map_err(|e| at(path, e))?
+            .ok_or_else(|| io::Error::other(format!("{}: its `lock` is held", path.display())))?;
+        Ok(HeldDir::fix(path, lock, true)
+            .map_err(|why| io::Error::other(format!("{}: {why}", path.display())))?)
+    }
+
+    /// Makes `dir`'s `home`, checks the name's Keychain items are new, and writes `record` and
+    /// the launcher.
+    fn fill_candidate(
+        &self,
+        p: &dyn Provider,
+        browser: Option<&BrowserCommand>,
+        dir: &mut HeldDir,
+    ) -> Result<Filled, EngineError> {
+        let home = dir.home();
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&home)
+            .map_err(|e| at(&home, e))?;
+        let home_meta = fs::symlink_metadata(&home).map_err(|e| at(&home, e))?;
+        dir.home = Some(FileId::of(&home_meta));
+        let spelling = p.profile_spelling(&fs::canonicalize(&home).map_err(|e| at(&home, e))?);
+        if !fs::symlink_metadata(&spelling).is_ok_and(|m| FileId::of(&m) == FileId::of(&home_meta))
+        {
+            return Err(EngineError::InvalidInput(format!(
+                "{} cannot be exported as itself, so it cannot be a login's config directory",
+                home.display()
+            )));
+        }
+        let items = p.home_items(&self.env, &spelling);
+        let guarded = self.guarded_items()?;
+        let claims = self.login_claims(&dir.path)?;
+        if items.iter().any(|item| {
+            is_guarded(&guarded, item) || claims.iter().any(|(c, _)| c.service == item.service)
+        }) {
+            return Ok(Filled::Taken);
+        }
+        match p.items_exist(&items) {
+            Read::Present(true) => return Ok(Filled::Taken),
+            Read::Present(false) | Read::Absent => {}
+            Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
+        }
+        let record = LoginRecord {
+            provider: p.id(),
+            spelling,
+            items,
+        };
+        record
+            .write(&dir.path)
+            .map_err(|e| at(&dir.path.join(RECORD), e))?;
+        dir.record = Some(record);
+        hooks::point(self, "login-recorded")?;
+        let launcher = browser
+            .map(|command| {
+                let path = dir.path.join(OPEN_URL);
+                write_atomic_private(&path, &launcher_script(command), 0o700)
+                    .map(|()| path.clone())
+                    .map_err(|e| at(&path, e))
+            })
+            .transpose()?;
+        Ok(Filled::Ready(launcher))
+    }
+
+    /// Login spec §3.7 for a directory this process set up: `clean_login_dir` under a guard it
+    /// takes, an `Unclean` becoming `LoginCleanupFailed`. A guard that cannot be taken (a
+    /// timeout, or a signal that arrives while it waits) deletes nothing, and the next sweep
+    /// cleans the directory up. A signal already pending is taken before the wait, so only a
+    /// new one ends it, and requested again after the cleanup unless a new one arrived.
+    pub fn clean_up_login_dir(&self, dir: HeldDir, end: LoginEnd) -> Result<(), EngineError> {
+        let pending = self.env.cancel.take();
+        let cleaned = match self.acquire_guard(MutationGuard::TIMEOUT) {
+            Ok(guard) => self.clean_login_dir(dir, &guard),
+            Err(e) => Err(Done::of(&dir).stop(e.to_string(), true)),
+        };
+        if let Some(signal) = pending
+            && self.env.cancel.requested().is_none()
+        {
+            self.env.cancel.request(signal);
+        }
+        cleaned.map_err(|unclean| EngineError::LoginCleanupFailed {
+            said: match end {
+                LoginEnd::Stored => "the login was stored".to_owned(),
+                LoginEnd::NotStored(why) => format!("nothing was stored ({why})"),
+                LoginEnd::MaybeStored(why) => format!("the login may have been stored ({why})"),
+            },
+            left: unclean.left(),
+            detail: unclean.detail,
+            dir: unclean.dir,
+        })
     }
 }
