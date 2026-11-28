@@ -1,6 +1,6 @@
 # tagteam — acting on the November 2026 test audit
 
-**Status:** Approved
+**Status:** Implemented — https://github.com/michaelrigart/tagteam/pull/70
 **Date:** 2026-11-28
 **Scope:** test code only, in `crates/tagteam-engine`, `crates/tagteam-cc`,
 `crates/tagteam-provider`, `crates/tagteam-core`, `crates/tagteam-daemon`, `crates/tagteam-tui`,
@@ -348,3 +348,28 @@ Seen during the recon and not acted on; each is a question about production code
 
 The plan is `docs/superpowers/plans/2026-11-28-tagteam-test-audit.md`. One pull request; no
 increments, because no non-test code changes.
+
+## 11. Outcome
+
+Recorded at the end of the run; the sections above are as signed.
+
+- Test count: 4,814 before, 4,796 after. Twelve new gap tests, three existing tests extended,
+  four tests replaced by three, 31 removed or merged.
+- The second `LiveMoved` (§4.5) is reachable by the two-rescue route and has its test.
+- Rows of §6 that were not acted on after all, their tests kept. In each, no mutation made the
+  survivor fail at the moved assertion, or the removed test turned out to be the only one of its
+  kind:
+  - engine `src/rescue.rs:577`: a failed write leaves the vault as it was, so the moved vault
+    assertion can never be the one that fails;
+  - engine `tests/purge.rs:1853`: the shared mutation fails the survivor at its `unwrap_err`,
+    before the moved assertions;
+  - engine `tests/collect.rs:1050`: every account a round collects gets an outcome, so the
+    outcomes assertion fails before the moved bearer assertion;
+  - CLI `tests/tui_pty.rs:554`: the pty test passes under the mutation its unit twin catches;
+  - CLI `tests/tui_pty.rs:683`: the only test of a lone Esc through the real terminal after a
+    reply.
+- §6.5 says nine rows leave `chrome.rs:648`; eight were outside the kept list, and eight left.
+- The teardown test of §4.7 runs its equal-generations case with `keep`, and its refusal case
+  without its homes directory, so that neither can reach the cleanup of daemon sockets under
+  `/tmp`.
+- The revert checks, one line per row, are in the pull request.

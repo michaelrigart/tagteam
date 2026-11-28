@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Approved
+**Status:** Implemented — https://github.com/michaelrigart/tagteam/pull/70. This plan has been run; do not run it again.
 
 **Goal:** Fill the confirmed test gaps, replace the confirmed tests that cannot catch their bug,
 and remove or merge the confirmed duplicates, with a revert check behind every change.
