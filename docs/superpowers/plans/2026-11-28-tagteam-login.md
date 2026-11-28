@@ -109,12 +109,8 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   the command's own load printed (the config-mappings ruling).
 - **The program** is resolved at pre-flight with `find_on_path` on the engine's `PATH`, made
   absolute, and the launcher `exec`s that path.
-- **Launcher text (S§8):** `#!/bin/sh\nexec 'w0' 'w1' … "$1"\n`, `w0` the program's OS bytes
-  (`OsStrExt::as_bytes`) and the others the configured words, every `'` in each written `'\''`;
-  built as bytes and written 0700 by `write_atomic_private` (`atomic.rs:188`, which takes
-  bytes).
-- **Random name (S§8):** 16 lowercase hex digits (`fastrand::u64`), at most 16 tries, then
-  `EngineError::Io("no login directory name with new Keychain items in 16 tries")`.
+- **Launcher text and random name (S§8):** both are Task 4's contract, stated there in full (a
+  task carries every rule its implementer needs).
 - **A login directory's lifecycle** has one shape for every path (Task 3). A `HeldDir` is a
   directory whose `lock` this process holds, fixed by `FileId` when taken (set-up makes one,
   and the sweep and purge take a leftover's by `try_lock`). `verify` (the directory and `lock`
@@ -166,6 +162,29 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   replaces gets `refuse_live_vault_files`, as an occupant it removes does. `start_login`'s probe
   writes no file (the file vault's `probe_write` is the trait's `Ok(true)`, `vault.rs:61-65`;
   only `KeychainVault` overrides it), so it needs none.
+- **The activation after a failed replacement** (the controller's ruling, review round 6):
+  `login` uses the explicit-replacement path as `import` does (S§3.4, core §12.5). With the
+  live identity naming the account, `begin_replacement` records it as the activation
+  (`store/mod.rs:1230-1236`) and `rollback_replacement` restores only its epoch
+  (`:1333-1340`), as its doc says (`:1184-1186`), so a failed vault write leaves the activation
+  naming the live account. `import_over` reaches the same with the same inputs
+  (`import.rs:241-272` → `commit_login`, `lifecycle.rs:729-753` → `reconcile_replacement`,
+  `engine.rs:731-750`). It is that path's behaviour, shared with `import`; changing it is outside
+  this spec (Proposed follow-ups).
+- **`.prev` after a failed second vault write** (the controller's ruling, review round 6):
+  `Vault::store` writes the current generation to `.prev` before writing the new one
+  (`vault.rs:201-212`), so a failure of the second write leaves `.prev` holding the current
+  generation and the older one lost, for `import`, `add` and `add-token` as for `login`
+  (`lifecycle.rs:737`). It is that path's behaviour; changing it is outside this spec
+  (Proposed follow-ups).
+- **A new login's remedy follows the account's kind** (S§3.9): one helper, `relogin_args(p,
+  row)`, gives `login {n}` for a kind a browser login renews (`refreshable`, `shape.rs:174-178`)
+  and `add-token` otherwise. An API key is refused by `login`; a setup token is allowed by the
+  `add-token` ruling above, but its row's identity key is the email with no organisation
+  (`shape.rs:269-271`, the key at `tagteam-cc/src/provider.rs:320-322`), which an OAuth login's
+  identity normally does not match, so `login N` would end in `login-mismatch`. Both are
+  pointed at `add-token`, which stored them. Every remedy Task 10 changes takes its command
+  from the helper.
 - **Rechecked under the store's locks**, since the browser may be open for minutes: one
   `recheck`, after `lock_prepared` (whose reconciliation of a pending replacement may change the
   row), re-establishes `Expected` in account ids: with ACCOUNT, `prep.id` is that id and its
@@ -224,7 +243,7 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 
 | File | Responsibility |
 |---|---|
-| `crates/tagteam-provider/src/{provider.rs,lib.rs,process.rs,flock.rs,cancel.rs}` | `ItemName`; `Provider::{login_args, home_items, items_exist, delete_items}`; `spawn_session_with`; `FlockGuard::fd`; `take`'s takers |
+| `crates/tagteam-provider/src/{provider.rs,lib.rs,process.rs,flock.rs,cancel.rs,keychain.rs}` | `ItemName`; `Provider::{login_args, home_items, items_exist, delete_items}`; `spawn_session_with`; `FlockGuard::fd`; `take`'s takers; `FakeKeychain::calls_naming` (Task 9) |
 | `crates/tagteam-cc/src/{provider.rs,live.rs,doctor.rs}` | Claude Code's login argv, item names, exact deletes; `cc.auth`'s remedy |
 | `crates/tagteam-fake/src/provider.rs` | FakeAgent's login, and `without_login` |
 | `crates/tagteam-engine/src/settings.rs` | `BrowserEntry`, `LoginSettings`, the read, the unknown-key arm |
@@ -238,7 +257,7 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | `crates/tagteam-engine/src/purge.rs`, `crates/tagteam/src/purge_cmd.rs` | a full purge's login directories |
 | `crates/tagteam-engine/src/doctor/{mod.rs,login.rs}` | `login.browser`, `login.leftover` |
 | `crates/tagteam-engine/src/engine.rs` | test-hooks name queue |
-| engine relogin texts (`error.rs`, `active.rs`, `switch/{support,plan}.rs`, `bootstrap.rs`, `provenance.rs`, `doctor/{accounts,profiles,sessions}.rs`), `crates/tagteam/src/render.rs` | S§3.9 |
+| engine relogin texts (`error.rs`, `active.rs`, `launch.rs`, `switch/{support,plan,transact,freshen}.rs`, `bootstrap.rs`, `provenance.rs`, `doctor/{accounts,profiles,sessions}.rs`), `crates/tagteam/src/render.rs` | S§3.9, `relogin_args` |
 | `crates/tagteam/src/{cli.rs,run.rs,app/mod.rs,app/dispatch.rs}`, `app/commands/{mod.rs,login.rs}` | the command |
 | `crates/tagteam/tests/common/mod.rs` | the fake `claude`'s `auth login` mode and login helpers |
 | `crates/tagteam-engine/tests/common/mod.rs` | `Fx::plant_login`, `Fx::login_ready`, `Fx::child_logs_in`, `owner`, `FakeFx::with_fake` |
@@ -257,8 +276,8 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | 6 `finish_login` | 5 | sp-architect | ~285 |
 | 7 The fake `claude` | 6 | sp-mechanical | 0 (test support) |
 | 8 The command | 7 | sp-standard | ~185 |
-| 9 Purge and doctor | 8 | sp-standard | ~170 |
-| 10 Texts | 9 | sp-mechanical | ~40 |
+| 9 Purge and doctor | 8 | sp-standard | ~175 |
+| 10 Texts | 9 | sp-standard | ~60 |
 | 11 Records | none | sp-mechanical | docs |
 | 12 Linux probe of `BROWSER` by hand | none | controller, unsandboxed | 0 |
 | 13 Verification | 1–12 | controller, unsandboxed | 0 |
@@ -287,7 +306,7 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | Purge | 9 `a_full_purge_cleans_up_login_directories_and_refuses_while_one_runs`, `a_login_started_between_the_plan_and_the_purge_refuses_it` |
 | Leftovers | 9 `leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor` |
 | Cancel | 8 `a_signal_during_the_child_cleans_up_and_exits_with_its_code`; 4 `a_cleanup_after_a_signal_still_runs` |
-| Texts | 10 `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message` |
+| Texts | 10 `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message`, `a_missing_credential_s_remedy_follows_the_account_kind` |
 | Compat, `auth-login-env` / end to end | increment 2 (S§7); S§1.3's Linux probe is Task 12, by hand |
 
 ### Task 1: Provider side
@@ -676,8 +695,11 @@ first, then `record`, `lock` and the directory.
   1. `real_login_root`, creating `login/` 0700 non-recursively when absent (a link or a file
      there refuses, and nothing is made);
   2. `sweep_login_dirs_under`, whose warnings become `SetUp::warnings`;
-  3. per name (the queue first under test-hooks, else as Rulings' "Random name" says): create
-     `<root>/<name>` 0700 non-recursively (an existing name is the next try);
+  3. per name: under test-hooks the queued names first, else 16 lowercase hex digits
+     (`format!("{:016x}", fastrand::u64(..))`). At most 16 names are tried, each counting
+     whether it already exists or its items are taken; then set-up refuses with
+     `EngineError::Io("no login directory name with new Keychain items in 16 tries")`. For each:
+     create `<root>/<name>` 0700 non-recursively (an existing name is the next try);
      `hooks::point("login-dir-made")`;
      `FlockGuard::try_lock(<dir>/lock)`, making the candidate a `HeldDir` (`owned`); `home/`
      0700; `spelling = p.profile_spelling(&fs::canonicalize(home)?)`, which must name `home`
@@ -688,8 +710,10 @@ first, then `record`, `lock` and the directory.
      p.home_items(&self.env, &spelling)`. A name whose items meet `guarded_items()` or any
      `login_claims`, or for which `items_exist` is `Present(true)`, is cleaned up and the next
      tried. `Unreadable(e)` is cleaned up and returned as `EngineError::Unreadable(e)` at once;
-  4. `record`, `hooks::point("login-recorded")`, then `open-url` when `browser` is `Some`
-     (launcher text in Rulings).
+  4. `record`, `hooks::point("login-recorded")`, then, when `browser` is `Some`, `open-url`:
+     `#!/bin/sh\nexec 'w0' 'w1' … "$1"\n`, `w0` the program's OS bytes (`OsStrExt::as_bytes`)
+     and the others the configured words, every `'` in each written `'\''`; built as bytes and
+     written 0700 by `write_atomic_private` (`atomic.rs:188`, which takes bytes).
   Set-up owns its candidate until it returns `SetUp`: an error before the candidate's lock is
   held removes the empty directory with `remove_dir`, and from the lock on every error is
   returned only after `clean_login_dir` of the candidate, under the same guard.
@@ -723,6 +747,9 @@ first, then `record`, `lock` and the directory.
     - a held planted login whose `record` names those items: the second;
     - `fx.kc.set_unreadable` on that item: `Err` of kind `unreadable`, and `login_root` holds no
       directory of either name.
+    - 17 names queued, the first 16 each taken (an item under its OAuth item): `Err` of kind
+      `io` with the text above, `login_root` holds no entry, and no directory of the 17th name
+      was made.
   - `a_login_root_that_is_not_a_directory_is_never_used`: `login/` a link to an outside
     directory, then a regular file: `set_up_login_dir` is kind `io`, naming it, and nothing is
     created in the outside directory or beside the file.
@@ -1062,8 +1089,8 @@ first, then `record`, `lock` and the directory.
     cleanup's text shows the reading:
     - `fail_at(Some("commit-after-vault"))`: "the login was stored"; a's vault holds the new
       login;
-    - `set_fail_write(SERVICE)` after `start_login`: "nothing was stored"; a's vault bytes,
-      kind, `login_epoch` and quarantine as before, and no replacement pending;
+    - `set_fail_write(SERVICE)` after `start_login`: "nothing was stored"; a's current vault
+      entry, kind, `login_epoch` and quarantine as before, and no replacement pending;
     - the same failing write with a's vault holding, before it, a credential with the login's
       refresh token and another access token (one fingerprint): reconciliation installs the
       replacement (`login_epoch` one higher, quarantine cleared), and the text says "the login
@@ -1100,8 +1127,11 @@ first, then `record`, `lock` and the directory.
     (`fx.env.cancel.request(2)` after `child_logs_in`: `interrupted`); and
     `set_fail_write(SERVICE)` after `start_login` (kind `vault`), both for ACCOUNT a and for a new
     account, and for a new account whose identity is the unmanaged live login while the record
-    names a (the superseding insert). Every case: rows and vault bytes as before,
-    `fx.activation()` as before, no entries under `login_root`, no item under the record.
+    names a (the superseding insert). Every case: no entries under `login_root`, no item under
+    the record. A new account: no row, no vault entry, `fx.activation()` as before (the plan's
+    own `delete_account_restoring`). ACCOUNT a: a's row, kind, `login_epoch`, quarantine and
+    current vault entry as before, and no replacement pending; its `.prev` and the activation
+    are what the shared replacement path leaves (Rulings), and neither is asserted.
 - [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --features
   test-hooks --test login`.
 - [ ] **Step 3: Implement** the Interfaces.
@@ -1308,7 +1338,8 @@ first, then `record`, `lock` and the directory.
   the first entry `inspect_entry` finds `Held`. In step 8b (after `:366`) it runs
   `take_leftover` and `clean_login_dir` (with its guard) on every entry of that listing,
   confirmed or not (Rulings), counting each removed and putting each left or failed one in
-  `failures`, then removes `login_root` with `remove_dir` once it is empty. A `login/` that is not a real directory is one failure, and nothing in it is read.
+  `failures`, then removes `login_root` with `remove_dir` once it is empty. A `login/` that is
+  not a real directory is one failure, and nothing in it is read.
 - Modify: `error.rs`: `LoginRunning { dir: PathBuf }`, kind `login-running`, "a `tagteam login`
   is running in {dir}; let it finish, then run `tagteam purge` again"; pinned row.
 - Modify: `crates/tagteam/src/purge_cmd.rs`: `summary` (`:20`) lists each directory ("  {dir},
@@ -1317,6 +1348,10 @@ first, then `record`, `lock` and the directory.
 - Create: `crates/tagteam-engine/src/doctor/login.rs`; `doctor/mod.rs` gains `mod login;`, the two
   ids in `Id` (`:320-378`), `run.login_leftovers()` after `run.stray_profiles` (`:155`) and
   `run.login(p.as_ref())` after `run.mappings` (`:162`).
+- Modify: `crates/tagteam-provider/src/keychain.rs`, the test double only: `FakeKeychain`
+  (`:217-232`) counts every `Keychain` call by the service it names (`find`, `exists`,
+  `upsert`, `delete`, `delete_service`, `service_has_items`, `keychain.rs:110-140`), and
+  `pub fn calls_naming(&self, service: &str) -> usize` reads the count.
 - Test: engine `tests/purge.rs`, `tests/doctor.rs` (its `doctor` helper `:30`),
   `tests/login_dir.rs`; CLI `tests/login_cli.rs`.
 
@@ -1355,8 +1390,10 @@ first, then `record`, `lock` and the directory.
   - `tests/login_dir.rs`:
     `an_interrupted_set_up_is_removed_by_the_sweep_and_by_purge_without_a_keychain_call`:
     - a directory with a `lock` file nothing holds and no `record`, and an item under the
-      services its path would derive, with `set_panic_on_delete` on that service;
-    - `sweep_login_dirs` removes the directory and the item stays;
+      services its path would derive;
+    - `sweep_login_dirs` removes the directory, the item stays, and
+      `fx.kc.calls_naming(service)` is 0 for each of those services: no read, existence probe,
+      write or delete named them;
     - the same for a full `purge`.
   - `tests/doctor.rs`: `leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor`:
     - a free leftover F (item and credential file) and a held one H: one `login.leftover` (Warn)
@@ -1389,19 +1426,30 @@ first, then `record`, `lock` and the directory.
 
 **Files:**
 - Modify, in `crates/tagteam-engine/src/`:
-  - `error.rs`: `NeedsRelogin` (`:85-92`) drops `launch` and reads "{label} (position {position})
-    needs a new login: its stored refresh token can no longer be used; run `tagteam login
-    {position}`"; `ProfileConflict` (`:180-183`) ends "; run `tagteam login {position}` to resolve
-    it"; the pinned test `:852-858`. Its builders: `switch/support.rs:281-287`, `active.rs:501-505`;
-  - `bootstrap.rs:178` and `switch/plan.rs:134`: "…has no stored credential; run `tagteam login
-    {n}`"; `provenance.rs:200` (a log line): "until `tagteam login` replaces the login";
-  - doctor fixes, each `login` being `command(engine, &id, &format!("login {n}"))`:
-    `doctor/accounts.rs:241`, `:260` "`{login}` logs it in again"; `doctor/profiles.rs:334`
-    "`{login}`: an explicit replacement settles it"; `doctor/sessions.rs:55` "if account {n}'s
-    login then stops working, run `{login}`".
+  - `switch/support.rs`, beside `needs_relogin` (`:281`): `pub(crate) fn relogin_args(p: &dyn
+    Provider, row: &AccountRow) -> String`, "login {position}" when
+    `p.kind_traits(&row.kind).refreshable`, else "add-token" (Rulings, "A new login's remedy
+    follows the account's kind"). Below, `{run}` is `tagteam {relogin_args}`;
+  - `error.rs`: `NeedsRelogin` (`:85-92`) replaces `launch` with `run: String` and reads
+    "{label} (position {position}) needs a new login: its stored refresh token can no longer be
+    used; run `{run}`"; `ProfileConflict` (`:180-183`) gains `run: String` and ends "; run
+    `{run}` to resolve it"; the pinned test `:852-858`. Their builders: `needs_relogin`
+    (`switch/support.rs:281-287`), `active.rs:501-505`, and `profile_conflict` (`:311`), which
+    takes `p` (its callers `launch.rs:403`, `:610`, `switch/transact.rs:250`,
+    `switch/freshen.rs:276`);
+  - `bootstrap.rs:178` and `switch/plan.rs:134`: "…has no stored credential; run `{run}`";
+    `provenance.rs:200` (a log line): "until `{run}` replaces the login";
+  - doctor fixes, each `{cmd}` being `command(engine, &id, &relogin_args(p, row))`:
+    `doctor/accounts.rs:241`, `:260` "`{cmd}` logs it in again"; `doctor/profiles.rs:334`
+    "`{cmd}`: an explicit replacement settles it"; `doctor/sessions.rs:55` "if account {n}'s
+    login then stops working, run `{cmd}`".
 - Modify: `crates/tagteam/src/render.rs:317-319`: "No accounts yet. Log one in with `tagteam
   login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `{launch}`
   holds now.\n".
+- Test: `tests/switch.rs`: `a_missing_credential_s_remedy_follows_the_account_kind`: `switch N`
+  to an account whose vault entry was deleted (kind `relogin-required`) names `tagteam
+  login N` for an OAuth account, and `tagteam add-token` for an API-key account and for a
+  setup-token account (both stored by `fx.engine.add_token`).
 - Test (update what pins the old texts): engine `tests/launch.rs:1586`, `:1631`, `:1975`, `:1981`;
   `tests/freshen.rs:118`; the doctor tests whose fixes pin `add --position`; `render.rs`'s tests
   `:939`, `:950`; `crates/tagteam/tests/cli.rs:451`, `tui_cli.rs:124`, `app.rs:354`, `:358`.
@@ -1410,8 +1458,8 @@ first, then `record`, `lock` and the directory.
   `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message`
   (`cli.rs:448`), whose `MESSAGE` now ends "run `tagteam login 1`".
 - [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --test launch
-  --test freshen --test doctor --lib`; `cargo test -p tagteam --locked --features test-support
-  --test cli --test tui_cli --test app` (unsandboxed); `cargo test -p tagteam --locked
+  --test freshen --test doctor --test switch --lib`; `cargo test -p tagteam --locked --features
+  test-support --test cli --test tui_cli --test app` (unsandboxed); `cargo test -p tagteam --locked
   --features test-support --lib render`.
 - [ ] **Step 3: Change the texts.** Then this command, run in the checkout, prints exactly the
   allow-list below, a count per file, so a missed remedy shows as a file or a count that is not
@@ -1577,10 +1625,25 @@ Claude Code needs the network; if Docker cannot connect, suspect the outbound fi
 
 1. **Purge's refusal while a `login` runs** has its own kind, `login-running`.
 2. **Supersession for a new row stays with `login`.** `add-token --email` for an unmanaged live
-   identity has the same gap; it is outside this spec and goes into the PR as a proposed
-   follow-up.
+   identity has the same gap; it is outside this spec (Proposed follow-ups).
 3. **Size.** This increment plans at about 1,600 lines of non-test code, S§7's estimate since
    the compat work became increment 2 (amended 2026-11-28, Michael's to overturn).
+
+## Proposed follow-ups (outside this spec)
+
+Each goes into the PR as a proposed follow-up; none is built here.
+- `add-token --email` for an unmanaged live identity lacks the supersession evidence `login`
+  records for a new row (Answers, 2).
+- `add` and `add-token` confirm `--position` over an occupant without binding the answer to
+  that occupant's id (`App::confirming`, `crates/tagteam/src/app/commands/accounts.rs:362-379`).
+- Session profiles export `profile_spelling` (NFC) without checking that it names the profile
+  directory (`bootstrap.rs:68-79`), the check Task 4 makes for a login's `home`.
+- CONTRIBUTING's Linux Docker setup names `rust:1.100.1`, which is not on Docker Hub
+  (`CONTRIBUTING.md:89-97`).
+- A failed vault write for an existing row leaves the activation naming the live account
+  (Rulings, "The activation after a failed replacement").
+- A failure of `Vault::store`'s second write loses the older `.prev` (Rulings, "`.prev` after a
+  failed second vault write").
 
 ## Carried to increment 2's plan
 
