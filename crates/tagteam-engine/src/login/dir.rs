@@ -371,6 +371,21 @@ impl Unclean {
         }
         out
     }
+
+    /// `LoginCleanupFailed` for this stopped cleanup of a login that ended as `end`: the one
+    /// place a failed cleanup's error says whether the login was stored (login spec §3.7).
+    pub(crate) fn failed(self, end: LoginEnd) -> EngineError {
+        EngineError::LoginCleanupFailed {
+            said: match end {
+                LoginEnd::Stored => "the login was stored".to_owned(),
+                LoginEnd::NotStored(why) => format!("nothing was stored ({why})"),
+                LoginEnd::MaybeStored(why) => format!("the login may have been stored ({why})"),
+            },
+            left: self.left(),
+            detail: self.detail,
+            dir: self.dir,
+        }
+    }
 }
 
 /// What `take_leftover` found: a leftover now held, a login still running, or an entry left as
@@ -783,7 +798,8 @@ impl Engine {
     }
 }
 
-/// How the login a cleanup follows ended, for its error: what `finish_login` read, never assumed.
+/// How the login a cleanup follows ended, for its error: what `finish_login` read, or a set-up
+/// that never started one, never assumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginEnd {
     Stored,
@@ -831,7 +847,8 @@ impl Engine {
     /// warnings are pushed onto `warnings` as it makes them, so they survive an error after it.
     /// Until it returns `SetUp` it owns its candidate: an error before the candidate's lock is
     /// held removes the empty directory, and from the lock on every error is returned only
-    /// after the candidate's cleanup.
+    /// after the candidate's cleanup; a cleanup that stops is `LoginCleanupFailed`, saying why
+    /// the candidate was cleaned up.
     pub fn set_up_login_dir(
         &self,
         p: &dyn Provider,
@@ -863,18 +880,16 @@ impl Engine {
             })?;
             match self.fill_candidate(p, browser, &mut dir) {
                 Ok(Filled::Ready(launcher)) => return Ok(SetUp { dir, launcher }),
-                Ok(Filled::Taken) => {
-                    self.clean_login_dir(dir, &guard).map_err(|u| {
-                        io::Error::other(format!("{}: {}; {}", u.dir.display(), u.detail, u.left()))
-                    })?;
-                }
+                Ok(Filled::Taken) => self.clean_login_dir(dir, &guard).map_err(|u| {
+                    u.failed(LoginEnd::NotStored(
+                        "its name's Keychain items were taken".into(),
+                    ))
+                })?,
                 Err(e) => {
-                    if self.clean_login_dir(dir, &guard).is_err() {
-                        tracing::warn!(
-                            "a login directory that could not be set up could not be cleaned up either"
-                        );
-                    }
-                    return Err(e);
+                    return Err(match self.clean_login_dir(dir, &guard) {
+                        Ok(()) => e,
+                        Err(u) => u.failed(LoginEnd::NotStored(e.refusal_reason())),
+                    });
                 }
             }
         }
@@ -927,17 +942,19 @@ impl Engine {
             )));
         }
         let items = p.home_items(&self.env, &spelling);
-        let guarded = self.guarded_items()?;
-        let claims = self.login_claims(&dir.path)?;
-        if items.iter().any(|item| {
-            is_guarded(&guarded, item) || claims.iter().any(|(c, _)| c.service == item.service)
-        }) {
-            return Ok(Filled::Taken);
-        }
-        match p.items_exist(&items) {
-            Read::Present(true) => return Ok(Filled::Taken),
-            Read::Present(false) | Read::Absent => {}
-            Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
+        if !items.is_empty() {
+            let guarded = self.guarded_items()?;
+            let claims = self.login_claims(&dir.path)?;
+            if items.iter().any(|item| {
+                is_guarded(&guarded, item) || claims.iter().any(|(c, _)| c.service == item.service)
+            }) {
+                return Ok(Filled::Taken);
+            }
+            match p.items_exist(&items) {
+                Read::Present(true) => return Ok(Filled::Taken),
+                Read::Present(false) | Read::Absent => {}
+                Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
+            }
         }
         let record = LoginRecord {
             provider: p.id(),
@@ -971,20 +988,9 @@ impl Engine {
             Ok(guard) => self.clean_login_dir(dir, &guard),
             Err(e) => Err(Done::of(&dir).stop(e.to_string(), true)),
         };
-        if let Some(signal) = pending
-            && self.env.cancel.requested().is_none()
-        {
-            self.env.cancel.request(signal);
+        if let Some(signal) = pending {
+            self.env.cancel.restore(signal);
         }
-        cleaned.map_err(|unclean| EngineError::LoginCleanupFailed {
-            said: match end {
-                LoginEnd::Stored => "the login was stored".to_owned(),
-                LoginEnd::NotStored(why) => format!("nothing was stored ({why})"),
-                LoginEnd::MaybeStored(why) => format!("the login may have been stored ({why})"),
-            },
-            left: unclean.left(),
-            detail: unclean.detail,
-            dir: unclean.dir,
-        })
+        cleaned.map_err(|unclean| unclean.failed(end))
     }
 }

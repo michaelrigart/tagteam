@@ -362,7 +362,11 @@ impl Engine {
                 found: owner.label,
             });
         }
-        let claimed_uuid = owner.account_uuid.as_deref();
+        let identity = Identity {
+            account_uuid: owner.account_uuid,
+            ..identity
+        };
+        let claimed_uuid = identity.account_uuid.as_deref();
 
         let _guard = self.guard_or_refuse(&started.provider)?;
         verified()?;

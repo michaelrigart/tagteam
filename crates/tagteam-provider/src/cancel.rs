@@ -39,7 +39,7 @@ impl Cancel {
     /// - once `claude` has exited, to clear what forwarding left;
     /// - `abandon`, before a refused or interrupted launch's exit handling;
     /// - `login`'s last look before its spawn and its wait, which are `run`'s, and its cleanup's
-    ///   set-aside of a pending signal.
+    ///   set-aside of a pending signal, which `restore` puts back.
     ///
     /// So the exit handling's cancellation points see only new signals. The TUI spends only a
     /// SIGINT, with `take_if`. Everything else only reads.
@@ -59,6 +59,16 @@ impl Cancel {
         self.signal
             .compare_exchange(signal as usize, 0, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
+    }
+
+    /// Puts back a signal that was taken: records `signal` only if no signal is recorded, in one
+    /// step, so one that arrived since stays. `tagteam login`'s cleanup puts back what it set
+    /// aside this way (login spec §3.7).
+    pub fn restore(&self, signal: i32) {
+        debug_assert!(signal > 0, "signal numbers are positive");
+        let _ =
+            self.signal
+                .compare_exchange(0, signal as usize, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     /// `Err(Interrupted(n))` once a signal is recorded.
@@ -212,6 +222,17 @@ mod tests {
         c.request(15);
         assert!(!c.take_if(2));
         assert_eq!(c.requested(), Some(15));
+    }
+
+    #[test]
+    fn restore_records_a_signal_only_where_none_is_recorded() {
+        let c = Cancel::new();
+        c.restore(2);
+        assert_eq!(c.requested(), Some(2), "an empty token takes it");
+        assert_eq!(c.take(), Some(2));
+        c.request(15);
+        c.restore(2);
+        assert_eq!(c.requested(), Some(15), "a newer signal stays");
     }
 
     #[test]

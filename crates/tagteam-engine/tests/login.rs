@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{
-    API_KEY, FakeFx, Fx, account_lock_free, crashed_switch, credential, held_lock,
+    API_KEY, FakeFx, Fx, account_lock_free, crashed_switch, credential, held_lock, identity,
     mutation_lock_free, owner, vault_fp,
 };
 use serde_json::json;
@@ -676,6 +676,42 @@ fn whether_the_login_was_stored_is_what_reconciliation_made_true() {
                 && !account.ends_with(".prev")
                 && rows.iter().all(|r| r.id.as_str() != account))
     );
+}
+
+#[test]
+fn a_login_keeps_the_account_uuid_the_oracle_confirmed() {
+    let fx = Fx::login_ready();
+    let child = |started: &LoginStarted, rt: &str| {
+        fx.child_logs_in(started, "c@x.co", rt);
+        let oauth = json!({"emailAddress": "c@x.co", "organizationUuid": "org-1"});
+        fs::write(
+            started.dir().home().join(".claude.json"),
+            json!({"oauthAccount": oauth}).to_string(),
+        )
+        .unwrap();
+    };
+    let confirmed = |uuid: &str| Identity {
+        org_uuid: "org-1".into(),
+        account_uuid: Some(uuid.into()),
+        ..identity("c@x.co")
+    };
+
+    let started = begin(&fx, &fx.login_request(), &mut Vec::new());
+    child(&started, "rt-c");
+    fx.oracle.set(Some(confirmed("uuid-a")));
+    let c = finish(&fx, started).unwrap().account;
+    assert_eq!(c.account_uuid.as_deref(), Some("uuid-a"));
+    assert_eq!(row(&fx, &c.id).account_uuid.as_deref(), Some("uuid-a"));
+
+    let (was, vault) = (row(&fx, &c.id), fx.vault_bytes(&c.id));
+    let started = begin(&fx, &for_account(&fx, &c.id), &mut Vec::new());
+    child(&started, "rt-other");
+    fx.oracle.set(Some(confirmed("uuid-b")));
+    let err = finish(&fx, started).unwrap_err();
+    assert_eq!(err.kind(), "identity-conflict", "{err}");
+    assert_eq!(row(&fx, &c.id), was);
+    assert_eq!(fx.vault_bytes(&c.id), vault);
+    assert_eq!(login_dirs(&fx), 0);
 }
 
 #[test]

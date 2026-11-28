@@ -663,6 +663,26 @@ fn a_login_root_that_is_not_a_directory_is_never_used() {
 }
 
 #[test]
+fn a_home_without_keychain_items_never_asks_who_holds_them() {
+    for platform in [Platform::Linux, Platform::MacOs] {
+        let fx = Fx::with_platform(platform);
+        let sessions = fx.env.data_dir().join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        symlink("loop", sessions.join("loop")).unwrap();
+
+        let made = fx.engine.set_up_login_dir(&*fx.cc, None, &mut Vec::new());
+
+        match (platform, made) {
+            (Platform::Linux, made) => assert!(made.is_ok(), "{:?}", made.err()),
+            (Platform::MacOs, made) => {
+                let err = made.expect_err("its items' claims cannot be listed");
+                assert_eq!(err.kind(), "io", "{err}");
+            }
+        }
+    }
+}
+
+#[test]
 fn cleaning_up_removes_the_items_the_home_and_the_directory() {
     for platform in [Platform::MacOs, Platform::Linux] {
         let fx = Fx::with_platform(platform);
@@ -1025,6 +1045,48 @@ mod with_hooks {
             assert!(err.to_string().contains(point), "{err}");
             assert!(entries(&login_root(&fx.env)).is_empty(), "{point}");
         }
+    }
+
+    #[test]
+    fn a_set_up_whose_cleanup_fails_says_why_it_was_cleaned_up() {
+        let fails_cleaning = |fx: &Fx, why: &str| {
+            let err = fx
+                .engine
+                .set_up_login_dir(&*fx.cc, None, &mut Vec::new())
+                .unwrap_err();
+            let dir = login_root(&fx.env).join(FIRST);
+            assert_eq!(err.kind(), "login-cleanup-failed", "{err}");
+            let text = err.to_string();
+            assert!(text.contains(&dir.display().to_string()), "{text}");
+            assert!(text.contains(why), "{text}");
+            assert!(dir.join("lock").is_file(), "{text}");
+            dir
+        };
+
+        // Set-up fails once its record names an item the cleanup cannot delete.
+        let fx = Fx::new();
+        let (_, items) = named(&fx, FIRST);
+        let (kc, item) = (fx.kc.clone(), items[0].clone());
+        fx.engine.on_point(
+            "login-recorded",
+            Box::new(move || {
+                kc.put(&item.service, &item.account, b"the child's");
+                kc.set_fail_delete(&item.service, true);
+            }),
+        );
+        fx.engine.fail_at(Some("login-recorded"));
+        fx.engine.queue_login_names(&[FIRST]);
+        let dir = fails_cleaning(&fx, "injected failure at login-recorded");
+        assert!(dir.join("record").is_file());
+
+        // The name's items are taken, and the cleanup of its directory stops.
+        let fx = Fx::new();
+        let (_, items) = named(&fx, FIRST);
+        fx.kc.put(&items[0].service, &items[0].account, b"not ours");
+        fx.engine.fail_at(Some("login-credential-gone"));
+        fx.engine.queue_login_names(&[FIRST]);
+        fails_cleaning(&fx, "Keychain items were taken");
+        assert_kept(&fx, &items[..1], b"not ours");
     }
 
     #[test]
