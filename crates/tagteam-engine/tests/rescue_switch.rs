@@ -7,7 +7,9 @@ use std::fs;
 use std::thread;
 use std::time::Duration;
 
-use common::{Fx, credential, journal, two_accounts, vault_fp};
+use common::{Fx, credential, journal, quarantine_of, two_accounts, vault_fp};
+use serde_json::json;
+use tagteam_engine::EngineError;
 use tagteam_engine::account_lock::AccountLock;
 use tagteam_engine::vault::SERVICE;
 use tagteam_provider::Provider;
@@ -16,7 +18,10 @@ use tagteam_provider::Provider;
 fn a_rescued_successor_is_adopted_and_is_what_claude_code_receives() {
     let fx = Fx::new();
     let a = two_accounts(&fx);
-    let rescue = fx.plant_rescue(&a, &vault_fp(&fx, &a), &credential("a@x.co", "rt-a-2"));
+    fx.quarantine(&a, "invalid_grant", &vault_fp(&fx, &a));
+    let mut successor = Fx::credential_json("a@x.co", "rt-a-2");
+    successor["claudeAiOauth"]["refreshTokenExpiresAt"] = json!(1_798_000_000_000i64);
+    let rescue = fx.plant_rescue(&a, &vault_fp(&fx, &a), successor.to_string().as_bytes());
     fx.switch_to(&a, false).unwrap();
     assert_eq!(
         fx.live_refresh_token().as_deref(),
@@ -24,6 +29,22 @@ fn a_rescued_successor_is_adopted_and_is_what_claude_code_receives() {
         "never the spent rt-a"
     );
     assert_eq!(fx.vault_refresh_token(&a).as_deref(), Some("rt-a-2"));
+    assert_eq!(
+        quarantine_of(&fx, &a),
+        (None, None),
+        "the adoption clears the quarantine"
+    );
+    assert_eq!(
+        fx.engine
+            .store()
+            .unwrap()
+            .account(&a)
+            .unwrap()
+            .unwrap()
+            .login_expires_at,
+        Some(1_798_000_000_000),
+        "the stored login expiry is the successor's"
+    );
     let prev: serde_json::Value =
         serde_json::from_slice(&fx.kc.get(SERVICE, &format!("{a}.prev")).unwrap()).unwrap();
     assert_eq!(
@@ -74,8 +95,28 @@ fn a_damaged_rescue_file_refuses_the_switch_and_names_the_file() {
         fs::write(&path, bytes).unwrap();
         let err = fx.switch_to(&a, false).unwrap_err();
         assert_eq!(err.kind(), "rescue-pending", "{err}");
-        let name = path.file_name().unwrap().to_str().unwrap();
-        assert!(err.to_string().contains(name), "names the file: {err}");
+        let position = fx
+            .engine
+            .store()
+            .unwrap()
+            .account(&a)
+            .unwrap()
+            .unwrap()
+            .position;
+        match &err {
+            EngineError::RescuePending {
+                position: named,
+                detail,
+                ..
+            } => {
+                assert_eq!(*named, position, "names the account");
+                assert!(
+                    detail.contains(&path.display().to_string()),
+                    "names the file: {detail}"
+                );
+            }
+            other => panic!("expected RescuePending, got {other:?}"),
+        }
         assert_eq!(
             fx.live_email().as_deref(),
             Some("b@x.co"),
