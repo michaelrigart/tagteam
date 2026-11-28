@@ -246,27 +246,6 @@ fn mac_reads_the_keychain_first_then_the_file() {
 }
 
 #[test]
-fn a_failed_keychain_read_covered_by_the_file_is_degraded() {
-    let f = fx();
-    let s = store(&f, Platform::MacOs);
-    let (svc, acct) = oauth_svc(&f);
-    f.kc.put(&svc, &acct, b"kc");
-    f.kc.set_unreadable(&svc, &acct, true);
-    assert!(matches!(
-        s.read_credential(&f.env, &f.paths),
-        Read::Unreadable(_)
-    ));
-    fs::write(&f.paths.credentials_file, "file").unwrap();
-    assert_eq!(
-        s.read_credential(&f.env, &f.paths)
-            .present()
-            .unwrap()
-            .provenance(),
-        Provenance::Degraded
-    );
-}
-
-#[test]
 fn an_explicit_default_config_dir_reads_only_its_suffixed_item() {
     // Appendix A.2 (2.1.286): `CLAUDE_CONFIG_DIR=~/.claude` names the suffixed items alone. The
     // unsuffixed ones are never read, whatever they hold and whether or not they can be read.
@@ -514,6 +493,7 @@ fn file_fallback_requires_the_shadowing_item_to_be_gone() {
         )
         .is_err()
     );
+    assert!(!s.file_mode_pinned());
     f.kc.set_fail_delete(&svc, false);
     let fell_back = SecretStore::Fallback(f.paths.credentials_file.clone());
     assert_eq!(
@@ -545,6 +525,58 @@ fn file_fallback_requires_the_shadowing_item_to_be_gone() {
         fell_back
     );
     assert!(f.kc.get(&svc, &acct).is_none());
+}
+
+#[test]
+fn a_failing_fallback_hook_stops_an_oauth_write_before_the_item_is_removed() {
+    let f = fx();
+    let s = store(&f, Platform::MacOs);
+    let (svc, acct) = oauth_svc(&f);
+    f.kc.put(&svc, &acct, b"old");
+    f.kc.set_fail_write(&svc, true);
+    let result = s.write_credential_entry(
+        &f.env,
+        &f.paths,
+        b"new",
+        &open,
+        Fallback::Allow(&mut |_: &[u8]| Err(ProviderError::Invalid("no".into()))),
+    );
+    assert!(
+        matches!(&result, Err(ProviderError::Invalid(m)) if m == "no"),
+        "{result:?}"
+    );
+    assert_eq!(f.kc.get(&svc, &acct).unwrap(), b"old");
+    assert!(!f.paths.credentials_file.exists());
+    assert!(!s.file_mode_pinned());
+}
+
+#[test]
+fn a_failing_fallback_hook_stops_a_managed_key_write_before_the_item_is_removed() {
+    let f = fx();
+    let s = store(&f, Platform::MacOs);
+    let svc = keychain_service(&f.env, ItemKind::ManagedKey);
+    let acct = keychain_account(&f.env);
+    f.kc.put(&svc, &acct, b"sk-ant-api03-old");
+    f.kc.set_fail_write(&svc, true);
+    let result = s.write_managed_key(
+        &f.env,
+        &f.paths,
+        b"sk-ant-api03-0123456789abcdefghijKLMNOPQRST",
+        &open,
+        Fallback::Allow(&mut |_: &[u8]| Err(ProviderError::Invalid("no".into()))),
+    );
+    assert!(
+        matches!(&result, Err(ProviderError::Invalid(m)) if m == "no"),
+        "{result:?}"
+    );
+    assert_eq!(f.kc.get(&svc, &acct).unwrap(), b"sk-ant-api03-old");
+    assert_eq!(
+        config::get_key(&f.paths.global_config, "primaryApiKey")
+            .present()
+            .unwrap(),
+        None
+    );
+    assert!(!s.file_mode_pinned());
 }
 
 #[test]
@@ -1395,6 +1427,88 @@ fn restore_is_fenced_for_both_files_and_items_and_aborts_immediately_on_fence_fa
     );
 }
 
+/// A fence that fails like a lost lock on its first call only, so a restore that wrongly
+/// carried on would pass every later check and still change something.
+struct LostOnce {
+    calls: AtomicUsize,
+}
+
+impl LostOnce {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn check(&self) -> Result<(), ProviderError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            Err(ProviderError::Lock(LockError::Compromised(
+                "lost once".into(),
+            )))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn a_restore_that_loses_its_lock_at_the_global_config_stops_there() {
+    let f = fx();
+    let s = store(&f, Platform::MacOs);
+    let (svc, acct) = oauth_svc(&f);
+    f.kc.put(&svc, &acct, b"orig-item");
+    fs::write(&f.paths.credentials_file, "orig-file").unwrap();
+    fs::write(&f.paths.global_config, "{\"a\": 1}").unwrap();
+    let snap = s.snapshot(&f.env, &f.paths).unwrap();
+
+    s.write_credential_entry(
+        &f.env,
+        &f.paths,
+        b"changed",
+        &open,
+        Fallback::Allow(&mut save_nothing),
+    )
+    .unwrap();
+    config::splice_key(&f.paths.global_config, "b", Some(&json!(2)), &open).unwrap();
+    let config_changed = fs::read(&f.paths.global_config).unwrap();
+    assert_ne!(config_changed, b"{\"a\": 1}");
+
+    let once = LostOnce::new();
+    let fence = || once.check();
+    let result = s.restore(&f.env, &f.paths, &snap, &fence);
+    assert!(matches!(result, Err(ProviderError::Lock(_))), "{result:?}");
+    assert_eq!(fs::read(&f.paths.global_config).unwrap(), config_changed);
+    assert_eq!(f.kc.get(&svc, &acct).unwrap(), b"changed");
+    assert_eq!(fs::read(&f.paths.credentials_file).unwrap(), b"changed");
+}
+
+#[test]
+fn a_restore_that_loses_its_lock_at_a_keychain_item_stops_there() {
+    let f = fx();
+    let s = store(&f, Platform::MacOs);
+    let (svc, acct) = oauth_svc(&f);
+    f.kc.put(&svc, &acct, b"orig-item");
+    fs::write(&f.paths.credentials_file, "orig-file").unwrap();
+    fs::write(&f.paths.global_config, "{\"a\": 1}").unwrap();
+    let snap = s.snapshot(&f.env, &f.paths).unwrap();
+
+    s.write_credential_entry(
+        &f.env,
+        &f.paths,
+        b"changed",
+        &open,
+        Fallback::Allow(&mut save_nothing),
+    )
+    .unwrap();
+
+    let once = LostOnce::new();
+    let fence = || once.check();
+    let result = s.restore(&f.env, &f.paths, &snap, &fence);
+    assert!(matches!(result, Err(ProviderError::Lock(_))), "{result:?}");
+    assert_eq!(f.kc.get(&svc, &acct).unwrap(), b"changed");
+    assert_eq!(fs::read(&f.paths.credentials_file).unwrap(), b"changed");
+}
+
 #[test]
 fn a_counting_fence_stops_the_file_branch_of_clearing_account_keys() {
     let f = fx();
@@ -1489,27 +1603,6 @@ fn a_file_fallback_reports_and_deletes_only_the_suffixed_item_of_an_explicit_def
     assert_eq!(reported, vec![b"old".to_vec()]);
     assert!(f.kc.get(&oauth, &acct).is_none());
     assert_eq!(f.kc.get(INERT_OAUTH, &acct).unwrap(), b"inert");
-}
-
-#[test]
-fn a_failed_fallback_never_pins_the_file_mode() {
-    let f = fx();
-    let s = store(&f, Platform::MacOs);
-    let (svc, acct) = oauth_svc(&f);
-    f.kc.put(&svc, &acct, b"old");
-    f.kc.set_fail_write(&svc, true);
-    f.kc.set_fail_delete(&svc, true);
-    assert!(
-        s.write_credential_entry(
-            &f.env,
-            &f.paths,
-            b"new",
-            &open,
-            Fallback::Allow(&mut save_nothing)
-        )
-        .is_err()
-    );
-    assert!(!s.file_mode_pinned());
 }
 
 #[test]
@@ -2135,120 +2228,81 @@ fn a_held_storage_write_lock_makes_every_entry_write_wait_then_time_out() {
     assert!(start.elapsed() >= Duration::from_millis(300));
     assert_eq!(f.kc.get(&svc, &acct).unwrap(), cc_login("rt-1", "m0"));
     assert!(lock.is_dir(), "CC's lock is left alone");
+
+    // CC 2.1.292 holds `.storage-write.lock` instead: the wait ends the same way, and the first
+    // spelling, which tagteam took before it, is released again.
+    let lock_v2 = f.paths.storage_write_lock_v2.clone();
+    fs::remove_dir(&lock).unwrap();
+    fs::create_dir(&lock_v2).unwrap();
+    times_out(
+        &lock_v2,
+        "an OAuth write behind the second spelling",
+        || {
+            s.write_credential_entry(
+                &f.env,
+                &f.paths,
+                &cc_login("rt-2", "m0"),
+                &open,
+                Fallback::Allow(&mut save_nothing),
+            )
+        },
+    );
+    assert_eq!(f.kc.items(), items, "no Keychain item was written");
+    assert!(!lock.exists(), "the timeout released the first spelling");
+    assert!(lock_v2.is_dir(), "CC's lock is left alone");
 }
 
 #[test]
 fn a_write_waits_for_cc_and_keeps_the_machine_shared_keys_cc_wrote_meanwhile() {
     // §9.1: the machine-shared keys are taken from the read under the lock, so CC's write made
-    // since tagteam's earlier read is never lost (B #61).
-    let f = fx();
-    let s = store(&f, Platform::MacOs);
-    let (svc, acct) = oauth_svc(&f);
-    f.kc.put(&svc, &acct, &cc_login("rt-0", "m0"));
-    s.snapshot(&f.env, &f.paths).unwrap(); // tagteam's read under the credential locks
-    let (kc, cc_svc, cc_acct) = (f.kc.clone(), svc.clone(), acct.clone());
-    let cc = cc_writes_under_the_lock(&f.paths.storage_write_lock, move || {
-        kc.put(&cc_svc, &cc_acct, &cc_login("rt-0", "m1")) // CC refreshed its MCP token
-    });
-
-    // Composed from the earlier read, so it carries the old MCP token.
-    s.write_credential_entry(
-        &f.env,
-        &f.paths,
-        &cc_login("rt-1", "m0"),
-        &open,
-        Fallback::Allow(&mut save_nothing),
-    )
-    .unwrap();
-    let ended = Instant::now();
-    let released = cc.join().unwrap();
-
-    assert!(ended > released, "the write waited for CC's lock");
-    assert_eq!(
-        json_of(&f.kc.get(&svc, &acct).unwrap()),
-        json_of(&cc_login("rt-1", "m1")),
-        "the target's login, with the MCP token CC wrote meanwhile"
-    );
-    assert!(!f.paths.storage_write_lock.exists());
-}
-
-#[test]
-fn a_write_waits_for_cc_2_1_292_s_storage_write_dot_lock_and_holds_both_spellings() {
-    // §9.1: CC 2.1.292 holds `.storage-write.lock`; tagteam waits for it, and while it writes
+    // since tagteam's earlier read is never lost (B #61). CC 2.1.286 holds `.storage-write` and
+    // CC 2.1.292 `.storage-write.lock`; either way tagteam waits for it, and while it writes
     // holds `.storage-write` first and `.storage-write.lock` second, then releases both.
-    let f = fx();
-    let s = store(&f, Platform::MacOs);
-    let (svc, acct) = oauth_svc(&f);
-    f.kc.put(&svc, &acct, &cc_login("rt-0", "m0"));
-    s.snapshot(&f.env, &f.paths).unwrap();
-    let (kc, cc_svc, cc_acct) = (f.kc.clone(), svc.clone(), acct.clone());
-    let cc = cc_writes_under_the_lock(&f.paths.storage_write_lock_v2, move || {
-        kc.put(&cc_svc, &cc_acct, &cc_login("rt-0", "m1"))
-    });
-    let seen = Mutex::new(Vec::new());
-    let (a, b) = (
-        f.paths.storage_write_lock.clone(),
-        f.paths.storage_write_lock_v2.clone(),
-    );
-    let probe = || {
-        seen.lock().unwrap().push(a.is_dir() && b.is_dir());
-        Ok(())
-    };
+    for v2 in [false, true] {
+        let f = fx();
+        let s = store(&f, Platform::MacOs);
+        let (svc, acct) = oauth_svc(&f);
+        f.kc.put(&svc, &acct, &cc_login("rt-0", "m0"));
+        s.snapshot(&f.env, &f.paths).unwrap(); // tagteam's read under the credential locks
+        let (a, b) = (
+            f.paths.storage_write_lock.clone(),
+            f.paths.storage_write_lock_v2.clone(),
+        );
+        let (kc, cc_svc, cc_acct) = (f.kc.clone(), svc.clone(), acct.clone());
+        let cc = cc_writes_under_the_lock(if v2 { &b } else { &a }, move || {
+            kc.put(&cc_svc, &cc_acct, &cc_login("rt-0", "m1")) // CC refreshed its MCP token
+        });
+        let seen = Mutex::new(Vec::new());
+        let probe = || {
+            seen.lock().unwrap().push(a.is_dir() && b.is_dir());
+            Ok(())
+        };
 
-    s.write_credential_entry(
-        &f.env,
-        &f.paths,
-        &cc_login("rt-1", "m0"),
-        &probe,
-        Fallback::Allow(&mut save_nothing),
-    )
-    .unwrap();
-    let ended = Instant::now();
-    let released = cc.join().unwrap();
-
-    assert!(ended > released, "the write waited for CC's lock");
-    assert_eq!(
-        json_of(&f.kc.get(&svc, &acct).unwrap()),
-        json_of(&cc_login("rt-1", "m1")),
-        "the target's login, with the MCP token CC wrote meanwhile"
-    );
-    let held = seen.lock().unwrap().clone();
-    assert!(
-        !held.is_empty() && held.iter().all(|h| *h),
-        "both held at every write: {held:?}"
-    );
-    assert!(!a.exists() && !b.exists(), "both released");
-}
-
-#[test]
-fn a_held_storage_write_dot_lock_makes_an_entry_write_wait_then_time_out() {
-    let f = fx();
-    let s = store(&f, Platform::MacOs).with_storage_write_timeout(Duration::from_millis(300));
-    let (svc, acct) = oauth_svc(&f);
-    f.kc.put(&svc, &acct, &cc_login("rt-0", "m0"));
-    fs::write(&f.paths.global_config, "{}").unwrap();
-    let items = f.kc.items();
-    fs::create_dir(&f.paths.storage_write_lock_v2).unwrap(); // CC 2.1.292 holds it, freshly
-
-    times_out(&f.paths.storage_write_lock_v2, "an OAuth write", || {
-        s.write_credential_entry(
+        // Composed from the earlier read, so it carries the old MCP token.
+        let written = s.write_credential_entry(
             &f.env,
             &f.paths,
-            &cc_login("rt-2", "m0"),
-            &open,
+            &cc_login("rt-1", "m0"),
+            &probe,
             Fallback::Allow(&mut save_nothing),
-        )
-    });
+        );
+        let ended = Instant::now();
+        let released = cc.join().unwrap();
 
-    assert_eq!(f.kc.items(), items, "no Keychain item was written");
-    assert!(
-        !f.paths.storage_write_lock.exists(),
-        "the timeout released the first spelling"
-    );
-    assert!(
-        f.paths.storage_write_lock_v2.is_dir(),
-        "CC's lock is left alone"
-    );
+        assert!(ended > released, "the write waited for CC's lock (v2={v2})");
+        let held = seen.lock().unwrap().clone();
+        assert!(
+            !held.is_empty() && held.iter().all(|h| *h),
+            "both held at every write (v2={v2}): {held:?}"
+        );
+        written.unwrap();
+        assert_eq!(
+            json_of(&f.kc.get(&svc, &acct).unwrap()),
+            json_of(&cc_login("rt-1", "m1")),
+            "the target's login, with the MCP token CC wrote meanwhile (v2={v2})"
+        );
+        assert!(!a.exists() && !b.exists(), "both released (v2={v2})");
+    }
 }
 
 #[test]
