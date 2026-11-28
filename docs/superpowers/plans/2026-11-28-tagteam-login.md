@@ -58,8 +58,9 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   each workspace crate that depends on it (the engine's: `tagteam-engine`, `tagteam-daemon`,
   `tagteam-tui`, `tagteam`; xtask's: `xtask`), adding `--features tagteam/test-support` for
   `tagteam`. Never a `--workspace` command or the full suite: those are Task 14's.
-- A cargo command takes at most one test-name filter, and it applies to every target named: a
-  command with two filters, or with a filter meant for one of several targets, is two commands.
+- Cargo takes one test-name filter before `--`; several go after `--`, where libtest takes them.
+  Either way a filter applies to every target named, so one meant for one of several targets is
+  a command of its own.
 - CLI tests that bind sockets (`MockServer`), send signals or open ptys fail in the sandbox: run
   them unsandboxed. Never run `mise trust`.
 - Commits: one plain imperative sentence, no prefix, no agent attribution. Stage with
@@ -72,20 +73,28 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 
 1. **Links and odd files under `login/`:** `login/` a link elsewhere, an entry, `lock`, `record`
    or `home` that is a link or a FIFO, and a live config home that reaches a leftover's `home`
-   through a link. Nothing is followed, nothing blocks, and nothing outside is deleted. Task 4,
+   through a link. Nothing is followed, nothing blocks, and nothing outside is deleted. Task 3,
    `nothing_under_login_is_followed`, `a_leftover_a_live_config_home_reaches_is_left`; Task 9,
    `doctor_and_purge_never_follow_or_block_under_login`.
 2. **A record the current environment would name differently** (`USER` changed, the data
-   directory moved): exactly the recorded items go, and the file in the `home` where it is now.
-   Task 4, `a_sweep_by_another_user_deletes_the_recorded_item`,
-   `a_moved_leftover_is_cleaned_where_it_is_now`.
+   directory moved): exactly the recorded items go, and the file in the `home` where it is now;
+   a record naming items its provider would not is left. Task 3,
+   `a_sweep_by_another_user_deletes_the_recorded_item`,
+   `a_moved_leftover_is_cleaned_where_it_is_now`,
+   `a_record_naming_items_its_provider_would_not_is_left`.
 3. **tagteam killed while its child lives:** the inherited `lock` keeps sweeps and purge off.
    Task 1, `a_child_given_the_lock_s_descriptor_keeps_it_held`; Task 9,
    `a_login_whose_tagteam_was_killed_is_left_until_its_child_exits`.
-4. **Browser words with spaces, quotes, `$` and `*`**, passed unchanged, the URL last. Task 3,
+4. **Browser words with spaces, quotes, `$` and `*`**, passed unchanged, the URL last. Task 4,
    `the_launcher_passes_each_word_unchanged_and_the_url_last`.
 5. **An oracle that does not answer, or answers for someone else:** nothing stored, no directory.
    Task 6, `an_unverified_or_foreign_credential_is_never_stored`.
+6. **What changed while the browser was open:** the account an approval named, an account turned
+   API key by a landed replacement, and a directory replaced or moved. Task 5,
+   `a_confirmation_names_the_occupant_it_was_given_for`; Task 6,
+   `a_login_for_an_account_that_became_an_api_key_is_refused_under_its_lock`,
+   `a_confirmed_occupant_that_changed_while_the_browser_was_open_is_refused`,
+   `a_login_whose_directory_was_replaced_never_reads_it`.
 
 ## Rulings made while planning (inside S)
 
@@ -103,26 +112,45 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   `'\''`; 0700, by `write_atomic_private`.
 - **Random name (S§8):** 16 lowercase hex digits (`fastrand::u64`), at most 16 tries, then
   `EngineError::Io("no login directory name with new Keychain items in 16 tries")`.
-- **Cleanup step 2** is `remove_dir_all(home)` (links removed as links): it deletes the credential
-  file inside this `home`, wherever the directory is now, with no provider file name. An absent
-  `home` is done. Step 3 removes every other child, then `record`, then the empty directory, so a
-  cleanup that stops keeps its `record`.
-- **A cleanup never deletes an item a running login claims:** besides S§3.7's live and profile
-  items, an entry's recorded items must not be in the record of any other entry whose lock is
-  held (a restored copy of a running login's directory).
+- **A login directory's lifecycle** has one shape for every path (Task 3). A `HeldDir` is a
+  directory whose `lock` this process holds, fixed by `FileId` when taken (set-up makes one,
+  and the sweep and purge take a leftover's by `try_lock`). `verify` (the directory, `lock` and
+  `home` still the ones taken, none a link) runs before every read from it and every deletion
+  in it. Only a holder deletes, and the visible `record` and `lock` go last, under the mutation
+  guard as well: `clean_login_dir` deletes the recorded items, `home` (`remove_dir_all`, links
+  as links, S§3.7 step 2 with no provider file name) and the other children, then, under the
+  guard, `record`, `lock` and the directory. A sweep therefore finds the lock held while its
+  owner cleans, and cannot run while `record` and `lock` go; a cleanup that stops keeps both. A
+  leftover with no `lock` file (a set-up interrupted before it) gets one from `try_lock`, under
+  the guard. A set-up that fails cleans its candidate up through the same function, under the
+  guard it holds.
+- **What a cleanup may delete** is checked before anything goes: the record names only items
+  its provider names for the recorded spelling and accounts (so a record naming a vault item or
+  another spelling's items is left); no recorded item is a live store's, a stored or orphaned
+  profile's (S§3.7), or recorded by another entry whose lock is held (a restored copy of a
+  running login's directory); and `refuse_live_files_at` passes.
+- **A directory this login set up that was moved or replaced** (`verify` fails) is never read:
+  the store step refuses, its recorded items are deleted, and the cleanup is
+  `login-cleanup-failed`, saying nothing was stored and that its credential file may remain in
+  the moved `home`. That is S§3.7's "a cleanup that fails" and its "store step finds its
+  directory gone stores nothing".
 - **A `browsers` that is not a table** warns and is ignored; S§3.5 catches a login made in the
   wrong profile.
-- **`--position` over another account** is asked before the browser opens (`start_login` returns
-  `NeedsConfirmation`; the CLI's `confirming` asks and starts again). The yes is bound to the
-  occupant it was given for: `LoginStarted` carries that occupant's id (or none), and the store
-  step refuses with `NeedsConfirmation`, before anything is written, when `prepare` finds another.
-- **Rechecked under the store's locks**, since the browser may be open for minutes: the
-  occupant (above); with ACCOUNT, that the row is that id and not an API-key kind; and that the
-  login directory is still this login's (the same directory, `lock` file and `home` by
-  filesystem identity, and the same `record`). A directory gone or replaced stores nothing
-  (`login-failed`, S§3.7).
+- **`--position` over another account** is asked before the browser opens, and an approval is
+  an account id: `start_login` refuses with `NeedsConfirmation`, which now carries the
+  occupant's id,
+  and the CLI asks, then starts again with `Replace::Account(id)`, which refuses if the position
+  now holds another account. `--yes` is `Replace::Any`, bound to the occupant `start_login`
+  finds. `LoginStarted` carries that id as `Expected::occupant`.
+- **Rechecked under the store's locks**, since the browser may be open for minutes: one
+  `recheck`, after `lock_prepared` (whose reconciliation of a pending replacement may change the
+  row), re-establishes `Expected` in account ids: with ACCOUNT, `prep.id` is that id, its
+  identity key the login's and its kind not an API key; and the account `prepare` would remove,
+  if any, is the approved occupant. A login that replaces its own position's account removes no
+  one and needs no approval.
 - **Whether the login was stored** is read from the vault, not assumed: after `commit_login`
-  fails, the account's vault entry holding this login's fingerprint means it was. Every
+  fails, the account's vault bytes equal to this login's `vault_form` mean it was (the
+  comparison `Vault::store`'s read-back makes; a fingerprint can match older bytes). Every
   "nothing was stored" text is said only before `commit_login` runs or after that read.
 - **A new row's supersession evidence** is written in one transaction with the row
   (`Store::insert_account_superseding`), which returns the activation it replaced. A vault write
@@ -166,7 +194,7 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 | `crates/tagteam-engine/src/settings.rs` | `BrowserEntry`, `LoginSettings`, the read, the unknown-key arm |
 | `crates/tagteam-engine/src/login/mod.rs` (new) | `LoginRequest`, `LoginStarted`, `ChildEnd`, `LoginOutcome`, `start_login`, `finish_login` |
 | `crates/tagteam-engine/src/login/browser.rs` (new) | `BrowserCommand`, `BrowserTarget`, `Engine::login_browser` |
-| `crates/tagteam-engine/src/login/dir.rs` (new) | `LoginRecord`, `LoginDir`, the no-follow entry check, set-up, name check, launcher, cleanup, sweep |
+| `crates/tagteam-engine/src/login/dir.rs` (new) | `LoginRecord`, `HeldDir` and its `verify`, the no-follow entry check, the one cleanup, the sweep, set-up, name check, launcher |
 | `crates/tagteam-engine/src/{lifecycle.rs,import.rs}` | shared add steps made `pub(crate)`; `supersede_new`; shared warnings |
 | `crates/tagteam-engine/src/store/mod.rs` | `insert_account_superseding`, `delete_account_restoring` |
 | `crates/tagteam-engine/src/{error.rs,event.rs}` | the new variants and kinds; `EventKind::Login` |
@@ -175,9 +203,9 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 | `crates/tagteam-engine/src/doctor/{mod.rs,login.rs}` | `login.browser`, `login.leftover` |
 | `crates/tagteam-engine/src/engine.rs` | test-hooks name queue |
 | engine relogin texts (`error.rs`, `active.rs`, `switch/{support,plan}.rs`, `bootstrap.rs`, `provenance.rs`, `doctor/{accounts,profiles,sessions}.rs`), `crates/tagteam/src/render.rs` | S§3.9 |
-| `crates/tagteam/src/{cli.rs,run.rs,app/mod.rs,app/dispatch.rs}`, `app/commands/{mod.rs,login.rs,accounts.rs}` | the command |
+| `crates/tagteam/src/{cli.rs,run.rs,app/mod.rs,app/dispatch.rs}`, `app/commands/{mod.rs,login.rs}` | the command |
 | `crates/tagteam/tests/common/mod.rs` | the fake `claude`'s `auth login` mode and login helpers |
-| `crates/tagteam-engine/tests/common/mod.rs` | `Fx::login_ready`, `Fx::child_logs_in`, `owner`, `FakeFx::with_fake` |
+| `crates/tagteam-engine/tests/common/mod.rs` | `Fx::plant_login`, `Fx::login_ready`, `Fx::child_logs_in`, `owner`, `FakeFx::with_fake` |
 | tests: engine `login_browser.rs`, `login_dir.rs`, `login.rs` (new), `settings.rs`, `purge.rs`, `doctor.rs`; CLI `login_cli.rs` (new), `config_cli.rs`, `run_shell_cli.rs` | |
 | `crates/xtask/src/compat/{checks/standalone.rs,checks/mod.rs,run.rs,login.rs}` | `auth-login-env`; `run_standalone`, a run with no store, vault, account or tagteam build; `compat login` via `tagteam login` |
 | core spec, `README.md`, `SECURITY.md`, `CHANGELOG.md` | S§6 |
@@ -188,15 +216,15 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 |---|---|---|---|
 | 1 Provider side | none | sp-standard | ~150 |
 | 2 The browser command | 1 | sp-mechanical | ~170 |
-| 3 Setting up a login directory | 2 | sp-standard | ~190 |
-| 4 Cleanup and the sweep | 3 | sp-architect | ~220 |
-| 5 `start_login` | 4 | sp-standard | ~120 |
-| 6 `finish_login` | 5 | sp-architect | ~260 |
+| 3 A login directory, held, checked and cleaned up | 2 | sp-architect | ~270 |
+| 4 Setting up a login directory | 3 | sp-standard | ~160 |
+| 5 `start_login` | 4 | sp-standard | ~140 |
+| 6 `finish_login` | 5 | sp-architect | ~270 |
 | 7 The fake `claude` | 6 | sp-mechanical | 0 (test support) |
-| 8 The command | 7 | sp-standard | ~175 |
+| 8 The command | 7 | sp-standard | ~185 |
 | 9 Purge and doctor | 8 | sp-standard | ~170 |
 | 10 Texts | 9 | sp-mechanical | ~40 |
-| 11 Compat | 1 | sp-standard | ~190 |
+| 11 Compat | 1 | sp-standard | ~215 |
 | 12 Records | none | sp-mechanical | docs |
 | 13 `auth-login-env` on macOS and Linux | 1–12 | controller, unsandboxed | 0 |
 | 14 Verification | 1–13 | controller, unsandboxed | 0 |
@@ -207,19 +235,19 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 |---|---|
 | The fake `claude` | 7 `the_fake_claude_logs_in_where_claude_code_would` |
 | Command 1–5 | 8 `login_n_replaces_the_login_in_place_and_leaves_the_live_store_alone`, `the_child_runs_auth_login_for_the_stored_email_in_a_login_home`, `login_without_an_account_stores_whichever_account_the_browser_logs_in_as`, `login_refuses_flags_beside_an_account_and_an_api_key_account` (+ `run_shell_cli.rs` loop), `json_prints_one_object_and_the_child_s_output_goes_to_stderr` |
-| Right account | 6 `a_login_for_another_account_stores_nothing_and_names_what_it_got` |
+| Right account | 6 `a_login_for_another_account_stores_nothing_and_names_what_it_got`, `a_login_for_an_account_that_became_an_api_key_is_refused_under_its_lock` |
 | Failure | 6 `a_failed_login_changes_nothing_and_leaves_no_directory` |
-| Browser 1 / 2 / 3 / 4 | 8 `the_browser_entry_that_applies_reaches_the_child` / 3 `the_launcher_passes_each_word_unchanged_and_the_url_last` / 2 `a_bad_entry_refuses_only_the_login_it_applies_to` / 2 `a_position_key_never_applies`, `config_list_leaves_the_login_tables_out`, `the_login_tables_pass_the_unknown_key_check` |
+| Browser 1 / 2 / 3 / 4 | 8 `the_browser_entry_that_applies_reaches_the_child` / 4 `the_launcher_passes_each_word_unchanged_and_the_url_last` / 2 `a_bad_entry_refuses_only_the_login_it_applies_to` / 2 `a_position_key_never_applies`, `config_list_leaves_the_login_tables_out`, `the_login_tables_pass_the_unknown_key_check` |
 | Ownership | 6 `an_unverified_or_foreign_credential_is_never_stored` |
-| Occupant | 6 `login_onto_a_session_owned_occupant_is_refused_before_anything_is_written` |
+| Occupant | 6 `login_onto_a_session_owned_occupant_is_refused_before_anything_is_written`, `a_confirmed_occupant_that_changed_while_the_browser_was_open_is_refused`; 5 `a_confirmation_names_the_occupant_it_was_given_for` |
 | Supersession | 6 `a_new_account_for_the_unmanaged_live_login_is_never_captured_over` |
 | Unresolved journal | 5 `an_unresolved_journal_refuses_login_before_the_child_starts` |
-| Item collision | 3 `a_name_whose_items_are_taken_is_never_used` |
+| Item collision | 4 `a_name_whose_items_are_taken_is_never_used` |
 | Interrupted set-up | 9 `an_interrupted_set_up_is_removed_by_the_sweep_and_by_purge_without_a_keychain_call` |
-| Moved leftover | 4 `a_moved_leftover_is_cleaned_where_it_is_now` |
+| Moved leftover | 3 `a_moved_leftover_is_cleaned_where_it_is_now` |
 | Set-up race | 4 `a_second_login_leaves_a_directory_set_up_but_not_started` |
 | Child outlives tagteam | 9 `a_login_whose_tagteam_was_killed_is_left_until_its_child_exits` |
-| Cleanup | 4 `a_failed_cleanup_keeps_the_directory_and_the_next_sweep_finishes_it`, `a_sweep_by_another_user_deletes_the_recorded_item`, `a_leftover_a_live_config_home_reaches_is_left`, `a_home_that_is_a_link_is_left_and_its_target_untouched` |
+| Cleanup | 4 `a_failed_cleanup_keeps_the_directory_and_the_next_sweep_finishes_it`, `cleaning_up_removes_the_items_the_home_and_the_directory`; 3 `a_sweep_by_another_user_deletes_the_recorded_item`, `a_leftover_a_live_config_home_reaches_is_left`, `a_home_that_is_a_link_is_left_and_its_target_untouched` |
 | Live login (§3.6) | 6 `what_login_says_follows_the_live_identity`, `an_unreadable_live_identity_stores_nothing_and_cleans_up` |
 | Vault probe | 5 `a_vault_that_refuses_the_probe_refuses_login_n_before_the_child_starts` |
 | Purge | 9 `a_full_purge_cleans_up_login_directories_and_refuses_while_one_runs`, `a_login_started_between_the_plan_and_the_purge_refuses_it` |
@@ -405,21 +433,31 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   settings --test config_mappings`; expect PASS.**
 - [ ] **Step 5: Commit**: "Read and resolve the browser command a login runs".
 
-### Task 3: Setting up a login directory
+### Task 3: A login directory, held, checked and cleaned up
 
 **Depends on:** Task 2.
 
+The one shape every later task uses (Rulings, "A login directory's lifecycle"): a `HeldDir` is a
+login directory whose `lock` this process holds, fixed by filesystem identity when it was taken.
+`verify` runs before every read from it and every deletion in it. `clean_login_dir` is the one
+cleanup, for a leftover the sweep or purge takes, for a set-up that failed, and for a finished
+login. It removes the credential while holding the directory's lock, then unlinks `record` and
+`lock` and removes the directory under the mutation guard as well.
+
 **Files:**
 - Create: `crates/tagteam-engine/src/login/dir.rs`; `login/mod.rs` gains `pub mod dir;`.
-- Modify: `crates/tagteam-engine/src/engine.rs`: under `#[cfg(feature = "test-hooks")]`, a field
-  `login_names: Mutex<VecDeque<String>>` (`:139-143`, initialised in `new` `:147`) and its setter
-  in the test-hooks `impl` (`:757`).
+- Modify: `crates/tagteam-engine/tests/common/mod.rs`: `Fx::plant_login(&self, name: &str,
+  plant: Plant) -> Planted`, which writes `<data_dir>/login/<name>/` as a set-up would leave it
+  (`lock`; `home/`; `record` in the format below for a given spelling and items; optionally the
+  item in `fx.kc` and `home/.credentials.json`) and, with `plant.held`, holds its lock in
+  `Planted`.
 - Test: `crates/tagteam-engine/tests/login_dir.rs` (new).
 
 **Interfaces:**
-- Consumes: `Provider::{home_items, items_exist, profile_spelling}`, `ItemName`, `FlockGuard::file`
-  (Task 1); `BrowserCommand` (Task 2); `Engine::acquire_guard` (`engine.rs:538`);
-  `ProfileMarker::read`, `canonical_profile_path` (`profile.rs:40`).
+- Consumes: `Provider::{home_items, items_exist, delete_items}`, `ItemName`, `FlockGuard::file`
+  (Task 1); `Engine::refuse_live_files_at` (`lifecycle.rs:450`); `probe_lock` (`flock.rs:145`);
+  `ProfileMarker::read`, `canonical_profile_path` (`profile.rs:40`); `FileId` (`fsutil.rs:73`);
+  `hooks::point` (`hooks.rs:14`).
 - Produces:
   ```rust
   /// `<data_dir>/login` (login spec §3.3), whether or not it exists.
@@ -427,55 +465,183 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   /// `login/` checked without following it: `None` when absent, the path when it is a real
   /// directory; a link or anything else is `EngineError::Io` naming it, and nothing in it is read.
   pub(crate) fn real_login_root(env: &Env) -> Result<Option<PathBuf>, EngineError>;
-  /// A login directory's `record` (login spec §3.3): the provider, `home/`'s canonical
-  /// spelling and the Keychain items named for it. Never a secret.
+  /// A login directory's `record` (login spec §3.3). Never a secret.
   #[derive(Debug, Clone, PartialEq, Eq)]
   pub struct LoginRecord { pub provider: ProviderId, pub spelling: String, pub items: Vec<ItemName> }
-  /// `Absent` when there is none; `Unreadable` for anything but a regular file holding the format
-  /// below, which is never opened through a link or as a FIFO.
+  /// `Absent` when there is none; `Unreadable` for anything but a regular file holding the format.
   impl LoginRecord { pub fn read(dir: &Path) -> Read<LoginRecord>; }
-  /// A login directory this process set up, holding its `lock`. Dropping it releases the lock
-  /// and deletes nothing: a later sweep cleans it up.
-  pub struct LoginDir { /* path, home, record, launcher, lock: FlockGuard, and the FileId of the
-      directory and of `home` at set-up */ }
-  impl LoginDir {
-      pub fn path(&self) -> &Path; pub fn home(&self) -> &Path;
-      pub fn record(&self) -> &LoginRecord; pub fn launcher(&self) -> Option<&Path>;
+  /// An entry of `login/`, by `symlink_metadata` before anything opens: never followed, and
+  /// nothing but a regular file is ever opened, so a FIFO never blocks.
+  pub(crate) enum EntryState { NotADirectory, BadLock, Held, Free }
+  pub(crate) fn inspect_entry(entry: &Path) -> io::Result<EntryState>;
+  /// A login directory whose `lock` this process holds, fixed when it was taken.
+  pub struct HeldDir { /* path, dir: FileId, home: Option<FileId>, lock: FlockGuard,
+      record: Option<LoginRecord>, owned: bool */ }
+  impl HeldDir {
+      pub fn path(&self) -> &Path;
+      pub fn home(&self) -> PathBuf;
+      pub fn record(&self) -> Option<&LoginRecord>;
       pub fn lock_fd(&self) -> RawFd;
-      /// Still this login's: the directory, its `lock` file (against `lock.file()`) and `home`
-      /// are the ones set up, by `FileId` (`fsutil.rs:73`), none a link, and `record` reads equal.
-      pub(crate) fn still_ours(&self) -> bool;
+      /// The directory, its `lock` file (against the held file) and `home` are still the ones
+      /// fixed when it was taken, by `FileId`, none of them a link.
+      pub(crate) fn verify(&self) -> bool;
   }
-  pub struct SetUp { pub dir: LoginDir, pub warnings: Vec<String> }
-  /// Whose records `taken_items` counts besides the live stores and the profiles.
-  pub(crate) enum Logins<'a> { All, HeldExcept(&'a Path) }
+  /// A cleanup that stopped: the directory, the items its record names, and why (a fixed
+  /// phrase and the failing step's error). Each caller says it its own way.
+  pub(crate) struct Unclean { pub(crate) dir: PathBuf, pub(crate) items: Vec<ItemName>,
+      pub(crate) detail: String }
+  pub(crate) enum Taken { Ours(HeldDir), Running, Left(String) }
+  impl Engine {
+      /// An entry of `login/` as a leftover, under the mutation guard: `inspect_entry`, its lock
+      /// by `try_lock` (which makes the file an interrupted set-up never made), then its
+      /// `record`. `Held` is `Running`.
+      pub(crate) fn take_leftover(&self, entry: &Path, _guard: &MutationGuard) -> Taken;
+      /// Login spec §3.7, the one cleanup (above).
+      pub(crate) fn clean_login_dir(&self, dir: HeldDir, _guard: &MutationGuard)
+          -> Result<(), Unclean>;
+      /// Its first half alone, for a finished login that cannot take the guard: the checks, then
+      /// the recorded items and `home`. `record`, `lock` and the directory stay.
+      pub(crate) fn clean_login_credential(&self, dir: &HeldDir) -> Result<(), Unclean>;
+      /// Login spec §3.7: every entry of `login/` taken and cleaned up, under the guard this
+      /// takes. One warning per entry left; a `login/` that is not a real directory is one.
+      pub fn sweep_login_dirs(&self) -> Result<Vec<String>, EngineError>;
+      pub(crate) fn sweep_login_dirs_under(&self, guard: &MutationGuard) -> Vec<String>;
+      /// The items no login may take or delete: each registered provider's live store
+      /// (`identity_surface(env)`'s `credential_items` and `owned_items`), and every entry of
+      /// `sessions/`, stored or orphaned, by its marker's `config_dir` when it reads and by its
+      /// canonical path, through each provider with sessions' `home_items`. A `sessions/` entry
+      /// whose path cannot be resolved, for any cause but a missing target, fails closed
+      /// (`EngineError::Io` naming it).
+      pub(crate) fn guarded_items(&self) -> Result<BTreeSet<ItemName>, EngineError>;
+      /// Every other entry of `login/`'s recorded items, each with whether its lock is held.
+      pub(crate) fn login_claims(&self, except: &Path) -> Result<Vec<(ItemName, bool)>, EngineError>;
+  }
+  ```
+- `record` is `{"format":"tagteam-login","version":1,"provider","spelling","items":[{"service",
+  "account"}]}`, 0600.
+- `inspect_entry`: the entry is not a real directory: `NotADirectory`; its `lock` is present and
+  not a regular file: `BadLock`; else `probe_lock` gives `Held`, or `Free` (`Missing` included).
+- `clean_login_dir`, in order; a check that does not pass deletes nothing:
+  1. `verify()`. A leftover that fails it is left. A directory this process set up (`owned`)
+     that fails it was moved or replaced: its recorded items are deleted after checks 2 and 3,
+     and the `Unclean` says its `home` may still hold the login's credential file there.
+  2. The record names only what its provider would: a registered provider, and items that all
+     carry one account A and equal `p.home_items(&env_a, &record.spelling)`, `env_a` being
+     `self.env` with `user` `Some(A)` (with no items, `home_items` in `self.env` is empty). An
+     `Unreadable` record is left; an absent one is an interrupted set-up, with no Keychain step.
+  3. No recorded item is in `guarded_items()`, or claimed by another entry whose lock is held
+     (`login_claims`).
+  4. `refuse_live_files_at(p, path)` for every registered provider.
+  5. `delete_items`; then `verify()` and `remove_dir_all(home)`, an absent `home` being done;
+     then every other child but `record` and `lock`, each as what it is (a link as a link).
+  6. After `hooks::point("login-credential-gone")`, under the guard: `verify()`, then unlink
+     `record`, then `lock`, then `remove_dir`.
+  Steps 1–5 are `clean_login_credential`.
+- The sweep, under its guard: `real_login_root`, then each entry: `Running` is skipped, `Left(why)`
+  and an `Unclean` are a warning, ``"{entry}: a directory `tagteam login` left could not be
+  cleaned up ({why}); it is left as it is"``. A removal logs "removed a directory a login left",
+  and no path.
+
+- [ ] **Step 1: Write the failing tests** (`tests/login_dir.rs`, leftovers made with
+  `fx.plant_login`; each test that could block runs its sweep on a thread with a 10 s deadline):
+  - `a_free_leftover_is_swept_with_its_items_and_credential` (macOS and Linux fixtures): every
+    recorded item, `home` and the directory are gone; `login_root` stays.
+  - `a_moved_leftover_is_cleaned_where_it_is_now`: a leftover whose `record` names the spelling
+    of the same name under another data directory D1, with a file put at that D1 `home` path:
+    the sweep deletes the recorded item and this `home`'s file; D1's file survives.
+  - `a_sweep_by_another_user_deletes_the_recorded_item`: a leftover recorded with account
+    `tester`; the sweep by an engine whose `env.user` is `other` deletes `(service, "tester")`.
+  - `a_leftover_a_live_config_home_reaches_is_left`: Linux fixture whose `CLAUDE_CONFIG_DIR` is a
+    link to the leftover's `home`: left, with a warning naming it; the live `.credentials.json`
+    keeps its bytes.
+  - `a_home_that_is_a_link_is_left_and_its_target_untouched`: `home` is a link to another config
+    home holding `.credentials.json`: left, warned of, the target's bytes unchanged.
+  - `a_record_that_does_not_read_is_left`: `record` holding `{`, and `set_panic_on_delete` on the
+    services its path would derive: left with a warning; nothing deleted.
+  - `a_record_naming_items_its_provider_would_not_is_left`: a `record` naming the vault item
+    `("tagteam", <an account id>)`, and one naming the services of another spelling: each is left
+    with a warning, and those items keep their bytes.
+  - `nothing_under_login_is_followed`, each case's outside target untouched:
+    - `login/` a link to an outside directory holding `x/` with no `record`: the sweep warns,
+      naming `login/`, and `x/` survives;
+    - an entry that is a link to an outside directory: left and warned of;
+    - a `lock` that is a FIFO (`mkfifo`), and one that is a link to an outside file: left;
+    - a `record` that is a link to another entry's `record`: unreadable, so left, and the items
+      it names are untouched.
+  - `a_copied_leftover_never_deletes_the_item_a_running_login_holds`: a held leftover A with its
+    item; a copy B (lock free, `record` A's): the sweep leaves B with a warning, and A's item
+    keeps its bytes.
+  - `an_interruption_anywhere_is_finished_by_the_next_sweep`. A leftover with no `lock`, `home`
+    or `record`, and one with a `lock` and nothing else, are removed (the interrupted set-up with
+    a `home` is Task 9's S§4 test). A leftover whose `junk/` subdirectory cannot be removed (mode
+    0500 with a file in it) loses its item and `home` and is left with its `record` and `lock`.
+    Once `junk/` is writable again, the next sweep removes it.
+- [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --test
+  login_dir`.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run Step 2's command; expect PASS.**
+- [ ] **Step 5: Commit**: "Hold, check and clean up login directories, and sweep the ones a
+  killed login left".
+
+### Task 4: Setting up a login directory
+
+**Depends on:** Task 3.
+
+**Files:**
+- Modify: `crates/tagteam-engine/src/login/dir.rs`.
+- Modify: `crates/tagteam-engine/src/error.rs`: `LoginCleanupFailed`, its kind in `kind()`
+  (`:592`) and a row in `kind_is_pinned_for_every_variant` (`:748`).
+- Modify: `crates/tagteam-engine/src/engine.rs`: under `#[cfg(feature = "test-hooks")]`, a field
+  `login_names: Mutex<VecDeque<String>>` (`:139-143`, initialised in `new` `:147`) and its setter
+  in the test-hooks `impl` (`:757`).
+- Test: `crates/tagteam-engine/tests/login_dir.rs`.
+
+**Interfaces:**
+- Consumes: Task 3's `HeldDir`, `LoginRecord`, `Unclean`, `real_login_root`, `guarded_items`,
+  `login_claims`, `clean_login_dir`, `clean_login_credential`, `sweep_login_dirs_under`;
+  `BrowserCommand` (Task 2); `Engine::acquire_guard` (`engine.rs:538`), `hooks::point`.
+- Produces:
+  ```rust
+  impl LoginRecord { pub(crate) fn write(&self, dir: &Path) -> io::Result<()>; } // 0600
+  /// How the login a cleanup follows ended, for its error (Rulings: read, never assumed).
+  pub enum LoginEnd { Stored, NotStored(String), MaybeStored(String) }
+  pub struct SetUp { pub dir: HeldDir, pub launcher: Option<PathBuf>, pub warnings: Vec<String> }
   impl Engine {
       /// Login spec §3.3 step 2, under one short hold of the mutation guard.
       pub fn set_up_login_dir(&self, p: &dyn Provider, browser: Option<&BrowserCommand>)
           -> Result<SetUp, EngineError>;
-      /// The items a login may not take, or a cleanup delete: every registered provider's live
-      /// store (`identity_surface(env)`'s `credential_items` and `owned_items`); every entry of
-      /// `sessions/`, stored or orphaned, by its marker's `config_dir` when it reads and by its
-      /// canonical path, each through every provider with sessions' `home_items`; and the records
-      /// of the other entries of `login/` that `logins` names (`All` for set-up; for a cleanup of
-      /// `entry`, those whose lock is held). A `sessions/` entry whose path cannot be resolved,
-      /// for any cause but a missing target, fails closed: `EngineError::Io` naming the entry.
-      pub(crate) fn taken_items(&self, logins: Logins<'_>) -> Result<BTreeSet<ItemName>, EngineError>;
+      /// Login spec §3.7 for a directory this process set up: `clean_login_dir` under a guard it
+      /// takes, an `Unclean` becoming `LoginCleanupFailed`. When the guard cannot be taken,
+      /// `clean_login_credential`, then `LoginCleanupFailed` saying the credential is gone and
+      /// the next sweep removes the rest.
+      pub fn clean_up_login_dir(&self, dir: HeldDir, end: LoginEnd) -> Result<(), EngineError>;
       #[cfg(feature = "test-hooks")]
       pub fn queue_login_names(&self, names: &[&str]);
   }
+  // EngineError, kind `login-cleanup-failed`:
+  LoginCleanupFailed { dir: PathBuf, items: Vec<String>, said: String, detail: String },
   ```
-- `record` is `{"format":"tagteam-login","version":1,"provider","spelling","items":[{"service",
-  "account"}]}`, 0600, written with `write_atomic_private`; anything else reads `Unreadable`.
-- Set-up, in order, under `acquire_guard(MutationGuard::TIMEOUT)`: `real_login_root`, creating
-  `login/` 0700 non-recursively when absent (a link or a file there refuses, and nothing is
-  made); then per name (the queue first under test-hooks, else random): create `<root>/<name>`
-  0700 non-recursively (an existing name is the next try); `FlockGuard::try_lock(<dir>/lock)`;
-  `home/` 0700; `spelling = p.profile_spelling(&fs::canonicalize(home)?)`; `items =
-  p.home_items(&self.env, &spelling)`. A name whose items meet `taken_items(Logins::All)`, or for
-  which `items_exist` is `Present(true)`, is removed and the next tried. `Unreadable(e)` removes
-  it and returns `EngineError::Unreadable(e)` at once. Then `record`, then `open-url` when
-  `browser` is `Some` (launcher text in Rulings). `SetUp::warnings` is empty until Task 4.
+  Text: ``"{said}, but {dir} could not be cleaned up ({detail}); it is kept, with the Keychain
+  items it names ({items}), and the next `tagteam login` cleans it up"``. `said` is "the login was
+  stored", "nothing was stored ({why})" or "the login may have been stored ({why})"; with no
+  items, "with its login's credential file".
+
+- Set-up, under one `acquire_guard(MutationGuard::TIMEOUT)`:
+  1. `real_login_root`, creating `login/` 0700 non-recursively when absent (a link or a file
+     there refuses, and nothing is made);
+  2. `sweep_login_dirs_under`, whose warnings become `SetUp::warnings`;
+  3. per name (the queue first under test-hooks, else random): create `<root>/<name>` 0700
+     non-recursively (an existing name is the next try); `hooks::point("login-dir-made")`;
+     `FlockGuard::try_lock(<dir>/lock)`, making the candidate a `HeldDir` (`owned`); `home/`
+     0700; `spelling = p.profile_spelling(&fs::canonicalize(home)?)`; `items =
+     p.home_items(&self.env, &spelling)`. A name whose items meet `guarded_items()` or any
+     `login_claims`, or for which `items_exist` is `Present(true)`, is cleaned up and the next
+     tried. `Unreadable(e)` is cleaned up and returned as `EngineError::Unreadable(e)` at once;
+  4. `record`, `hooks::point("login-recorded")`, then `open-url` when `browser` is `Some`
+     (launcher text in Rulings).
+  Set-up owns its candidate until it returns `SetUp`: an error before the candidate's lock is
+  held removes the empty directory with `remove_dir`, and from the lock on every error is
+  returned only after `clean_login_dir` of the candidate, under the same guard.
 
 - [ ] **Step 1: Write the failing tests** (`tests/login_dir.rs`; scripts the tests run are put in
   place as `crates/tagteam/tests/common/mod.rs`'s `install_script` does, against Linux's ETXTBSY):
@@ -497,136 +663,45 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
     - the same marker in an orphaned `sessions/<x>` that no account row names: the second;
     - an item exists under the first name's OAuth item: the second is used, and that item's bytes
       are unchanged;
-    - another login directory with a held lock and a `record` naming those items: the second;
+    - a held planted login whose `record` names those items: the second;
     - `fx.kc.set_unreadable` on that item: `Err` of kind `unreadable`, and `login_root` holds no
       directory of either name.
   - `a_login_root_that_is_not_a_directory_is_never_used`: `login/` a link to an outside
     directory, then a regular file: `set_up_login_dir` is kind `io`, naming it, and nothing is
     created in the outside directory or beside the file.
-- [ ] **Step 2: Run them; expect failures.**
-  `cargo test -p tagteam-engine --locked --features test-hooks --test login_dir`.
-- [ ] **Step 3: Implement** the Interfaces.
-- [ ] **Step 4: Run Step 2's command; expect PASS.**
-- [ ] **Step 5: Commit**: "Set up a private login directory whose Keychain items are new".
-
-### Task 4: Cleanup and the sweep
-
-**Depends on:** Task 3.
-
-**Files:**
-- Modify: `crates/tagteam-engine/src/login/dir.rs`; `set_up_login_dir` sweeps first, under the
-  same guard, and returns the sweep's warnings.
-- Modify: `crates/tagteam-engine/src/error.rs`: `LoginCleanupFailed`, its kind in `kind()`
-  (`:592`) and a row in `kind_is_pinned_for_every_variant` (`:748`).
-- Test: `crates/tagteam-engine/tests/login_dir.rs`.
-
-**Interfaces:**
-- Consumes: `LoginDir`, `LoginRecord`, `real_login_root`, `taken_items`, `Logins` (Task 3);
-  `Provider::delete_items` (Task 1); `Engine::refuse_live_files_at` (`lifecycle.rs:450`);
-  `probe_lock` (`flock.rs:145`).
-- Produces:
-  ```rust
-  /// How the login a cleanup follows ended, for its error (Rulings: read, never assumed).
-  pub enum LoginEnd { Stored, NotStored(String), MaybeStored(String) }
-  /// One entry of `login/`, read with `symlink_metadata` before anything is opened: never
-  /// followed, and nothing but a regular file is opened (a FIFO never blocks it).
-  pub(crate) enum EntryState { NotADirectory, BadLock, Held, Free }
-  pub(crate) fn inspect_entry(entry: &Path) -> io::Result<EntryState>;
-  pub(crate) enum Leftover { Removed, Running, Left(String) }
-  impl Engine {
-      /// Login spec §3.7, for the directory this process set up.
-      pub fn clean_up_login_dir(&self, dir: LoginDir, end: LoginEnd) -> Result<(), EngineError>;
-      /// Login spec §3.7: every directory under `login/` whose lock is free, cleaned up, under
-      /// the guard it takes. One warning per directory left; a `login/` that is not a real
-      /// directory is one warning, and nothing in it is read.
-      pub fn sweep_login_dirs(&self) -> Result<Vec<String>, EngineError>;
-      pub(crate) fn sweep_login_dirs_under(&self, _guard: &MutationGuard) -> Vec<String>;
-      /// One entry of `login/`: removed, left running, or left with why.
-      pub(crate) fn clean_leftover(&self, entry: &Path) -> Leftover;
-  }
-  // EngineError, kind `login-cleanup-failed`:
-  LoginCleanupFailed { dir: PathBuf, items: Vec<String>, said: String, detail: String },
-  ```
-  Text: ``"{said}, but {dir} could not be cleaned up ({detail}); it is kept, with the Keychain
-  items it names ({items}), and the next `tagteam login` cleans it up"``. `said` is "the login was
-  stored", "nothing was stored ({why})" or "the login may have been stored ({why})"; with no
-  items, "with its login's credential file".
-- `inspect_entry`: the entry is not a real directory: `NotADirectory`; its `lock` is present and
-  not a regular file: `BadLock`; else `probe_lock` gives `Held`, or `Free` (`Missing` included).
-- A leftover is cleaned up, in order, each check leaving it and saying why:
-  1. `inspect_entry` is `Free` (`Held` is `Running`; the others are left);
-  2. its lock is taken with `try_lock` when the file exists, and held to the end (`None` is
-     `Running`);
-  3. `record`: absent is an interrupted set-up (no Keychain step); unreadable is left;
-  4. `home`, when present, is a real directory;
-  5. no recorded item is in `taken_items(Logins::HeldExcept(entry))`;
-  6. `refuse_live_files_at(p, entry)` passes for every registered provider;
-  7. `delete_items` with the record's provider (one this build lacks is left); then
-     `remove_dir_all(home)`, an absent `home` counting as done; then every other child but
-     `record`, each removed as what it is (a link as a link); then `record`; then
-     `remove_dir(entry)`.
-  A failing step 7 keeps the directory and `record` (`Left`).
-- `clean_up_login_dir`, on its own directory with the lock it holds and the in-memory record:
-  when `still_ours()`, steps 4–7 as above; when the directory is gone, the recorded items alone
-  (after step 5) and `Ok`; when it was replaced, the recorded items alone and
-  `LoginCleanupFailed` naming the path, which is left. Any check or step that does not pass is
-  `LoginCleanupFailed`.
-- A sweep warning: ``"{entry}: a directory `tagteam login` left could not be cleaned up ({why});
-  it is left as it is"``. A removal logs "removed a directory a login left", and no path.
-
-- [ ] **Step 1: Write the failing tests** (`tests/login_dir.rs`). A leftover is a `SetUp`
-  whose `dir` is dropped (its lock is then free), with the credential planted as the child
-  would: the item `record.items[0]` in `fx.kc`, and `home/.credentials.json`.
-  - `cleaning_up_removes_the_items_the_home_and_the_directory` (macOS and Linux fixtures): every
-    recorded item is gone, and so are `home` and the directory; `login_root` stays.
-  - `a_moved_leftover_is_cleaned_where_it_is_now`: a leftover under data directory D1 is moved
-    to D2 (an `Env` with `xdg_data_home` set, `fx.engine_with_env`); a file is put again at the
-    old `home` path D1/…/home/.credentials.json. D2's sweep deletes the recorded item and D2's
-    `home` file; D1's file survives.
-  - `a_second_login_leaves_a_directory_set_up_but_not_started`: a held `SetUp` A, then a second
-    engine's `set_up_login_dir` (which sweeps): A's directory, `record`, `home` and launcher are
-    as they were.
+  - `a_second_login_leaves_a_directory_set_up_but_not_started` (`#[cfg(feature =
+    "test-hooks")]`). At `login-dir-made` and at `login-recorded`, a callback (`on_point`, then
+    `also_on_point`, `engine.rs:769-775`) asserts the mutation lock is held
+    (`!mutation_lock_free`): from the empty directory to the held lock and `record`, no sweep can
+    run.
+    After `set_up_login_dir` returns, with its `SetUp` held, a second engine's
+    `set_up_login_dir` (which sweeps) leaves the first directory, `record`, `home` and
+    launcher as they were.
+  - `a_set_up_that_fails_leaves_nothing` (`#[cfg(feature = "test-hooks")]`): with
+    `fail_at(Some("login-dir-made"))`, and again with `fail_at(Some("login-recorded"))` and a
+    browser (so the launcher is the step that never runs), the error comes back and `login_root`
+    holds no entry.
+  - `cleaning_up_removes_the_items_the_home_and_the_directory` (macOS and Linux fixtures),
+    through `clean_up_login_dir(dir, LoginEnd::Stored)`: every recorded item is gone, and so
+    are `home` and the directory.
+  - `the_lock_and_record_go_last_under_the_guard` (`#[cfg(feature = "test-hooks")]`): at a
+    `login-credential-gone` point between steps 5 and 6, the item and `home` are gone, `lock`
+    and `record` are still there, and the mutation lock is held.
   - `a_failed_cleanup_keeps_the_directory_and_the_next_sweep_finishes_it`: `set_fail_delete` on
     the item's service; `clean_up_login_dir(dir, LoginEnd::NotStored("x".into()))` is kind
     `login-cleanup-failed`, its text naming the directory, the service and "nothing was
     stored"; the directory and `record` are kept. With the failure cleared, `sweep_login_dirs`
     removes both, and the item.
-  - `a_sweep_by_another_user_deletes_the_recorded_item`: a leftover made with `USER` `tester`; the
-    sweep by an engine whose `env.user` is `other` deletes `(service, "tester")`.
-  - `a_leftover_a_live_config_home_reaches_is_left`: Linux fixture whose `CLAUDE_CONFIG_DIR` is a
-    link to the leftover's `home`: the sweep leaves it, with a warning naming it, and the live
-    `.credentials.json` keeps its bytes.
-  - `a_home_that_is_a_link_is_left_and_its_target_untouched`: `home` is a link to another config
-    home holding `.credentials.json`: left, warned of, the target's bytes unchanged.
-  - `a_record_that_does_not_read_is_left` (not a S§4 bullet; S§3.7): `record` holding `{`, and
-    `set_panic_on_delete` on the services its path would derive: the sweep leaves the directory
-    with a warning and deletes nothing.
-  - `nothing_under_login_is_followed`, each case within 10 s (a thread with a deadline, so a
-    blocking open fails the test rather than hanging it), the outside target untouched:
-    - `login/` a link to an outside directory holding `x/` with no `record`: the sweep warns,
-      naming `login/`, and `x/` survives;
-    - an entry that is a link to an outside directory: left and warned of;
-    - a `lock` that is a FIFO (`mkfifo`), and one that is a link to an outside file: left;
-    - a `record` that is a link to another entry's `record`: unreadable, so left, and the items
-      it names are untouched.
-  - `a_copied_leftover_never_deletes_the_item_a_running_login_holds`: a held `SetUp` A whose
-    child wrote its item; A's directory copied to B (B's lock free, its `record` A's): the sweep
-    leaves B with a warning, and A's item keeps its bytes.
-  - `an_interruption_before_home_or_late_in_removal_is_finished_by_the_next_sweep`: a free entry
-    with `lock` and no `home` or `record` is removed. An entry whose `junk/` subdirectory cannot
-    be removed (mode 0500 with a file in it): the sweep deletes its recorded item and `home`,
-    then leaves the entry with its `record` and a warning; once `junk/` is writable again, the
-    next sweep removes the entry.
-  - `cleaning_up_a_directory_that_went_deletes_its_items`: a `SetUp`'s directory renamed away
-    before `clean_up_login_dir`: `Ok`, the recorded item is gone, the renamed directory is
-    untouched; with another directory put at the old path: `login-cleanup-failed` naming it, the
-    item gone, that directory untouched.
+  - `cleaning_up_a_directory_that_was_moved_reports_it`: a `SetUp`'s directory renamed away, then
+    another directory put at its old path: `clean_up_login_dir` is `login-cleanup-failed`, naming
+    the path and saying its credential file may remain; the recorded item is gone; both
+    directories are untouched.
 - [ ] **Step 2: Run them; expect failures.**
   `cargo test -p tagteam-engine --locked --features test-hooks --test login_dir`.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: Run Step 2's command and `cargo test -p tagteam-engine --locked --lib
   error::tests`; expect PASS.**
-- [ ] **Step 5: Commit**: "Clean up login directories, and sweep the ones a killed login left".
+- [ ] **Step 5: Commit**: "Set up a private login directory whose Keychain items are new".
 
 ### Task 5: `start_login`
 
@@ -634,8 +709,10 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 
 **Files:**
 - Modify: `crates/tagteam-engine/src/login/mod.rs`; `lifecycle.rs` (`next_position_precheck`
-  `:604` and `managed_row` `:1055` become `pub(crate)`); `error.rs` (three variants, kinds,
-  pinned rows).
+  `:604` and `managed_row` `:1055` become `pub(crate)`; `prepare` fills `NeedsConfirmation`'s
+  new `id`, `:644`); `error.rs` (three variants, kinds, pinned rows; `NeedsConfirmation` `:76`
+  gains `id: AccountId`, the occupant's, and its pinned row `:842` one); `crates/tagteam/src/
+  app/commands/accounts.rs:368` matches it with `..`.
 - Modify: `crates/tagteam-engine/tests/common/mod.rs`: `Fx::login_ready()` and
   `login_ready_on(Platform)` (`Fx::with` `:300` with `PATH=<root>/bin` in `env.vars` and an
   executable `<root>/bin/claude` that no engine test runs); `Fx::login_request()` (Claude Code,
@@ -643,8 +720,9 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 - Test: `crates/tagteam-engine/tests/login.rs` (new).
 
 **Interfaces:**
-- Consumes: `login_browser` (Task 2), `set_up_login_dir` (Tasks 3–4), `Provider::login_args`
-  (Task 1), `Vault::probe_write` (`vault.rs:231`), `settle_or_refuse` (`engine.rs:501`).
+- Consumes: `login_browser` (Task 2), `HeldDir` (Task 3), `set_up_login_dir`, `SetUp` (Task 4),
+  `Provider::login_args` (Task 1), `Vault::probe_write` (`vault.rs:231`), `settle_or_refuse`
+  (`engine.rs:501`).
 - Produces:
   ```rust
   pub struct LoginRequest {
@@ -654,17 +732,35 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
       pub email: Option<String>,
       pub position: Option<u32>,
       pub alias: Option<String>,
-      pub yes: bool,
+      /// Whether an account at `position` may be replaced.
+      pub replace: Replace,
+  }
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum Replace {
+      /// No: an occupied position is `NeedsConfirmation`, naming the occupant's id.
+      Ask,
+      /// `--yes`: the account at `position` now.
+      Any,
+      /// The answer to a confirmation: this account, and no other.
+      Account(AccountId),
+  }
+  /// What the user chose or confirmed before the browser opened, by account id: `finish_login`
+  /// re-establishes exactly this under the store's locks (Rulings).
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub(crate) struct Expected {
+      /// `login ACCOUNT`'s account.
+      pub(crate) account: Option<AccountId>,
+      /// The occupant that may be removed: the one `replace` allowed when the position held it.
+      pub(crate) occupant: Option<AccountId>,
   }
   /// A login set up and not yet finished: its directory, the child to run, and what the store
   /// step needs. No `Debug`.
-  pub struct LoginStarted { /* dir: LoginDir, spec: SpawnSpec, warnings, provider, account:
-      Option<AccountRow>, email, position, alias (normalised), yes, occupant: Option<AccountId>
-      (the account at `position` when the yes was given), browser: Option<String> (the entry's
-      dotted key), launch: &'static str */ }
+  pub struct LoginStarted { /* dir: HeldDir, spec: SpawnSpec, warnings, provider, expected:
+      Expected, account: Option<AccountRow>, email, position, alias (normalised), browser:
+      Option<String> (the entry's dotted key), launch: &'static str */ }
   impl LoginStarted {
       pub fn spec(&self) -> &SpawnSpec; pub fn lock_fd(&self) -> RawFd;
-      pub fn warnings(&self) -> &[String]; pub fn dir(&self) -> &LoginDir;
+      pub fn warnings(&self) -> &[String]; pub fn dir(&self) -> &HeldDir;
   }
   impl Engine { pub fn start_login(&self, req: &LoginRequest) -> Result<LoginStarted, EngineError>; }
   // EngineError:
@@ -674,15 +770,18 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   VaultUnwritable { position: u32, label: String },
   /// kind `api-key-account`: "position {position} is an API-key account, which has no login to renew; store a new key with `tagteam add-token`"
   ApiKeyLogin { position: u32 },
+  // and, changed, its text as it is:
+  NeedsConfirmation { position: u32, occupant: String, id: AccountId },
   ```
 - Order, every refusal before anything exists (S§3.3 step 1, "without keeping a lock"):
   1. `refuse_inside_run_shell`;
   2. `p.login_args(None)` is `None`: `LoginUnsupported`;
   3. `alias_arg`; an invalid `--email` (`is_valid_email`) is `invalid-input`;
-     `next_position_precheck`; `--position` holding an account, without `yes`, is
-     `NeedsConfirmation { position, occupant: label }`, and with `yes` that account's id is
-     `LoginStarted`'s `occupant`;
-  4. with ACCOUNT: `managed_row`; a `managed_key_axis` kind is `ApiKeyLogin`;
+     `next_position_precheck`; `--position` holding an account O: `Ask`, or `Account(id)` with
+     `id != O.id`, is `NeedsConfirmation` naming O; `Any`, or `Account(O.id)`, makes
+     `expected.occupant` `Some(O.id)`;
+  4. with ACCOUNT: `managed_row`, whose id is `expected.account`; a `managed_key_axis` kind is
+     `ApiKeyLogin`;
   5. `settle_or_refuse(&GuardRequest::refusing_one(&provider))`;
   6. `login_browser` with `Account(id)`, `Email(e)` or `Anyone`;
   7. `find_on_path(p.launch_command(), env PATH)`, else `LaunchCommandMissing`;
@@ -704,9 +803,13 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
     `interrupted-switch`; `login_root` does not exist; the vaults are unchanged.
   - `start_login_refuses_before_anything_exists`: for each case the kind, and no `login_root`:
     FakeAgent `without_login` (`FakeFx::with_fake`) `login-unsupported`; an `add-token` API-key
-    account `api-key-account`; `--email nope` `invalid-input`; `--position 1` over a, without
-    `yes`, `needs-confirmation`; a malformed browser entry for a `invalid-input`; a fixture
+    account `api-key-account`; `--email nope` `invalid-input`; `--position 1` over a with
+    `Replace::Ask`, `needs-confirmation`; a malformed browser entry for a `invalid-input`; a fixture
     without `PATH` `launch-command-missing`.
+  - `a_confirmation_names_the_occupant_it_was_given_for`: `--position 2` with b there and
+    `Replace::Ask`: `NeedsConfirmation` with b's id; after `fx.engine.move_to(&a, 2)` (a and b
+    swap), `Replace::Account(b)` is `NeedsConfirmation` with a's id, and nothing is
+    created; `Replace::Account(a)` then starts.
   - `start_login_sets_up_the_login_command`: for a with `browsers."a@x.co" = ["/bin/sh"]`:
     `spec.program == <root>/bin/claude`; `spec.args == cc.login_args(Some("a@x.co"))`; `set`
     holds `CLAUDE_CONFIG_DIR` = the record's spelling and `BROWSER` = the launcher; `remove` holds
@@ -763,8 +866,8 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 - Test: `crates/tagteam-engine/tests/login.rs`.
 
 **Interfaces:**
-- Consumes: `LoginStarted` (Task 5); `clean_up_login_dir`, `LoginEnd` (Task 4);
-  `LoginDir::still_ours` (Task 3); `Engine::fail_at` (`engine.rs:759`) in the hook test.
+- Consumes: `LoginStarted`, `Expected`, `NeedsConfirmation`'s `id` (Task 5); `HeldDir::verify`
+  (Task 3); `clean_up_login_dir`, `LoginEnd` (Task 4); `Engine::fail_at` (`engine.rs:759`).
 - Produces:
   ```rust
   #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -790,31 +893,43 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   /// `login-unverified`: "could not verify that the new login belongs to {label}, so nothing was stored; try again"
   LoginUnverified { label: String },
   ```
-- The store step, in order:
+- `fn recheck(&self, p: &dyn Provider, store: &Store, started: &LoginStarted, prep: &Prepared,
+  identity: &Identity, claimed_uuid: Option<&str>) -> Result<(), EngineError>`, in `login/mod.rs`:
+  the one place where what was chosen before the browser is re-established, called once, after
+  `lock_prepared`, on rows read again then (reconciling a pending replacement under the lock may
+  have changed them). It refuses, writing nothing:
+  - with `expected.account`: `prep.id` another account, or no row, is `NoSuchAccount(position)`;
+    a row whose `identity_key` is no longer the login's is `LoginMismatch`; a `managed_key_axis`
+    kind is `ApiKeyLogin`;
+  - `check_identity_conflict` on the row, as `add` runs it again (`lifecycle.rs:885-889`);
+  - the account `prep.occupant` would remove, when there is one, other than
+    `expected.occupant`, is `NeedsConfirmation` naming it (no occupant, as when the login
+    is the position's own account, needs no confirmation); `refuse_destroying` for it.
+- The store step, in order. `started.dir.verify()` runs before each step that reads from or
+  deletes in the directory; one that fails is `LoginFailed("its login directory {path} was moved
+  or replaced")`.
   1. `ran`: `Err(e)` is `e`; `Signalled(n)` `Interrupted(n)`; `Exited(c)` with `c != 0`
      `LoginFailed("`{launch}` exited with {c}")`.
-  2. `p.profile_identity(env, home)` and `p.read_profile_credential(env, home, spelling)`. Absent
-     or unreadable is `LoginFailed` with a fixed phrase ("it wrote no identity", "its credential
-     cannot be read", …); degraded is `DegradedRead`; empty or fingerprint-less `LoginFailed`.
-  3. S§3.5. With ACCOUNT: `p.identity_key(&identity)` must equal the row's `identity_key`, then
-     `check_identity_conflict`. With `--email`: the email must equal it, ignoring ASCII case.
-     Otherwise `LoginMismatch { got: identity.display_email(), expected: "position N (label)" or
-     the address, browser }`.
+  2. `verify()`; then `p.profile_identity(env, home)` and `p.read_profile_credential(env, home,
+     spelling)`. Absent or unreadable is `LoginFailed` with a fixed phrase ("it wrote no
+     identity", "its credential cannot be read", …); degraded is `DegradedRead`; empty or
+     fingerprint-less `LoginFailed`.
+  3. S§3.5, before any lock. With ACCOUNT: `p.identity_key(&identity)` must equal the row's
+     `identity_key`, then `check_identity_conflict`. With `--email`: the email must equal it,
+     ignoring ASCII case. Otherwise `LoginMismatch { got: identity.display_email(), expected:
+     "position N (label)" or the address, browser }`.
   4. The oracle, before any lock: `oracle_resolved(self.oracle.resolve(p, &cred))`. `None` is
      `LoginUnverified`. `!same_owner(&owner, &identity)` is `LoginOwnerMismatch`. `claimed_uuid`
      is the owner's.
-  5. `guard_or_refuse`; `dir.still_ours()`, else `LoginFailed("its login directory {path} was
-     removed or replaced")`; `prepare` (position, alias, yes from the request); with ACCOUNT an
-     `existing` that is not that row's id is `NoSuchAccount(position)`, and one whose kind is now
-     `managed_key_axis` `ApiKeyLogin`; `prep.occupant`'s id other than `started.occupant` is
-     `NeedsConfirmation`; `lock_prepared`; `check_identity_conflict` again; `refuse_destroying`
-     for an occupant; `live_names_account` from `p.live_identity(env)`, where `Unreadable(e)` is
-     `EngineError::Unreadable(e)`.
+  5. `guard_or_refuse`; `verify()`; `prepare` (position, alias, and `yes` true: `recheck` decides
+     the occupant); `lock_prepared`; `recheck`; `live_names_account` from `p.live_identity(env)`,
+     where `Unreadable(e)` is `EngineError::Unreadable(e)`.
   6. `commit_login`, with `kind: p.classify(..)` and `LoginSource { from_live: false,
-     live_names_account, event: EventKind::Login, added_at: None, supersede_new: true }`.
-     When it fails, still under the account's lock: the vault entry of `prep.id` reading with
-     this login's fingerprint (`p.fingerprint(&p.vault_form(secret))`) is `Stored`, another or
-     none `NotStored`, unreadable `MaybeStored`, each carrying the error's text.
+     live_names_account, event: EventKind::Login, added_at: None, supersede_new: true }`. When it
+     fails, still under the account's lock, `vault.read(&prep.id)` decides what the cleanup says:
+     bytes equal to `p.vault_form(secret)` (the read-back `Vault::store` makes, `vault.rs:214`)
+     are `Stored`, other bytes or none `NotStored`, unreadable `MaybeStored`, each with the
+     error's text.
   7. S§3.6, before the locks go:
      - `live_names_account`: warning `live_keeps_old_login`;
      - otherwise: note "`tagteam switch {n}{flag}` starts using it";
@@ -836,20 +951,34 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
     as `c@x.co`, under a `browsers."a@x.co"` entry: kind `login-mismatch`, text holding `c@x.co`
     and `provider.claude-code.login.browsers."a@x.co"`; `--email z@x.co` with the child as
     `c@x.co`: `login-mismatch`; a removed (`fx.engine.remove`) between `start_login` and
-    `finish_login`, the child as `a@x.co`: `no-such-account`, and no new account; a whose login
-    `fx.engine.import(.., true)` replaced with an API key between the two: `api-key-account`.
-    Rows and vaults as they were before `finish_login`; no entries under `login_root`.
-  - `a_confirmed_occupant_that_changed_while_the_browser_was_open_is_refused`: `--position 2
-    --yes` with b at 2; `fx.engine.move_to(&a, 2)` (a and b swap) before `finish_login`:
-    `needs-confirmation`; a and b keep their rows and vaults; no new account.
+    `finish_login`, the child as `a@x.co`: `no-such-account`, and no new account. Rows and
+    vaults as they were before `finish_login`; no entries under `login_root`.
+  - `a_login_for_an_account_that_became_an_api_key_is_refused_under_its_lock`, the child as
+    `a@x.co`, and between `start_login` and `finish_login`, with `key` the vault bytes `add_token`
+    stores for `API_KEY` (`common/mod.rs:137`), either `fx.replace_login(&a, key, "api_key")` (a
+    finished replacement, `:779`) or `fx.begin_replacement_with(&a, key,
+    &Fx::oauth_account("a@x.co"), "api_key", false)` (a landed replacement that only the lock's
+    reconciliation installs, `:727`): `api-key-account` in both, and a's vault still holds `key`.
+  - `a_confirmed_occupant_that_changed_while_the_browser_was_open_is_refused`: `--position 2`,
+    `Replace::Any`, with b at 2 and the child as `c@x.co`; `fx.engine.move_to(&a, 2)` (a and b
+    swap) before `finish_login`: `needs-confirmation` naming a; a and b keep their rows and
+    vaults; no new account. The same with b at 2 and the child as `b@x.co`: stored in place, b's
+    login renewed, nothing removed.
+  - `a_login_whose_directory_was_replaced_never_reads_it`: after `child_logs_in`, `home` is
+    replaced by a link to another config home holding another identity and credential: the error
+    is `login-cleanup-failed` saying "nothing was stored"; the engine, from
+    `fx.engine_with_oracle` (`common/mod.rs:947`) with a test-local oracle that counts its calls,
+    called it zero times; vaults and rows unchanged; the recorded item is gone.
   - `a_login_whose_directory_went_while_the_oracle_answered_stores_nothing`: an engine from
     `fx.engine_with_oracle` whose oracle renames the login directory away, then answers
-    `owner(email)`: `login-failed` naming the directory; vaults and rows unchanged; the recorded
-    item is gone.
-  - `a_failure_after_the_vault_write_is_reported_as_stored` (`#[cfg(feature = "test-hooks")]`):
-    `fail_at(Some("commit-after-vault"))` and `set_fail_delete` on the item's service: the error
-    is `login-cleanup-failed` and its text says "the login was stored"; a's vault holds the new
-    token.
+    `owner(email)`: `login-cleanup-failed` saying "nothing was stored" and naming the directory;
+    vaults and rows unchanged; the recorded item is gone.
+  - `whether_the_login_was_stored_is_read_from_the_vault` (`#[cfg(feature = "test-hooks")]`),
+    with `set_fail_delete` on the item's service so that the cleanup's text shows the reading:
+    `fail_at(Some("commit-after-vault"))` says "the login was stored", and a's vault holds the new
+    bytes; with a's vault holding the login's refresh token beside another access token and the
+    vault write failing (`set_fail_write(SERVICE)` after `start_login`), it says "nothing was
+    stored", although the fingerprints are equal.
   - `an_unverified_or_foreign_credential_is_never_stored`: oracle `None`, `login-unverified`, text
     "nothing was stored" and "try again"; oracle `owner("c@x.co")` for a login as `a@x.co`:
     `owner-mismatch`. Nothing stored, no directory.
@@ -956,19 +1085,18 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 **Files:**
 - Modify: `crates/tagteam/src/cli.rs` (`Command::Login` after `AddToken` `:87-100`;
   `touches_keychain` `:528-538` and its doc), `app/dispatch.rs` (beside `:20-24`), `app/mod.rs`
-  (`command_name` `:225-255`, its test `:361`), `app/commands/mod.rs` (`mod login;`),
-  `app/commands/accounts.rs` (`confirming`, `:362`, becomes `pub(in crate::app)` like `resolve`
-  and `print_account`), `run.rs` (`pub(crate) fn first_look(pid: u32, cancel: &Cancel) ->
-  Option<i32>`, the `forward(pid, cancel.take(), true, &mut kill_child)` of `:103`, which calls
-  it).
+  (`command_name` `:225-255`, its test `:361`), `app/commands/mod.rs` (`mod login;`), `run.rs`
+  (`pub(crate) fn first_look(pid: u32, cancel: &Cancel) -> Option<i32>`, the `forward(pid,
+  cancel.take(), true, &mut kill_child)` of `:103`, which calls it).
 - Create: `crates/tagteam/src/app/commands/login.rs`.
 - Test: `crates/tagteam/tests/login_cli.rs`, `run_shell_cli.rs` (the loop at `:191-196`).
 
 **Interfaces:**
 - Consumes: `start_login`, `LoginRequest`, `LoginStarted`, `finish_login`, `ChildEnd`,
-  `LoginOutcome` (Tasks 5–6); `spawn_session_with` (Task 1); `run::{wait, exec_failed,
-  first_look}`, `signals::survive_quit`; `App::{resolve, confirming, print_account}`
-  (`accounts.rs:135`, `:362`, `:338`).
+  `LoginOutcome`, `Replace`, `NeedsConfirmation`'s `id` (Tasks 5–6); `spawn_session_with` (Task 1);
+  `run::{wait, exec_failed, first_look}`, `signals::survive_quit`; `App::{resolve,
+  print_account, can_prompt, after_prompt}` (`accounts.rs:135`, `:338`; `app/mod.rs:265`,
+  `:271`); `prompter.confirm` and `cancelled` as `confirming` uses them (`accounts.rs:362-379`).
 - Produces:
   ```rust
   /// Log an account in through the agent's own browser login, and store it
@@ -993,8 +1121,11 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   ```
 - Flow:
   1. ACCOUNT through `self.resolve`; the provider is its row's, else `self.provider()`.
-  2. `confirming(yes, |e, yes| e.start_login(&LoginRequest { yes, .. }))`; `warnings()` via
-     `io.warn`.
+  2. `start_login` with `replace` `Any` for `--yes`, else `Ask`. On `NeedsConfirmation {
+     position, occupant, id }` and `can_prompt()`, ask "Position {position} holds {occupant}.
+     Replace it?" (`after_prompt` follows); a yes runs `start_login` once more with
+     `Replace::Account(id)`, whose own refusal is the command's error; a no is `cancelled()`. Off
+     a terminal the refusal stands. Then `warnings()` via `io.warn`.
   3. `signals::survive_quit()`. A signal at the last look is `finish_login(started,
      Err(Interrupted(n)))`.
   4. `spawn_session_with(spec, Some(lock_fd()), stdout)`. `stdout` is a clone of fd 2
@@ -1070,9 +1201,9 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   entry of `real_login_root` for a full purge. A full `purge` (`:226`) lists `login/` again
   under its guard at step 6 (after `:308`), never from the plan, and refuses `LoginRunning` for
   the first entry `inspect_entry` finds `Held`. In step 8b (after `:366`) it runs
-  `clean_leftover` on every entry of that listing, confirmed or not (Rulings), counting
-  `Removed` and putting `Left` in `failures`, then removes `login_root` with `remove_dir` once it
-  is empty. A `login/` that is not a real directory is one failure, and nothing in it is read.
+  `take_leftover` and `clean_login_dir` (with its guard) on every entry of that listing,
+  confirmed or not (Rulings), counting each removed and putting each left or failed one in
+  `failures`, then removes `login_root` with `remove_dir` once it is empty. A `login/` that is not a real directory is one failure, and nothing in it is read.
 - Modify: `error.rs`: `LoginRunning { dir: PathBuf }`, kind `login-running`, "a `tagteam login`
   is running in {dir}; let it finish, then run `tagteam purge` again"; pinned row.
 - Modify: `crates/tagteam/src/purge_cmd.rs`: `summary` (`:20`) lists each directory ("  {dir},
@@ -1085,8 +1216,9 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   `tests/login_dir.rs`; CLI `tests/login_cli.rs`.
 
 **Interfaces:**
-- Consumes: `real_login_root`, `inspect_entry`, `EntryState`, `clean_leftover`, `Leftover`
-  (Tasks 3–4); `Settings::login`, `find_on_path` (Task 2).
+- Consumes: `real_login_root`, `inspect_entry`, `EntryState`, `take_leftover`, `Taken`,
+  `clean_login_dir` (Task 3); `sweep_login_dirs` (Task 3); `Settings::login`, `find_on_path`
+  (Task 2).
 - Doctor, read-only (doctor/mod.rs `:1-11`). It never sweeps and creates nothing, and reads
   `login/` only through `real_login_root` and `inspect_entry`, so it never follows a link or
   opens anything but a regular file.
@@ -1190,9 +1322,11 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 **Files:**
 - Modify: `crates/xtask/src/compat/checks/standalone.rs`; `checks/mod.rs` (a `CHECKS` entry after
   `locked-file-probe` `:59-66`: `auth-login-env`, `Phase::Standalone`, `macos_only: false`).
-- Modify: `crates/xtask/src/compat/run.rs`: `run` (`:168`) calls `run_standalone` in place of
-  `setup`, `run_checks` and teardown when `needs_store` is false; `setup` (`:438`), `prepare`
-  (`:479`) and `teardown` (`:695`) are unchanged.
+- Modify: `crates/xtask/src/compat/run.rs`: the `match setup(..)` block of `run` (`:208-240`)
+  moves into `run_selected`, which chooses between `run_standalone` and `setup`, `run_checks`
+  and teardown by `needs_store`; `run` reads `RunEnv::from_process()` once and calls it. `setup`
+  (`:438`) takes `&RunEnv` for the `HOME`, state directory and `PATH` it reads from the process
+  today (`:444-445`, `:455`); `prepare` (`:479`) and `teardown` (`:695`) are unchanged.
 - Modify: `crates/xtask/src/compat/login.rs`: `log_in` (`:194-207`) runs `tagteam login
   compat-oauth` when `ctx.list()` holds that alias, else `tagteam login --alias compat-oauth`,
   through `.attached`; a failure is "tagteam login failed; …"; the prompt names the browser;
@@ -1208,6 +1342,14 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   /// whose `redirect_uri` (percent-decoded) is `http://localhost:<port>/…`; else why not.
   fn recorded_login_url(recorded: &[u8]) -> Result<(), String>;
   // run.rs
+  /// What a run reads from the process: `HOME`, the compat state directory (`layout::state_dir`),
+  /// `PATH`, and whether this is macOS.
+  struct RunEnv { home: PathBuf, state: PathBuf, path: OsString, macos: bool }
+  impl RunEnv { fn from_process() -> Result<RunEnv, HarnessError>; }
+  /// The selected checks, as `run` runs them: `run_standalone` when `needs_store` is false, else
+  /// `setup`, `run_checks` and teardown. Returns the scratch directory a store run kept.
+  fn run_selected(args: &CompatArgs, env: &RunEnv, workspace: &Path, reports: &Path,
+      selected: &[usize], report: &mut Report) -> Option<PathBuf>;
   /// False when every selected check is `Phase::Standalone`.
   fn needs_store(selected: &[usize]) -> bool;
   /// A run of standalone checks alone (S§4: `auth-login-env` needs no account): the guard's
@@ -1236,13 +1378,15 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
     none.
   - `every_check_is_listed_once_in_phase_order`: `auth-login-env` second.
   - `run.rs`: `standalone_checks_run_without_a_compat_store` (under `sys::serial()`, unsandboxed:
-    it opens a pty). An empty state directory, a temporary home, `macos: false`, and a fake
-    `claude` whose `--version` prints a version line and whose `auth login` runs `"$BROWSER"` with
-    an authorize URL redirecting to `localhost`, then sleeps. `run_standalone` with
-    `auth-login-env` selected passes it; the state directory stays empty; the scratch directory
-    is gone. With a fake that hands `BROWSER` an `http://example.com/` URL the
-    check fails, and with one that writes the probe home's `.credentials.json` too.
-    `needs_store` is false for the standalone checks and true with a profile check among them.
+    it opens a pty), through `run_selected`, the dispatch `run` uses. A `RunEnv` with an empty
+    state directory, a temporary home, `macos: false`, and a `PATH` holding only a fake `claude`
+    whose `--version` prints a version line and whose `auth login` runs `"$BROWSER"` with an
+    authorize URL redirecting to `localhost`, then sleeps. With `auth-login-env` selected the
+    report passes it, the state directory stays empty, and the scratch directory is gone. With a
+    fake that hands `BROWSER` an `http://example.com/` URL the check fails, and with one that
+    writes the probe home's `.credentials.json` too. With a profile check selected as well, the
+    report's failure is "no compat store in {state}" and no check ran (a `run_selected` that
+    always took the store path fails the first case; one that never did fails this one).
   - `login.rs`. The fakes change:
     - fake `tagteam login` writes `bin/ready`, waits for `bin/go` (5 s at most), records its
       arguments in `bin/argv`, and stores vault entry `1`;
@@ -1362,7 +1506,7 @@ Code; if Docker cannot connect, suspect the outbound firewall first.
 3. **Supersession for a new row stays with `login`.** `add-token --email` for an unmanaged live
    identity has the same gap; it is outside this spec and goes into the PR as a proposed
    follow-up.
-4. **Size.** This increment plans at about 1,700 lines of non-test code against S§7's 750
-   (about 1,500 before fix round 1).
+4. **Size.** This increment plans at about 1,800 lines of non-test code against S§7's 750
+   (about 1,500 before fix round 1, 1,700 before round 2).
    Michael decides whether the estimate is raised or the increment is split, before execution
    starts.
