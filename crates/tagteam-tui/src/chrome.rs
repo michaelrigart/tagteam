@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn the_header_says_each_state_of_spec_5_2_with_keys_always_there() {
+    fn the_header_says_the_states_only_it_draws_with_keys_always_there() {
         let consume_first = || {
             let mut state = fresh(Screen::Accounts);
             let mut snap = snapshot(many(1));
