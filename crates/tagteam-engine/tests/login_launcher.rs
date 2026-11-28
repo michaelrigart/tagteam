@@ -31,6 +31,9 @@ fn install_script(path: &Path, body: &str) {
     fs::remove_file(&scratch).unwrap();
 }
 
+/// A space and a `*`, so a launcher that passed its argument unquoted would split and expand it.
+const URL: &str = "https://x/y?a=1&b=2 * z";
+
 fn check_launcher(program_dir: &OsStr) {
     let fx = Fx::new();
     let out = fx.dir.path().join("recorded");
@@ -39,7 +42,7 @@ fn check_launcher(program_dir: &OsStr) {
     let recorder = dir.join("recorder");
     install_script(
         &recorder,
-        &format!("#!/bin/sh\nprintf '%s\\0' \"$@\" > '{}'\n", out.display()),
+        "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$RECORDED\"\n",
     );
     let words = ["a b", "it's", "\"q\"", "$HOME", "*"];
     let command = BrowserCommand {
@@ -66,9 +69,10 @@ fn check_launcher(program_dir: &OsStr) {
     );
     let status = Command::new("/bin/sh")
         .arg(&launcher)
-        .arg("https://x/y?a=1&b=2")
+        .arg(URL)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
+        .env("RECORDED", &out)
         .status()
         .unwrap();
     assert!(status.success());
@@ -79,7 +83,7 @@ fn check_launcher(program_dir: &OsStr) {
         .split(|b| *b == 0)
         .collect();
     let mut want: Vec<&[u8]> = words.iter().map(|w| w.as_bytes()).collect();
-    want.push(b"https://x/y?a=1&b=2");
+    want.push(URL.as_bytes());
     assert_eq!(got, want);
 }
 
