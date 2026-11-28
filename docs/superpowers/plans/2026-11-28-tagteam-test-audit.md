@@ -67,14 +67,15 @@ Used by every step that says "revert-check". The spec's rules 1 to 3 and 5 (§3)
    `<row> | <mutation, file:line> | <test that failed> at <file:line>: <message> | acted`.
 
 A replacement (spec §5) is added beside the test it replaces. The old test is deleted only
-after the new one has passed steps 1 to 4.
+after the new one has passed steps 1 to 4. A replacement asserts what spec §5 and its step say,
+not what the old test asserted: the old tests of §5 never reached their rule.
 
 When step 3 stays green, or fails at an earlier assertion than the row's, look for another
 mutation of the same rule that reaches it. If none does: for a removal, leave the removed test
 in place, undo the move if it adds nothing, and record the row as `not acted: <why>`. For a new
 gap test, stop and report: either the test does not reach its branch or production is wrong.
 
-Before deleting a test, compare it with its survivor assertion by assertion. Anything the
+Before deleting a test under spec §6, compare it with its survivor assertion by assertion. Anything the
 removed test asserts and the survivor does not is moved as well, with its own revert check, or
 the row is recorded as `not acted`.
 
@@ -128,7 +129,8 @@ Focused run: `cargo test -p tagteam-cc --features test-hooks --test live_store`.
   records at every call that both lock directories exist, moves into the loop with its
   assertion over every observation, and both locks are gone after each pass. Its revert check
   must fail at the held-during-the-write assertion: use a mutation that takes the second lock
-  and lets it go before the write); `:2224` (a second-spelling row in the test at `:2072`: the first lock absent after the
+  and lets it go before the write. That mutation also makes the write itself return an error,
+  so the loop inspects the probe's observations before it unwraps the write's result); `:2224` (a second-spelling row in the test at `:2072`: the first lock absent after the
   timeout, `kc.items()` unchanged). Revert-check each as the spec's table says, then delete.
 - [ ] **Step 4:** Run the focused suite and `cargo clippy -p tagteam-cc --all-targets --features test-hooks -- -D warnings`. Both clean.
 - [ ] **Step 5:** Commit `crates/tagteam-cc/tests/live_store.rs`: "Test the live store's fallback-hook and restore aborts; merge four duplicates".
@@ -238,8 +240,9 @@ Focused runs: `--test collect_active`, `--test collect`, each with and without `
   recording; a second engine's collection returns `Collected::Ineligible(Ineligible::Leased)`
   for the account and `usage_bearers` is empty; after `fx.clock.advance_ms(91_000)` it records.
   Revert-check with a mutation under which the second holder really takes a held lease in
-  `store/usage.rs`: the early return at `:447` removed and the takeover statement
-  (`TAKE_LEASE_SQL`, `:56`) made unconditional. Skipping the two returns alone is not enough:
+  `store/usage.rs`: the early return at `:447` removed and the takeover statement's condition
+  (`TAKE_LEASE_SQL`, `:56`) changed from `leases.expires_at <= ?4` to `?4 IS NOT NULL`, which
+  keeps its four parameters. Skipping the two returns alone is not enough:
   the second holder would hold no lease and its send would be dropped. Then delete `:809`.
 - [ ] **Step 3: Row `collect.rs:1050`** of spec §6.1: add the `usage_bearers` assertion to the
   test at `:1140`. Its revert check needs a mutation that sends a token the round should skip
@@ -264,8 +267,10 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
   `FlockGuard::try_lock` on `locks/config.lock` as the test at `:1140` does; count the entries
   for that path in the provider's lock log; start the writer on a thread; poll, for at most 5 s,
   until the count has grown; assert the thread has not finished; write a third setting into the
-  file directly (a different one each turn); drop the guard; join. Assert the writer's value
-  and the third setting are both loaded. Find the lock log's reader in
+  file directly (a different one each turn); drop the guard; join. Each direct edit adds its one setting to the
+  file as it stands and keeps the rest. After each turn, assert the writer's value and that
+  turn's third setting; at the end, assert all four together: both writers' values and both
+  directly written settings. Find the lock log's reader in
   `crates/tagteam-provider/src/flock.rs` (`#[cfg(feature = "lock-log")]`) and its use in the
   engine's tests.
 - [ ] **Step 2:** Revert-check twice: the write made without taking the lock (the bounded wait
@@ -339,8 +344,9 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
 
 - [ ] **Step 1: Gap, spec §4.7, `security.rs:501`:** the tests at `:1424` and `:1431` loop over
   both positions (service, account) and over `"`, `\` and a control character, asserting an
-  error and no spawn. The runner double gets one scripted reply, so that a name that slips
-  through reaches the "no spawn" assertion and does not panic on an empty script. Revert-check twice: line 501 deleted; `|| c == '\\'` dropped at `:337`.
+  error and no spawn. The runner double gets one scripted non-zero reply (`rc(36)`) per case, so
+  that a name that slips through does not panic on an empty script; a zero reply would lead to
+  a second call. Capture the result, assert the call log is empty first, then the error. Revert-check twice: line 501 deleted; `|| c == '\\'` dropped at `:337`.
 - [ ] **Step 2: Rows `security.rs:1483` and `:1571`** (spec §6.3). `:1508` and `:1810` are not
   touched, and neither is `process.rs` beyond the momentary mutation.
 - [ ] **Step 3: Gap, `pace.rs:107`:** the test at `:442` gains periods `Some(0)` and
