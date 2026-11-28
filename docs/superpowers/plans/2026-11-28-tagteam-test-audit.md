@@ -23,14 +23,16 @@ Line numbers in the spec and here are those of commit `a0e77e95`; find a test by
 
 - No production behaviour changes. After a task, `git diff` shows changes only inside test files
   and inside `#[cfg(test)]` modules of source files.
-- These files are never edited: `crates/tagteam-cc/src/{doctor,live,provider}.rs`,
+- These files are never changed in a commit, because two other open branches change them: `crates/tagteam-cc/src/{doctor,live,provider}.rs`,
   `crates/tagteam-cc/tests/{doctor,provider}.rs`, `crates/tagteam-engine/src/{lib,settings}.rs`,
   `crates/tagteam-engine/src/login/`, `crates/tagteam-engine/tests/{common/mod.rs,settings.rs}`,
   `crates/tagteam-engine/tests/login_*.rs`, `crates/tagteam-fake/src/provider.rs`,
   `crates/tagteam-fake/tests/provider.rs`,
   `crates/tagteam-provider/src/{cancel,flock,lib,process,provider}.rs`,
   `crates/tagteam/tests/config_cli.rs`, `crates/tagteam-core/src/autoswitch.rs`, `CHANGELOG.md`,
-  `README.md`, `SECURITY.md`. A revert check may edit one for a moment and must restore it.
+  `README.md`, `SECURITY.md`. A revert check does mutate two of them in the working tree
+  (`tagteam-cc`'s `src/live.rs`, `tagteam-provider`'s `src/process.rs`) and restores them
+  before anything is committed; that is the only edit they see.
 - Every cargo command starts with
   `export PATH=$HOME/.rustup/toolchains/1.100.1-aarch64-apple-darwin/bin:$PATH; unset RUSTUP_TOOLCHAIN;`
   and names the manifest: `cargo test --manifest-path <checkout>/Cargo.toml -p <crate> …`. No
@@ -55,11 +57,17 @@ Used by every step that says "revert-check". The spec's rules 1 to 3 and 5 (§3)
 2. Apply the mutation the spec names to the production file. One mutation at a time.
 3. Run the same focused test. It must fail, and at the assertion the row is about: the new
    test's own assertion, or the moved one. Copy the failing assertion's file, line and message.
-4. Restore the production file with `git checkout -- <file>`, then confirm
-   `git status --porcelain -- <file>` prints nothing. Run the focused test again: it passes.
+4. Undo the mutation by reversing that one edit. Never use `git checkout` or `git restore` on
+   a file that also holds this task's test changes (a `mod tests` in the same source file): it
+   would discard them. Then read `git diff -- <file>`: it shows nothing outside the test
+   module, and nothing at all for a file the task does not own. Run the focused test again, by
+   its exact name: the output must show that test ran and passed, not "0 passed".
 5. Only now delete the removed test, if the row has one.
 6. Append one line to `.superpowers/sdd/test-audit/evidence.md` (untracked):
    `<row> | <mutation, file:line> | <test that failed> at <file:line>: <message> | acted`.
+
+A replacement (spec §5) is added beside the test it replaces. The old test is deleted only
+after the new one has passed steps 1 to 4.
 
 When step 3 stays green, or fails at an earlier assertion than the row's, look for another
 mutation of the same rule that reaches it. If none does: for a removal, leave the removed test
@@ -116,8 +124,11 @@ Focused run: `cargo test -p tagteam-cc --features test-hooks --test live_store`.
   making its `matches!(e, ProviderError::Lock(_))` false (`live.rs:1205`, `:1279`).
 - [ ] **Step 3: Rows of spec §6.2,** in this order: `:249`; `:1495` (add
   `assert!(!s.file_mode_pinned())` after the failed fallback in the test at `:500`); `:2176`
-  (loop the test at `:2141` over both lock spellings, asserting both locks gone after each
-  pass); `:2224` (a second-spelling row in the test at `:2072`: the first lock absent after the
+  (loop the test at `:2141` over both lock spellings; the removed test's fence probe, which
+  records at every call that both lock directories exist, moves into the loop with its
+  assertion over every observation, and both locks are gone after each pass. Its revert check
+  must fail at the held-during-the-write assertion: use a mutation that takes the second lock
+  and lets it go before the write); `:2224` (a second-spelling row in the test at `:2072`: the first lock absent after the
   timeout, `kc.items()` unchanged). Revert-check each as the spec's table says, then delete.
 - [ ] **Step 4:** Run the focused suite and `cargo clippy -p tagteam-cc --all-targets --features test-hooks -- -D warnings`. Both clean.
 - [ ] **Step 5:** Commit `crates/tagteam-cc/tests/live_store.rs`: "Test the live store's fallback-hook and restore aborts; merge four duplicates".
@@ -215,18 +226,21 @@ Focused runs: `--test collect_active`, `--test collect`, each with and without `
   double wraps the scripted port, holds a clone of the fixture's cancel token
   (`fx.env.cancel`), and calls `request(libc::SIGINT)` on it when the inner reply to the usage
   request is a 401; the engine comes from `fx.engine_with_http`. The live login is a setup
-  token, valid locally. Assert `Interrupted(SIGINT)`; one usage request; the rejected
+  token, valid locally. Assert `Interrupted(SIGINT)`; the scripted port saw exactly one
+  request, the usage GET; `usage_requests(&fx) == 1`, so the slot stays charged; the rejected
   fingerprint stamped; no `http-401` failure and no backoff in the usage state; no token
   request. Revert-check by deleting `self.interruption()?` at `collect.rs:914`. Then delete the
   tests at `:844` and `:863`. If the double cannot be built from the existing helpers, change
   nothing and record `not acted`.
-- [ ] **Step 2: Spec §5.3.** Replace `collect.rs:809` in place, unhooked, as
+- [ ] **Step 2: Spec §5.3.** Beside `collect.rs:809`, unhooked, add
   `a_second_collector_finds_the_lease_taken_and_sends_nothing`: the test reserves through
   `fx.engine.store().unwrap().reserve_usage(..)` as `common`'s `record_reading` does, without
   recording; a second engine's collection returns `Collected::Ineligible(Ineligible::Leased)`
   for the account and `usage_bearers` is empty; after `fx.clock.advance_ms(91_000)` it records.
-  Revert-check with both guards removed in `store/usage.rs` (the early return at `:447` and the
-  `taken != 1` return at `:479`).
+  Revert-check with a mutation under which the second holder really takes a held lease in
+  `store/usage.rs`: the early return at `:447` removed and the takeover statement
+  (`TAKE_LEASE_SQL`, `:56`) made unconditional. Skipping the two returns alone is not enough:
+  the second holder would hold no lease and its send would be dropped. Then delete `:809`.
 - [ ] **Step 3: Row `collect.rs:1050`** of spec §6.1: add the `usage_bearers` assertion to the
   test at `:1140`. Its revert check needs a mutation that sends a token the round should skip
   while leaving `earliest_poll_at` as it is; if none is found, record `not acted` and keep
@@ -244,7 +258,7 @@ Focused runs: `--test collect_active`, `--test collect`, each with and without `
 
 Focused run: `cargo test -p tagteam-engine --test config` with and without `test-hooks`.
 
-- [ ] **Step 1: Spec §5.2.** Replace `:1174` in place, unhooked, as
+- [ ] **Step 1: Spec §5.2.** Beside `:1174`, unhooked, add
   `a_writer_waits_for_the_settings_lock_and_reads_the_file_again_under_it`. For each of two
   engines' writers in turn (`autoswitch.threshold = 85.5`, `ui.color = never`): take
   `FlockGuard::try_lock` on `locks/config.lock` as the test at `:1140` does; count the entries
@@ -256,6 +270,7 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
   engine's tests.
 - [ ] **Step 2:** Revert-check twice: the write made without taking the lock (the bounded wait
   fails), and the settings read moved before the lock is taken (the third setting is lost).
+  Then delete `:1174`.
 - [ ] **Step 3:** Run the new test ten times in a row; all green. Focused suite and clippy.
 - [ ] **Step 4:** Commit: "Make the two-writers settings test depend on the lock".
 
@@ -280,7 +295,12 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
 - [ ] **Step 3: `tests/switch_rollback.rs:540` and `:558`:** one table test,
   `a_config_broken_after_a_refused_switch_still_refuses`, rows
   (`"x = = 1\n"`, reload, asserting the reload reports one problem) and
-  (the unclosed `[keychain` text, no reload). `:505` is not touched.
+  (the unclosed `[keychain` text, no reload). The rows start differently, as the two tests do:
+  the first turns the fallback off with the file's helper that writes and reloads, as `:544`
+  does; the second writes the setting directly with no reload, as `:562` does, so the engine's
+  snapshot is stale. Each row builds its own `Fx`. Revert-check each row on its own: with the
+  other row commented out for that run, so the first failure cannot hide the second. `:505` is
+  not touched.
 - [ ] **Step 4: `tests/store.rs:1670` and `:1704`:** `:444` becomes a table over the four
   `prior` texts, the text in each assertion's message.
 - [ ] **Step 5: `src/error.rs:1203`.**
@@ -303,8 +323,8 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
   copy of another variant.
 - [ ] **Step 2: `reader.rs:479` and `:512`,** with the two moves of spec §6.1.
 - [ ] **Step 3: `words.rs:1991`,** the 50% case moved into `:1839`.
-- [ ] **Step 4:** Revert-check each, delete, run `--lib failure:: tokens::reader:: words::` and
-  `--test tokens_refresh`; clippy. Clean.
+- [ ] **Step 4:** Revert-check each, delete, run `--lib failure::`, `--lib tokens::reader::`,
+  `--lib words::` and `--test tokens_refresh`, one invocation each; clippy. Clean.
 - [ ] **Step 5:** Commit: "Remove four engine unit tests their neighbours cover".
 
 ### Task 9: provider and core
@@ -319,7 +339,8 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
 
 - [ ] **Step 1: Gap, spec §4.7, `security.rs:501`:** the tests at `:1424` and `:1431` loop over
   both positions (service, account) and over `"`, `\` and a control character, asserting an
-  error and no spawn. Revert-check twice: line 501 deleted; `|| c == '\\'` dropped at `:337`.
+  error and no spawn. The runner double gets one scripted reply, so that a name that slips
+  through reaches the "no spawn" assertion and does not panic on an empty script. Revert-check twice: line 501 deleted; `|| c == '\\'` dropped at `:337`.
 - [ ] **Step 2: Rows `security.rs:1483` and `:1571`** (spec §6.3). `:1508` and `:1810` are not
   touched, and neither is `process.rs` beyond the momentary mutation.
 - [ ] **Step 3: Gap, `pace.rs:107`:** the test at `:442` gains periods `Some(0)` and
@@ -346,7 +367,8 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
   `serve` returns `DaemonExit::Restart` and the last event is
   `Stopping { reason: StopReason::Schema }`. Revert-check with `Schema => DaemonExit::Signal`.
 - [ ] **Step 2: Row `protocol.rs:1021`** (spec §6.5): the empty-`detail` `no-switch` row joins
-  `auto_lines()`, byte for byte.
+  `auto_lines()`, byte for byte. Revert-check: `detail` left out when empty at `protocol.rs:69`
+  must fail the test at `:1252` on that row. Then delete `:1021`.
 - [ ] **Step 3: Gap, spec §4.7, xtask teardown.** In `run.rs`'s tests, add
   `teardown_keeps_everything_unless_the_vault_holds_the_live_generation` with the two cases the
   spec's table describes, on `Ctx::offline`, holding `sys::serial()`. Revert-check by deleting
@@ -367,12 +389,15 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
   `mod tests` only), `crates/tagteam-tui/tests/source.rs`,
   `crates/tagteam-engine/tests/tokens_view.rs`, `crates/tagteam/tests/tui_pty.rs`
 - Mutated and restored: `crates/tagteam-tui/src/{update,chrome,replies,detect,input}.rs`,
-  `src/daemon/words.rs`, `src/screens/accounts.rs`, `crates/tagteam-engine/src/tokens/view/mod.rs`
+  `src/daemon/words.rs`, `src/screens/accounts.rs`, `src/screens/accounts/card.rs`, `crates/tagteam-engine/src/tokens/view/mod.rs`
 
-- [ ] **Step 1: Gap, spec §4.7, `update.rs:160-163`,** in the test at `:566`.
+- [ ] **Step 1: Gap, spec §4.7, `update.rs:160-163`,** in the test at `:566`. Revert-check:
+  with line 162 deleted, the "false after a refusal with an action" assertion fails.
 - [ ] **Step 2: `chrome.rs:648` and `:785`** (spec §6.5): the rows named there stay, the rest
   go; remove a helper that becomes unused.
-- [ ] **Step 3: `accounts.rs:2247` and `:1919`.**
+- [ ] **Step 3: `accounts.rs:2247` and `:1919`.** For `:1919` the mutation is in the TUI: the
+  remedy row dropped where the card renders it, `src/screens/accounts/card.rs:214`. The
+  engine's `words.rs` is not this task's to mutate.
 - [ ] **Step 4: `tests/source.rs:756`,** with the unattributed drill added to engine
   `tests/tokens_view.rs:1187`.
 - [ ] **Step 5: `tui_pty.rs:554`, `:683`, `:721`, `:756`.** The first two are deleted only with
@@ -395,6 +420,10 @@ Focused run: `cargo test -p tagteam-engine --test config` with and without `test
   `cargo test --workspace --locked --no-fail-fast --features tagteam/test-support`;
   `cargo test -p tagteam-engine --locked`. Record passed/total and the test count beside the
   baseline (4,808 of 4,814, 6 ignored).
-- [ ] **Step 3:** `change-facts a0e77e95...HEAD`; the non-test figure is 0.
+- [ ] **Step 3:** `change-facts a0e77e95...HEAD`, recorded as it is. The tool counts by path, so
+  test modules inside `src/` files count as code there; step 1's reading of the hunks is what
+  shows that no production line changed.
 - [ ] **Step 4:** The final whole-branch review, then Codex's pre-merge review, then the Draft
   pull request with the evidence table from `.superpowers/sdd/test-audit/evidence.md`.
+- [ ] **Step 5:** CI on the pull request's head: the macOS and the Linux test jobs, clippy, fmt,
+  `deny` and `feature-graph` all green. A red job is fixed and reviewed again.
