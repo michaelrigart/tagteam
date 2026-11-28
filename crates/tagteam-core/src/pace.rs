@@ -444,6 +444,10 @@ mod tests {
         assert_eq!(pace(&scoped_no_period, F, &[]), Pace::default());
         let long_no_reset = window(WindowKind::Long, 45.0, None, Some(WEEK));
         assert_eq!(pace(&long_no_reset, F, &[]), Pace::default());
+        for period in [0, -WEEK] {
+            let long_no_span = window(WindowKind::Long, 45.0, Some(F + 4 * DAY), Some(period));
+            assert_eq!(pace(&long_no_span, F, &[]), Pace::default(), "{period}");
+        }
     }
 
     #[test]

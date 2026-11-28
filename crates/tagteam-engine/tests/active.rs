@@ -1195,6 +1195,52 @@ mod hooks {
         );
         assert_eq!(token_requests(&fx), 1);
     }
+
+    #[test]
+    fn a_live_login_that_moves_before_the_lock_is_live_moved() {
+        let fx = Fx::new();
+        let b = fx.add("b@x.co", "rt-b");
+        let a = fx.add("a@x.co", "rt-a");
+        expire_live(&fx);
+        fx.script_refresh(Some("rt-a2")); // what a refresh would spend, if one were sent
+        let (vault_a, vault_b) = (fx.vault_bytes(&a), fx.vault_bytes(&b));
+        let config = fx.paths().global_config;
+        fx.engine.on_point(
+            "before-mutation-lock",
+            Box::new(move || {
+                common::splice_oauth_account(&config, &Fx::oauth_account("b@x.co"));
+            }),
+        );
+
+        let out = active(&fx, ActiveTrigger::Expired);
+
+        assert!(matches!(out, Err(EngineError::LiveMoved)), "{out:?}");
+        assert_eq!(token_requests(&fx), 0);
+        assert_eq!(fx.vault_bytes(&a), vault_a);
+        assert_eq!(fx.vault_bytes(&b), vault_b);
+    }
+}
+
+#[test]
+fn two_rescues_in_a_row_end_the_refresh_as_live_moved() {
+    let fx = Fx::new();
+    let a = fx.add("a@x.co", "rt-a");
+    let expired = |rt: &str| {
+        let mut v = Fx::credential_json("a@x.co", rt);
+        v["claudeAiOauth"]["expiresAt"] = json!(fx.clock.now_ms());
+        bytes(&v)
+    };
+    let (b, c) = (expired("rt-b"), expired("rt-c"));
+    let vault = fx.vault_bytes(&a).unwrap();
+    fx.plant_rescue(&a, &fp(&fx, &vault), &b);
+    fx.plant_rescue(&a, &fp(&fx, &b), &c);
+
+    let out = active(&fx, ActiveTrigger::Expired);
+
+    assert!(matches!(out, Err(EngineError::LiveMoved)), "{out:?}");
+    assert_eq!(fx.live_refresh_token().as_deref(), Some("rt-c"));
+    assert_eq!(fx.vault_refresh_token(&a).as_deref(), Some("rt-c"));
+    assert_eq!(token_requests(&fx), 0);
 }
 
 #[test]

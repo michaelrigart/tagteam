@@ -568,6 +568,7 @@ mod tests {
         let mut state = fresh(Screen::Accounts);
         let run = crate::host::Action::Run(account());
         state.running = Some(run.clone());
+        state.on_terminal = true;
         state.dirty = false;
         let cmds = update(
             &mut state,
@@ -587,9 +588,11 @@ mod tests {
             Some(BannerKind::Refusal)
         );
         assert_eq!(state.running, None);
+        assert!(!state.on_terminal, "the hand-over is over");
 
         let switch = crate::host::Action::Switch(account());
         state.running = Some(switch.clone());
+        state.on_terminal = true;
         state.dirty = false;
         let cmds = update(
             &mut state,
@@ -606,6 +609,10 @@ mod tests {
             Some(BannerKind::Refusal)
         );
         assert_eq!(state.running, Some(switch));
+        assert!(
+            state.on_terminal,
+            "a refused Ctrl-Z leaves the terminal as it was"
+        );
     }
 
     #[test]

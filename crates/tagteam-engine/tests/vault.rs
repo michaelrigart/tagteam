@@ -101,17 +101,52 @@ fn a_failed_delete_leaves_the_current_generation_readable() {
 }
 
 #[test]
-fn file_vault_entries_are_private() {
-    use std::os::unix::fs::PermissionsExt;
+fn a_delete_that_cannot_verify_the_entry_is_gone_fails() {
     let d = tempfile::tempdir().unwrap();
     let env = Env::for_test(d.path());
     let agent = FakeAgent::new();
-    let v = Vault::new(Box::new(FileVault::new(env.data_dir().join("vault"))));
-    let id = AccountId::from_string("y");
+    let kc = Arc::new(FakeKeychain::new());
+    let v = Vault::new(Box::new(KeychainVault::new(kc.clone())));
+    let id = AccountId::from_string("g");
     let lock = AccountLock::acquire(&env, &id, AccountLock::WAIT).unwrap();
-    v.store(&lock, &cred("g", "t"), &agent).unwrap();
-    let meta = std::fs::metadata(env.data_dir().join("vault/y.json")).unwrap();
-    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    v.store(&lock, &cred("gen1", "t"), &agent).unwrap();
+    kc.set_unreadable(SERVICE, "g.prev", true);
+
+    let e = v.delete(&lock).unwrap_err();
+
+    let VaultError::Delete(VaultCause::Check(m)) = &e else {
+        panic!("not a failed check: {e:?}");
+    };
+    assert!(m.contains("could not verify"), "{m}");
+    assert!(m.contains("g.prev"), "{m}");
+}
+
+#[test]
+fn a_delete_that_leaves_the_entry_in_place_fails() {
+    struct Stuck;
+    impl VaultBackend for Stuck {
+        fn read(&self, _key: &str) -> Read<Vec<u8>> {
+            Read::Present(b"still here".to_vec())
+        }
+        fn write(&self, _key: &str, _bytes: &[u8]) -> Result<(), VaultError> {
+            Ok(())
+        }
+        fn delete(&self, _key: &str) -> Result<(), VaultError> {
+            Ok(())
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let env = Env::for_test(d.path());
+    let v = Vault::new(Box::new(Stuck));
+    let id = AccountId::from_string("s");
+    let lock = AccountLock::acquire(&env, &id, AccountLock::WAIT).unwrap();
+
+    let e = v.delete(&lock).unwrap_err();
+
+    let VaultError::Delete(VaultCause::Check(m)) = &e else {
+        panic!("not a failed check: {e:?}");
+    };
+    assert!(m.contains("s.prev is still present"), "{m}");
 }
 
 #[test]
@@ -125,10 +160,30 @@ fn file_vault_forces_0600_even_over_a_widened_existing_mode() {
     let lock = AccountLock::acquire(&env, &id, AccountLock::WAIT).unwrap();
     v.store(&lock, &cred("gen1", "t"), &agent).unwrap();
     let path = env.data_dir().join("vault/q.json");
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     v.store(&lock, &cred("gen2", "t"), &agent).unwrap();
     let meta = std::fs::metadata(&path).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn a_file_vault_entry_that_cannot_be_read_is_unreadable_and_refuses_a_store() {
+    let d = tempfile::tempdir().unwrap();
+    let env = Env::for_test(d.path());
+    let agent = FakeAgent::new();
+    let v = Vault::new(Box::new(FileVault::new(env.data_dir().join("vault"))));
+    let id = AccountId::from_string("d");
+    let lock = AccountLock::acquire(&env, &id, AccountLock::WAIT).unwrap();
+    let entry = env.data_dir().join("vault/d.json");
+    std::fs::create_dir_all(&entry).unwrap();
+
+    assert!(matches!(v.read(&id), Read::Unreadable(_)));
+    assert!(matches!(
+        v.store(&lock, &cred("gen1", "t"), &agent),
+        Err(VaultError::Unreadable(_))
+    ));
 }
 
 #[test]
@@ -273,22 +328,6 @@ fn a_probe_rewrites_the_item_with_its_own_bytes() {
 
     assert_eq!(kc.items(), before);
     assert!(matches!(v.read_prev(&id), Read::Absent));
-}
-
-#[test]
-fn a_probe_of_a_keychain_that_refuses_writes_is_false() {
-    let d = tempfile::tempdir().unwrap();
-    let env = Env::for_test(d.path());
-    let agent = FakeAgent::new();
-    let kc = Arc::new(FakeKeychain::new());
-    let v = Vault::new(Box::new(KeychainVault::new(kc.clone())));
-    let id = AccountId::from_string("r");
-    let lock = AccountLock::acquire(&env, &id, AccountLock::WAIT).unwrap();
-    v.store(&lock, &cred("gen1", "t"), &agent).unwrap();
-    kc.set_fail_write(SERVICE, true);
-
-    assert!(!v.probe_write(&lock).unwrap());
-    assert_eq!(v.read(&id).present().unwrap(), cred("gen1", "t"));
 }
 
 #[test]

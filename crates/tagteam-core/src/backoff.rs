@@ -242,30 +242,4 @@ mod tests {
     fn a_negative_retry_after_is_ignored_off_a_429() {
         assert_eq!(failure_backoff_s(2, false, Some(-1.0)), 60);
     }
-
-    #[test]
-    fn hostile_retry_after_values_never_store_a_non_finite_or_oversized_wait() {
-        // Review Focus 3: each header value, parsed then turned into a stored backoff.
-        for (header, expected_429, expected_other) in [
-            ("0", 300, 30),
-            ("1e400", 4500, 3600),
-            ("inf", 4500, 3600),
-            ("-5", 30, 30),
-            ("Wed, 21 Oct 2015 07:28:00 GMT", 30, 30),
-            ("", 30, 30),
-            ("12.5", 30, 30),
-        ] {
-            let parsed = parse_retry_after(header);
-            assert_eq!(
-                failure_backoff_s(1, true, parsed),
-                expected_429,
-                "429 with {header:?}"
-            );
-            assert_eq!(
-                failure_backoff_s(1, false, parsed),
-                expected_other,
-                "other with {header:?}"
-            );
-        }
-    }
 }

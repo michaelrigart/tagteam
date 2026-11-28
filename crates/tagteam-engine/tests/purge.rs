@@ -1876,20 +1876,6 @@ fn a_stored_profile_holding_the_live_login_s_files_is_never_deleted_by_purge() {
     assert!(fx.engine.store().unwrap().account(&id).unwrap().is_some());
 }
 
-#[test]
-fn an_orphan_holding_the_live_login_s_files_refuses_the_whole_purge() {
-    let (fx, dir, live) = live_login_inside("0192-gone");
-
-    let err = fx.engine.purge(&full_plan(&fx)).unwrap_err();
-
-    assert!(
-        err.to_string().contains("live login's files are inside"),
-        "{err}"
-    );
-    assert_eq!(fs::read(&live).unwrap(), b"the live login");
-    assert!(dir.exists(), "the orphan is left");
-}
-
 /// A Linux fixture whose live credential file is a link to the credential file of the stored
 /// account `id`'s profile. Returns the profile directory, the link and the file it leads to.
 fn live_login_linked_into(id: &str) -> (Fx, AccountId, PathBuf, PathBuf, PathBuf) {

@@ -537,38 +537,38 @@ fn assert_unreadable_refusal(fx: &Fx, err: &EngineError) {
 }
 
 #[test]
-fn a_config_broken_then_reloaded_still_refuses() {
-    let fx = Fx::new();
-    let a = fx.add("a@x.co", "rt-a");
-    fx.add("b@x.co", "rt-b");
-    fx.set_keychain_file_fallback(false);
-    fx.kc
-        .set_fail_write(&keychain_service(&fx.env, ItemKind::OAuth), true);
-    let first = fx.switch_to(&a, false).unwrap_err();
-    assert_eq!(first.kind(), "keychain-fallback-refused", "{first}");
-    write_config(&fx, "x = = 1\n");
-    assert_eq!(fx.engine.reload_settings(&fx.provider()).len(), 1);
+fn a_config_broken_after_a_refused_switch_still_refuses() {
+    // The first row turns the fallback off through a reload and reloads the broken file too; the
+    // second writes both directly, so the engine's snapshot never sees either.
+    for (broken, reloaded) in [
+        ("x = = 1\n", true),
+        ("[keychain\nfile_fallback = false\n", false),
+    ] {
+        let fx = Fx::new();
+        let a = fx.add("a@x.co", "rt-a");
+        fx.add("b@x.co", "rt-b");
+        if reloaded {
+            fx.set_keychain_file_fallback(false);
+        } else {
+            write_config(&fx, "[keychain]\nfile_fallback = false\n");
+        }
+        fx.kc
+            .set_fail_write(&keychain_service(&fx.env, ItemKind::OAuth), true);
+        let first = fx.switch_to(&a, false).unwrap_err();
+        assert_eq!(first.kind(), "keychain-fallback-refused", "{first}");
+        write_config(&fx, broken);
+        if reloaded {
+            assert_eq!(
+                fx.engine.reload_settings(&fx.provider()).len(),
+                1,
+                "{broken:?}"
+            );
+        }
 
-    let err = fx.switch_to(&a, false).unwrap_err();
+        let err = fx.switch_to(&a, false).unwrap_err();
 
-    assert_unreadable_refusal(&fx, &err);
-}
-
-#[test]
-fn a_fallback_turned_off_after_start_then_broken_still_refuses() {
-    let fx = Fx::new();
-    let a = fx.add("a@x.co", "rt-a");
-    fx.add("b@x.co", "rt-b");
-    write_config(&fx, "[keychain]\nfile_fallback = false\n");
-    fx.kc
-        .set_fail_write(&keychain_service(&fx.env, ItemKind::OAuth), true);
-    let first = fx.switch_to(&a, false).unwrap_err();
-    assert_eq!(first.kind(), "keychain-fallback-refused", "{first}");
-    write_config(&fx, "[keychain\nfile_fallback = false\n");
-
-    let err = fx.switch_to(&a, false).unwrap_err();
-
-    assert_unreadable_refusal(&fx, &err);
+        assert_unreadable_refusal(&fx, &err);
+    }
 }
 
 #[test]

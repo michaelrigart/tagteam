@@ -1017,127 +1017,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_event_is_one_object_in_section_11_4_s_shape() {
-        let poll = AutoEvent::Poll {
-            provider: cc(),
-            active: Some((2, "b@x.co".into())),
-            headroom_pct: BTreeMap::from([(1, Some(80.0)), (2, None)]),
-            threshold: 90.0,
-            fetch_errors: BTreeMap::from([(2, "http-429".into())]),
-            windows_pct: BTreeMap::from([(1, BTreeMap::from([("5h".into(), 20.0)]))]),
-            // In no JSON: the event's lines below are the same with or without it.
-            counting_window: BTreeMap::from([(1, "5h".into())]),
-        };
-        let quiet = AutoEvent::Poll {
-            provider: cc(),
-            active: None,
-            headroom_pct: BTreeMap::new(),
-            threshold: 90.0,
-            fetch_errors: BTreeMap::new(),
-            windows_pct: BTreeMap::new(),
-            counting_window: BTreeMap::new(),
-        };
-        let cases = [
-            (
-                poll,
-                json!({"event": "poll", "active": {"number": 2, "email": "b@x.co"},
-                       "headroomPct": {"1": 80.0, "2": null}, "threshold": 90.0,
-                       "fetchErrors": {"2": "http-429"}, "windowsPct": {"1": {"5h": 20.0}}}),
-            ),
-            (
-                quiet,
-                json!({"event": "poll", "active": null, "headroomPct": {}, "threshold": 90.0}),
-            ),
-            (
-                AutoEvent::Switch {
-                    provider: cc(),
-                    trigger: tagteam_core::autoswitch::Trigger::Failover,
-                    from: 2,
-                    to: 1,
-                    warnings: vec!["w".into()],
-                    dry_run: true,
-                },
-                json!({"event": "switch", "trigger": "failover", "from": 2, "to": 1,
-                       "warnings": ["w"], "dryRun": true}),
-            ),
-            (
-                no_switch_event("cooldown", "3m"),
-                json!({"event": "no-switch", "reason": "cooldown", "detail": "3m"}),
-            ),
-            (
-                AutoEvent::AccountQuarantined {
-                    provider: cc(),
-                    number: 3,
-                    email: "sam@corp.example".into(),
-                    reason: "invalid_grant".into(),
-                },
-                json!({"event": "account-quarantined", "number": 3, "email": "sam@corp.example",
-                       "reason": "invalid_grant"}),
-            ),
-            (
-                AutoEvent::AccountUnquarantined {
-                    provider: cc(),
-                    number: 3,
-                    email: "sam@corp.example".into(),
-                    reason: "account-replaced".into(),
-                },
-                json!({"event": "account-unquarantined", "number": 3, "email": "sam@corp.example",
-                       "reason": "account-replaced"}),
-            ),
-            (
-                AutoEvent::AllExhausted {
-                    provider: cc(),
-                    earliest_reset_at: Some(T0 + 9_630),
-                },
-                json!({"event": "all-exhausted", "earliestResetAt": "2026-09-21T16:53:50Z"}),
-            ),
-            (
-                AutoEvent::AllExhausted {
-                    provider: cc(),
-                    earliest_reset_at: None,
-                },
-                json!({"event": "all-exhausted", "earliestResetAt": null}),
-            ),
-            (
-                AutoEvent::Sleep {
-                    provider: cc(),
-                    seconds: 600.0,
-                    until: T0 + 600,
-                },
-                json!({"event": "sleep", "seconds": 600.0, "until": "2026-09-21T14:23:20Z"}),
-            ),
-            (
-                AutoEvent::Error {
-                    provider: cc(),
-                    message: "m".into(),
-                    transient: true,
-                },
-                json!({"event": "error", "message": "m", "transient": true}),
-            ),
-            (
-                AutoEvent::ConfigWarning {
-                    provider: cc(),
-                    message: "m".into(),
-                },
-                json!({"event": "config-warning", "message": "m"}),
-            ),
-        ];
-        for (event, fields) in cases {
-            let mut want = json!({"schemaVersion": 1, "event": fields["event"],
-                                  "ts": "2026-09-21T14:13:20Z", "provider": "claude-code"});
-            for (k, v) in fields.as_object().unwrap() {
-                want[k] = v.clone();
-            }
-            assert_eq!(event_json(&event, T0), want);
-        }
-        let line = event_json(&no_switch_event("cooldown", ""), T0).to_string();
-        assert_eq!(
-            line,
-            r#"{"schemaVersion":1,"event":"no-switch","ts":"2026-09-21T14:13:20Z","provider":"claude-code","reason":"cooldown","detail":""}"#
-        );
-    }
-
     /// Each auto kind, and the line `tagteam auto --json` printed for it before the move: the
     /// same bytes, key order included (D3).
     fn auto_lines() -> Vec<(AutoEvent, &'static str)> {
@@ -1181,6 +1060,10 @@ mod tests {
             (
                 no_switch_event("cooldown", "3m"),
                 r#"{"schemaVersion":1,"event":"no-switch","ts":"2026-09-21T14:13:20Z","provider":"claude-code","reason":"cooldown","detail":"3m"}"#,
+            ),
+            (
+                no_switch_event("cooldown", ""),
+                r#"{"schemaVersion":1,"event":"no-switch","ts":"2026-09-21T14:13:20Z","provider":"claude-code","reason":"cooldown","detail":""}"#,
             ),
             (
                 AutoEvent::AccountQuarantined {

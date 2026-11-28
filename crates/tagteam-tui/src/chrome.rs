@@ -628,13 +628,6 @@ mod tests {
         state
     }
 
-    fn job(mode: &str, waiting_for: Option<&str>, pid: Option<u32>) -> Status {
-        let mut job = daemon_job("claude-code", mode, true);
-        job.waiting_for = waiting_for.map(Wire::from_wire);
-        job.holder_pid = pid;
-        daemon_status(vec![job], vec![])
-    }
-
     fn keychain_locked() -> Status {
         let mut job = daemon_job("claude-code", "auto", true);
         job.backoff = Some(StatusBackoff {
@@ -645,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn the_header_says_each_state_of_spec_5_2_with_keys_always_there() {
+    fn the_header_says_the_states_only_it_draws_with_keys_always_there() {
         let consume_first = || {
             let mut state = fresh(Screen::Accounts);
             let mut snap = snapshot(many(1));
@@ -669,22 +662,10 @@ mod tests {
         };
         let cases: Vec<(&str, State, &str, &str)> = vec![
             (
-                "auto",
-                live(one_job("auto", true)),
-                "● auto on · switches at 90%",
-                "● auto on · at 90%",
-            ),
-            (
                 "consume-first",
                 consume_first(),
                 "● auto on · uses the soonest reset first",
                 "● auto on · soonest reset",
-            ),
-            (
-                "paused",
-                live(one_job("collect", false)),
-                "‖ auto paused · P resumes",
-                "‖ paused · P resumes",
             ),
             (
                 "idle collect",
@@ -693,46 +674,10 @@ mod tests {
                 "○ needs 2 usable accounts",
             ),
             (
-                "engine-lock, pid",
-                live(job("waiting", Some("engine-lock"), Some(4711))),
-                "● auto runs in another terminal (pid 4711)",
-                "● auto in pid 4711",
-            ),
-            (
-                "engine-lock, no pid",
-                live(job("waiting", Some("engine-lock"), None)),
-                "● auto runs in another terminal",
-                "● auto runs elsewhere",
-            ),
-            (
-                "schema",
-                live(job("waiting", Some("schema"), None)),
-                "! daemon is outdated · restarting",
-                "! daemon outdated",
-            ),
-            (
-                "idle",
-                live(one_job("idle", true)),
-                "○ auto off · no usable account",
-                "○ no usable account",
-            ),
-            (
-                "backoff",
-                live(keychain_locked()),
-                "● auto on · switches at 90% · keychain locked until 15:05",
-                "! keychain locked 15:05",
-            ),
-            (
                 "no job",
                 live(daemon_status(vec![], vec![])),
                 "○ auto off",
                 "○ auto off",
-            ),
-            (
-                "unknown mode",
-                live(one_job("added-later", true)),
-                "○ daemon added-later",
-                "○ daemon added-later",
             ),
             (
                 "stopping",
@@ -782,21 +727,15 @@ mod tests {
     }
 
     #[test]
-    fn every_autoswitch_header_row_fits_at_120_and_80_columns() {
-        // S§3.3: the rows that name where auto runs, pid 4711. A backoff reads as the daemon's:
-        // "in this window" and the backoff together are 72 columns, 7 more than the header's room.
+    fn the_widest_autoswitch_header_rows_fit_at_120_and_80_columns() {
+        // S§3.3: the widest rows. A backoff reads as the daemon's: "in this window" and the
+        // backoff together are 72 columns, 7 more than the header's room.
         let lane = |job: StatusProvider, snap: AccountsSnapshot| {
             let mut state = fresh(Screen::Accounts);
             let status = daemon_status(vec![job], vec![]);
             update(&mut state, Msg::Lane(LaneReport::Status(status)), NOW_MS);
             state.accounts.apply(snap);
             state
-        };
-        let waiting = |pid| {
-            let mut job = daemon_job("claude-code", "waiting", true);
-            job.waiting_for = Some(Wire::from_wire("engine-lock"));
-            job.holder_pid = Some(pid);
-            job
         };
         let on = || held(&[], None);
         let mut backoff = daemon_job("claude-code", "auto", true);
@@ -810,19 +749,7 @@ mod tests {
             state.accounts.apply(on());
             state
         };
-        let daemon = |holders: &[(HolderKind, u32)]| {
-            let mut state = fresh(Screen::Accounts);
-            state.accounts.apply(held(holders, Some(4242)));
-            state
-        };
-        let window = "● auto runs in another tagteam window (pid 4711)";
         let cases: Vec<(&str, State, &str, &str)> = vec![
-            (
-                "lane auto",
-                lane(daemon_job("claude-code", "auto", true), on()),
-                "● auto on in this window · switches at 90%",
-                "● auto on · at 90%",
-            ),
             (
                 "lane auto, backoff",
                 lane(backoff, on()),
@@ -830,46 +757,10 @@ mod tests {
                 "! keychain locked 15:05",
             ),
             (
-                "lane waiting, tui",
-                lane(waiting(4711), held(&[(HolderKind::Tui, 4711)], None)),
-                window,
-                "● auto in pid 4711",
-            ),
-            (
-                "lane waiting, auto",
-                lane(waiting(4711), held(&[(HolderKind::Auto, 4711)], None)),
-                "● auto runs in another terminal (pid 4711)",
-                "● auto in pid 4711",
-            ),
-            (
-                "lane waiting, this window's own pid",
-                lane(waiting(std::process::id()), on()),
-                "● auto moving to the daemon",
-                "● auto → daemon",
-            ),
-            (
                 "upgraded",
                 upgraded,
                 "! auto stopped · tagteam was upgraded; restart the TUI",
                 "! restart the TUI",
-            ),
-            (
-                "daemon, held by the daemon",
-                daemon(&[(HolderKind::Daemon, 4242)]),
-                "● auto runs in the daemon (pid 4242) · not connected",
-                "● auto in daemon",
-            ),
-            (
-                "daemon, held by a window",
-                daemon(&[(HolderKind::Tui, 4711)]),
-                window,
-                "● auto in pid 4711",
-            ),
-            (
-                "daemon, not held",
-                daemon(&[]),
-                "○ daemon runs (pid 4242) · not connected, state unknown",
-                "○ daemon state unknown",
             ),
             (
                 "daemon, not held, a 7-digit pid",

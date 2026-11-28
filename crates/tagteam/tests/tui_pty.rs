@@ -679,6 +679,9 @@ fn a_delayed_split_answer_leaves_an_open_dialog_open() {
     quit(tui);
 }
 
+/// What is typed while a truncated answer is held: each key after its pause.
+type Typed<'a> = &'a [(Duration, &'a [u8])];
+
 #[test]
 fn after_an_answer_esc_acts_at_once() {
     let home = Home::new();
@@ -697,45 +700,54 @@ fn after_an_answer_esc_acts_at_once() {
 }
 
 #[test]
-fn a_truncated_answer_whose_end_comes_late_holds_the_keys_until_it_ends() {
-    let home = Home::new();
-    one_response(&home);
-    let mut tui = asking(&home);
-    tui.wait_for_output(LONG, "the query", QUERY);
-    tui.type_keys(b"\x1b]11;rgb:2b3b/");
-    tui.wait_for(Duration::from_secs(2), "the banner", held);
-    thread::sleep(Duration::from_millis(1_500));
-    tui.type_keys(b"3");
-    thread::sleep(SETTLE);
-    assert!(held(&tui.screen()), "the keys are still held");
-    tui.type_keys(b"2b3b/2b3b\x1b\\");
-    tui.wait_for(Duration::from_secs(2), "the banner gone", |s| !held(s));
-    tui.type_keys(b"2");
-    tui.wait_for(Duration::from_secs(2), "Tokens", tokens);
-    assert_eq!(tui.first_shown(history), None, "the `3` was read");
-    assert_eq!(live_email(home.root()), "b@x.co");
-    quit(tui);
-}
-
-#[test]
-fn a_typed_ahead_esc_does_not_unhold_a_truncated_answer() {
-    let home = Home::new();
-    one_response(&home);
-    let mut tui = asking(&home);
-    tui.wait_for_output(LONG, "the query", QUERY);
-    tui.type_keys(b"\x1b\x1b]11;rgb:2b3b/");
-    tui.wait_for(Duration::from_secs(2), "the banner", held);
-    thread::sleep(Duration::from_millis(1_500));
-    tui.type_keys(b"3");
-    thread::sleep(SETTLE);
-    assert!(held(&tui.screen()), "the keys are still held");
-    tui.type_keys(b"2b3b/2b3b\x1b\\");
-    tui.wait_for(Duration::from_secs(2), "the banner gone", |s| !held(s));
-    tui.type_keys(b"2");
-    tui.wait_for(Duration::from_secs(2), "Tokens", tokens);
-    assert_eq!(tui.first_shown(history), None, "the `3` was read");
-    assert_eq!(live_email(home.root()), "b@x.co");
-    quit(tui);
+fn a_truncated_answer_holds_the_keys_until_it_ends() {
+    // (what it is called, what the terminal sends first, what is typed while it is held.)
+    let scripts: [(&str, &[u8], Typed); 3] = [
+        (
+            "an end that comes late",
+            b"\x1b]11;rgb:2b3b/",
+            &[(Duration::from_millis(1_500), b"3")],
+        ),
+        (
+            "a typed-ahead Esc",
+            b"\x1b\x1b]11;rgb:2b3b/",
+            &[(Duration::from_millis(1_500), b"3")],
+        ),
+        (
+            "a typed backslash",
+            b"\x1b]11;rgb:2b3b/",
+            &[(Duration::ZERO, b"\\"), (SETTLE, b"3")],
+        ),
+    ];
+    for (script, opening, typed) in scripts {
+        let home = Home::new();
+        one_response(&home);
+        let mut tui = asking(&home);
+        tui.wait_for_output(LONG, "the query", QUERY);
+        tui.type_keys(opening);
+        tui.wait_for(
+            Duration::from_secs(2),
+            &format!("{script}: the banner"),
+            held,
+        );
+        for (pause, keys) in typed {
+            thread::sleep(*pause);
+            tui.type_keys(keys);
+        }
+        thread::sleep(SETTLE);
+        assert!(held(&tui.screen()), "{script}: the keys are still held");
+        tui.type_keys(b"2b3b/2b3b\x1b\\");
+        tui.wait_for(
+            Duration::from_secs(2),
+            &format!("{script}: the banner gone"),
+            |s| !held(s),
+        );
+        tui.type_keys(b"2");
+        tui.wait_for(Duration::from_secs(2), &format!("{script}: Tokens"), tokens);
+        assert_eq!(tui.first_shown(history), None, "{script}: the `3` was read");
+        assert_eq!(live_email(home.root()), "b@x.co", "{script}");
+        quit(tui);
+    }
 }
 
 #[test]
@@ -749,27 +761,6 @@ fn a_reply_after_a_typed_alt_bracket_and_the_give_up_never_reaches_the_keys() {
     tui.type_keys(b"\x1b]11;rgb:2b3b/2b3b/2b3b\x07");
     then_history(&mut tui, &[&tokens]);
     assert_eq!(live_email(home.root()), "b@x.co");
-    quit(tui);
-}
-
-#[test]
-fn a_typed_backslash_does_not_end_a_held_answer() {
-    let home = Home::new();
-    one_response(&home);
-    let mut tui = asking(&home);
-    tui.wait_for_output(LONG, "the query", QUERY);
-    tui.type_keys(b"\x1b]11;rgb:2b3b/");
-    tui.wait_for(Duration::from_secs(2), "the banner", held);
-    tui.type_keys(b"\\");
-    thread::sleep(SETTLE);
-    tui.type_keys(b"3");
-    thread::sleep(SETTLE);
-    assert!(held(&tui.screen()), "a bare backslash is no terminator");
-    tui.type_keys(b"2b3b/2b3b\x1b\\");
-    tui.wait_for(Duration::from_secs(2), "the banner gone", |s| !held(s));
-    tui.type_keys(b"2");
-    tui.wait_for(Duration::from_secs(2), "Tokens", tokens);
-    assert_eq!(tui.first_shown(history), None, "the `3` was read");
     quit(tui);
 }
 

@@ -6,9 +6,8 @@ mod common;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
-use std::sync::Barrier;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::{FakeFx, Fx, capture_logs, cc};
 use tagteam_core::{AccountId, ProviderId};
@@ -1171,30 +1170,84 @@ fn a_signal_ends_the_settings_lock_wait_as_interrupted() {
 }
 
 #[test]
-fn two_writers_in_two_engines_at_once_both_land() {
-    // §6.4: each read, edit and write happens under the settings lock, so two processes that
-    // change different keys at once keep both changes.
+fn a_writer_waits_for_the_settings_lock_and_reads_the_file_again_under_it() {
+    // §6.4: each read, edit and write happens under the settings lock. A writer that arrives
+    // while the lock is held is seen to attempt it and not to finish; the file changes under
+    // the held lock, and the writer's result must keep that change, so it read the file again
+    // once it had the lock.
     let fx = Fx::new();
+    let lock = lock_file(&fx);
+    // The record is by canonical path, and the directory exists once the first guard is taken.
+    let attempts = || {
+        let dir = fs::canonicalize(lock.parent().unwrap()).unwrap();
+        tagteam_provider::flock::attempts_under(&dir)
+            .into_iter()
+            .filter(|path| *path == dir.join(lock.file_name().unwrap()))
+            .count()
+    };
     let engines = [
         fx.engine_with_env(fx.env.clone()),
         fx.engine_with_env(fx.env.clone()),
     ];
-    let start = Barrier::new(2);
-    thread::scope(|s| {
-        let writes = [("autoswitch.threshold", "85.5"), ("ui.color", "never")];
-        for (engine, (name, raw)) in engines.iter().zip(writes) {
-            let start = &start;
-            s.spawn(move || {
-                start.wait();
-                assert!(engine.config_set(name, None, raw).unwrap().changed);
-            });
+    let turns = [
+        (
+            "autoswitch.threshold",
+            "85.5",
+            "[usage]\nhistory_retention_days = 90\n",
+        ),
+        ("ui.color", "never", "[tokens]\nretention_days = 120\n"),
+    ];
+    for (engine, (name, raw, direct)) in engines.iter().zip(turns) {
+        let held = FlockGuard::try_lock(&lock).unwrap().unwrap();
+        let before = attempts();
+        thread::scope(|s| {
+            let writer = s.spawn(move || engine.config_set(name, None, raw).map(|c| c.changed));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while attempts() <= before {
+                assert!(
+                    Instant::now() < deadline,
+                    "{name}: the writer never attempted the settings lock"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                !writer.is_finished(),
+                "{name}: the writer ran without the lock"
+            );
+            let text = fs::read_to_string(config_path(&fx.env)).unwrap_or_default();
+            write_config(&fx, &format!("{text}\n{direct}"));
+            drop(held);
+            assert!(writer.join().unwrap().unwrap(), "{name}");
+        });
+        let (settings, warnings) = Settings::load(&fx.env, &cc());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        match name {
+            "autoswitch.threshold" => {
+                assert_eq!(settings.threshold, 85.5);
+                assert_eq!(
+                    settings.history_retention_days, 90,
+                    "{name}: the direct edit"
+                );
+            }
+            _ => {
+                assert_eq!(settings.color, ColorMode::Never);
+                assert_eq!(
+                    settings.tokens_retention_days, 120,
+                    "{name}: the direct edit"
+                );
+            }
         }
-    });
+    }
     let (settings, warnings) = Settings::load(&fx.env, &cc());
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
-        (settings.threshold, settings.color),
-        (85.5, ColorMode::Never)
+        (
+            settings.threshold,
+            settings.color,
+            settings.history_retention_days,
+            settings.tokens_retention_days
+        ),
+        (85.5, ColorMode::Never, 90, 120)
     );
 }
 

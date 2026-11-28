@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
@@ -21,10 +20,10 @@ use tagteam_cc::CLAUDE_CODE;
 use tagteam_cc::ItemKind;
 use tagteam_cc::usage::normalize;
 use tagteam_core::backoff::failure_backoff_s;
-use tagteam_core::{AccountId, ProviderId, WindowKind};
+use tagteam_core::{AccountId, PollBudget, ProviderId, WindowKind};
 use tagteam_engine::account_lock::AccountLock;
 use tagteam_engine::collect::{CollectMode, CollectReport, Collected};
-use tagteam_engine::store::{Ineligible, UsageStateRow};
+use tagteam_engine::store::{Eligibility, Ineligible, Reserve, UsageStateRow};
 use tagteam_engine::vault::SERVICE;
 use tagteam_engine::{Engine, EngineError};
 use tagteam_provider::liveness::{FakeProcessProbe, ProcessProbe};
@@ -806,40 +805,35 @@ fn every_account_is_collected_on_its_own_thread() {
 }
 
 #[test]
-fn two_processes_collecting_at_once_send_one_request() {
-    // Review Focus 1: two `tagteam list` at once. Whichever reserves second finds the lease
-    // taken or the reading already fresh; the budget counts the one request once.
+fn a_second_collector_finds_the_lease_taken_and_sends_nothing() {
+    // Review Focus 1: whoever reserves first holds `usage:<id>` for 90 s. A second collector
+    // finds it taken and sends nothing, and takes it once the lease has run out.
     let fx = Fx::new();
     let a = two_accounts(&fx);
     let other = fx.engine_with_env(fx.env.clone());
     fx.script_usage(200, usage_fixture());
-
-    let outcomes: Vec<Collected> = thread::scope(|s| {
-        let mine = s.spawn(|| fx.collect(&[&a]).outcomes);
-        let theirs = s.spawn(|| collect_on(&other, &a));
-        [mine.join().unwrap(), theirs.join().unwrap()]
-            .into_iter()
-            .map(|o| o[0].1.clone())
-            .collect()
-    });
+    let store = fx.engine.store().unwrap();
+    let row = store.account(&a).unwrap().unwrap();
+    let reserved = store
+        .reserve_usage(
+            &row,
+            NOW_S * 1000,
+            Eligibility::Scheduled,
+            &PollBudget::STANDARD,
+        )
+        .unwrap();
+    assert!(matches!(reserved, Reserve::Reserved(_)), "{reserved:?}");
 
     assert_eq!(
-        outcomes
-            .iter()
-            .filter(|o| **o == Collected::Recorded)
-            .count(),
-        1,
-        "{outcomes:?}"
+        collect_on(&other, &a),
+        [(a.clone(), Collected::Ineligible(Ineligible::Leased))]
     );
-    assert!(
-        outcomes.iter().all(|o| matches!(
-            o,
-            Collected::Recorded | Collected::Ineligible(Ineligible::Leased | Ineligible::NotDue)
-        )),
-        "{outcomes:?}"
-    );
-    assert_eq!(usage_bearers(&fx).len(), 1);
-    assert_eq!(usage_requests(&fx), 1);
+    assert!(usage_bearers(&fx).is_empty());
+    assert_eq!(usage_requests(&fx), 1, "only the first holder's slot");
+
+    fx.clock.advance_ms(91_000);
+    assert_eq!(collect_on(&other, &a), [(a.clone(), Collected::Recorded)]);
+    assert_eq!(usage_bearers(&fx), ["at-rt-a"]);
 }
 
 /// `id`'s stored FakeAgent access token, moved inside §7.2's expiry buffer.

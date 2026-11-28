@@ -1263,6 +1263,45 @@ fn drill_from_a_day_gives_its_sessions_and_from_a_session_its_models() {
 }
 
 #[test]
+fn drill_from_an_unattributed_day_gives_the_unattributed_sessions() {
+    let v = View::new();
+    v.sight("s-a", "acct-a", T0, T0 + D);
+    // b's profile may have been running, and neither s-u1 nor s-u2 was sighted: both are
+    // unattributed (spec §7.2).
+    v.store
+        .open_launch(&cc(), v.b.as_str(), T0 - D, v.engine.now_ms())
+        .unwrap();
+    v.index(&[
+        v.usage("s-u1", T0 + H, "model-a", 1, 0),
+        v.usage("s-u2", T0 + 2 * H, "model-a", 2, 0),
+        v.usage("s-a", T0 + 3 * H, "model-a", 4, 0),
+    ]);
+    let q = v.query(TokenPeriod::Day, TokenGrouping::Account);
+    let r = v.report(&q);
+    assert_eq!(
+        keys(&r),
+        [
+            "day:2026-09-01|account:acct-a",
+            "day:2026-09-01|account:unattributed",
+        ]
+    );
+    let day = &r.rows[1];
+    assert_eq!(day.account, Some(RowAccount::Unattributed));
+
+    let sessions = q.drill(day).unwrap();
+    assert_eq!(sessions.accounts, Some(vec![AccountSel::Unattributed]));
+    let r = v.report(&sessions);
+    assert_eq!(
+        keys(&r),
+        [
+            "session:s-u2|account:unattributed",
+            "session:s-u1|account:unattributed",
+        ]
+    );
+    assert_eq!(r.total.counts, day.counts);
+}
+
+#[test]
 fn drill_from_a_month_clips_to_the_range_and_a_model_row_filters_by_model() {
     let v = View::new();
     v.sight("s-a", "acct-a", T0 - 20 * D, T0 + 60 * D);

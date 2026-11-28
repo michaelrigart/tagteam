@@ -1197,31 +1197,8 @@ mod tests {
         assert_eq!(e.kind(), "interrupted");
     }
 
-    /// Decision 4: the settings lock fails with the kinds an engine lock fails with, for every
-    /// way a lock can fail.
-    #[test]
-    fn the_settings_lock_has_the_engine_lock_s_kinds() {
-        let failures = || {
-            vec![
-                LockError::Timeout(PathBuf::from("x").into()),
-                LockError::Compromised(PathBuf::from("x")),
-                LockError::Io(io::Error::other("x")),
-                LockError::Interrupted {
-                    path: PathBuf::from("x"),
-                    signal: 2,
-                },
-            ]
-        };
-        for (engine, settings) in failures().into_iter().zip(failures()) {
-            assert_eq!(
-                EngineError::Settings(SettingsError::Lock(settings)).kind(),
-                EngineError::Lock(engine).kind()
-            );
-        }
-    }
-
-    /// Review refactor §8.5: a lock failure reads the same whichever error carries it, kind and
-    /// signal alike.
+    /// Review refactor §8.5 and Decision 4: a lock failure reads the same whichever error carries
+    /// it (the settings lock's too), kind and signal alike.
     #[test]
     fn a_lock_failure_reads_alike_whichever_carrier_holds_it() {
         let failures = || {

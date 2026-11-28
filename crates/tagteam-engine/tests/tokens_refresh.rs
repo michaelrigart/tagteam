@@ -181,9 +181,13 @@ fn a_cold_refresh_indexes_every_response_once() {
 fn a_second_refresh_reads_nothing_new() {
     let ffx = FakeFx::new();
     let (env, p) = (&ffx.fx.env, ffx.fake_provider());
-    append_transcript(env, "a.jsonl", &line(&response("m1", 2, true)));
-    refresh(&ffx.engine, &p);
+    let path = append_transcript(env, "a.jsonl", &line(&response("m1", 2, true)));
+    let first = refresh(&ffx.engine, &p);
+    assert_eq!(first.files_read, 1);
     let before = files(&ffx.engine, &p);
+    let len = fs::metadata(&path).unwrap().len();
+    let stored = file(&before, &path);
+    assert_eq!((stored.offset, stored.size), (len, len as i64));
 
     let report = refresh(&ffx.engine, &p);
     assert!(report.complete);

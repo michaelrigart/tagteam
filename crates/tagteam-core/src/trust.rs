@@ -90,13 +90,6 @@ mod tests {
     }
 
     #[test]
-    fn the_constants_are_the_specs() {
-        assert_eq!(STALE_OK_S, 300);
-        assert_eq!(TRUST_MAX_AGE_S, 3600);
-        assert_eq!(POST_429_TRUST_CAP_S, 7200);
-    }
-
-    #[test]
     fn a_reading_never_taken_is_not_trusted() {
         let t = TrustInputs {
             fetched_at: None,

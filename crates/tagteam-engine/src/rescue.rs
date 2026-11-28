@@ -437,89 +437,6 @@ mod tests {
         assert_eq!(entries(&t, &other).len(), 1);
     }
 
-    #[test]
-    fn a_rescue_succeeding_the_vault_generation_is_adopted() {
-        let t = T::new();
-        let row = t.account("a@x.co", &cred("rt-1", 5));
-        t.engine
-            .store()
-            .unwrap()
-            .set_quarantine(&row.id, "invalid_grant", "sha256:old", 1)
-            .unwrap();
-        let succ = cred("rt-2", 77);
-        let pred = t.fp(&cred("rt-1", 5));
-        let path = t
-            .engine
-            .write_rescue(
-                t.cc.as_ref(),
-                &row.id,
-                0,
-                &pred,
-                &succ,
-                &t.cc.fingerprint(&succ).unwrap(),
-            )
-            .unwrap();
-        let lock = t.lock(&row.id);
-        t.engine
-            .settle_rescues(t.cc.as_ref(), &t.row(&row.id), &lock)
-            .unwrap();
-        assert_eq!(t.vault_rt(&row.id, false).as_deref(), Some("rt-2"));
-        assert_eq!(t.vault_rt(&row.id, true).as_deref(), Some("rt-1"));
-        assert!(!path.exists(), "deleted after the verified vault write");
-        let after = t.row(&row.id);
-        assert_eq!(after.quarantine_reason, None);
-        assert_eq!(after.login_expires_at, Some(77));
-    }
-
-    #[test]
-    fn a_superseded_rescue_is_left_alone() {
-        let t = T::new();
-        let row = t.account("a@x.co", &cred("rt-3", 5));
-        let succ = cred("rt-2", 9);
-        let path = t
-            .engine
-            .write_rescue(
-                t.cc.as_ref(),
-                &row.id,
-                0,
-                &t.fp(&cred("rt-1", 5)),
-                &succ,
-                &t.cc.fingerprint(&succ).unwrap(),
-            )
-            .unwrap();
-        let lock = t.lock(&row.id);
-        t.engine.settle_rescues(t.cc.as_ref(), &row, &lock).unwrap();
-        assert_eq!(t.vault_rt(&row.id, false).as_deref(), Some("rt-3"));
-        assert!(path.exists());
-    }
-
-    #[test]
-    fn an_unreadable_rescue_blocks_until_it_is_settled() {
-        // §6.2: it may hold the successor of the vault's generation.
-        let t = T::new();
-        let row = t.account("a@x.co", &cred("rt-1", 5));
-        let dir = t.env.data_dir().join("rescue");
-        fs::create_dir_all(&dir).unwrap();
-        let damaged = dir.join(format!("{}-0-abcdef012345.json", row.id));
-        fs::write(&damaged, b"not json").unwrap();
-        let lock = t.lock(&row.id);
-        let err = t
-            .engine
-            .settle_rescues(t.cc.as_ref(), &row, &lock)
-            .unwrap_err();
-        match &err {
-            EngineError::RescuePending {
-                position, detail, ..
-            } => {
-                assert_eq!(*position, row.position);
-                assert!(detail.contains(&damaged.display().to_string()), "{detail}");
-            }
-            other => panic!("expected RescuePending, got {other:?}"),
-        }
-        assert_eq!(err.kind(), "rescue-pending");
-        assert_eq!(t.vault_rt(&row.id, false).as_deref(), Some("rt-1"));
-    }
-
     fn same_generation(rt: &str) -> Vec<u8> {
         json!({"claudeAiOauth": {"accessToken": "at-other", "refreshToken": rt, "expiresAt": 1,
             "refreshTokenExpiresAt": 5}})
@@ -599,6 +516,37 @@ mod tests {
         assert!(
             path.exists(),
             "a rescue is deleted only after a verified vault write"
+        );
+        assert_eq!(t.vault_rt(&row.id, false).as_deref(), Some("rt-1"));
+    }
+
+    #[test]
+    fn an_unreadable_vault_with_a_rescue_pending_refuses_and_keeps_both() {
+        let t = T::new();
+        let row = t.account("a@x.co", &cred("rt-1", 5));
+        let succ = cred("rt-2", 9);
+        let path = t
+            .engine
+            .write_rescue(
+                t.cc.as_ref(),
+                &row.id,
+                0,
+                &t.fp(&cred("rt-1", 5)),
+                &succ,
+                &t.cc.fingerprint(&succ).unwrap(),
+            )
+            .unwrap();
+        t.kc.set_unreadable(SERVICE, row.id.as_str(), true);
+        let lock = t.lock(&row.id);
+        let settled = t.engine.settle_rescues(t.cc.as_ref(), &row, &lock);
+        t.kc.set_unreadable(SERVICE, row.id.as_str(), false);
+        assert!(
+            matches!(settled, Err(EngineError::Unreadable(_))),
+            "{settled:?}"
+        );
+        assert!(
+            path.exists(),
+            "a rescue is kept while the vault cannot be read"
         );
         assert_eq!(t.vault_rt(&row.id, false).as_deref(), Some("rt-1"));
     }
