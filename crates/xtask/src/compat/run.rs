@@ -861,8 +861,11 @@ mod tests {
         let mut ctx = fixture("rt-live", "rt-vault");
         let credentials = ctx.paths(&ctx.live()).credentials_file;
         let held = fs::read(&credentials).unwrap();
+        // Without its homes directory a teardown that got past the guard stops at once, before
+        // it deletes anything.
+        fs::remove_dir(ctx.layout.homes()).unwrap();
         let mut report = Report::default();
-        let refused = teardown(&mut ctx, true, &mut report).unwrap_err().0;
+        let refused = teardown(&mut ctx, false, &mut report).unwrap_err().0;
         assert!(
             refused.contains("the vault does not hold the default home's generation"),
             "{refused}"
