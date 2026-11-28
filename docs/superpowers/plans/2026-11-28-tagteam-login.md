@@ -110,8 +110,9 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 - **Settings (S§8):** `Settings::login` carries the loaded provider's table, a malformed entry
   kept with why. Resolution reuses `mappings::resolve_value` (`mappings.rs:195`): an entry applies
   when its key names exactly that account (`Named::account()`), so a position or an ambiguous key
-  applies to none. `login_browser` reads the file as it stands and returns that read's
-  warnings with the command it chose; `start_login` passes them on in `LoginStarted::warnings`,
+  applies to none. `login_browser` reads the file as it stands, through the same reader the
+  command's load uses (`read_file`, `settings.rs:1215`), so its warning texts equal the load's,
+  and returns that read's warnings with the command it chose; `start_login` passes them on in `LoginStarted::warnings`,
   and the CLI prints those its own load did not (`App::settings_warnings`, `app/mod.rs:55`,
   filtered as `config.rs:109` filters them). A command resolved against another provider's
   table, or a file changed during the prompt, still has its warnings shown, and none twice.
@@ -121,8 +122,9 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   task carries every rule its implementer needs).
 - **A login directory's lifecycle** has one shape for every path (Task 3). A `HeldDir` is a
   directory whose `lock` this process holds, fixed by `FileId` when taken (set-up makes one,
-  and the sweep and purge take a leftover's by `try_lock`). `verify` (the directory and `lock`
-  still the ones taken, and `home` while one is recorded, none a link) runs before every read
+  and the sweep and purge take a leftover's by `try_lock`). `verify` (`login/` itself still a real
+  directory by `real_login_root`, then the directory and `lock` still the ones taken, and `home`
+  while one is recorded, none a link) runs before every read
   from it and every deletion in it. Nothing in it is deleted except by `clean_login_dir`, whose
   caller holds both its lock and the mutation guard, so every check it makes (the profiles
   under `sessions/`, which a launch marks under the same guard, and the other logins' records)
@@ -222,6 +224,8 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   kind `interrupted`. Any other non-zero exit is `login-failed`.
 - **Freshness (S§3.4):** degraded is `degraded-read`, as in `add`; empty, wiped or
   fingerprint-less is `login-failed`, since `no-live-login`'s text points at the live login.
+  Claude Code fingerprints the refresh token, else the access token (`tagteam-cc/src/shape.rs:
+  51-60`), so a credential is fingerprint-less only when it holds neither.
 - **`add-token` accounts (S§8)** are treated as `add` treats a live login stored with another
   kind: the identity key must match, and a match is replaced in place with the login's kind. An
   API-key account is refused (`api-key-account`), whether ACCOUNT names it or the login's
@@ -567,10 +571,12 @@ first, then `record`, `lock` and the directory.
       pub fn home(&self) -> PathBuf;
       pub fn record(&self) -> Option<&LoginRecord>;
       pub fn lock_fd(&self) -> RawFd;
-      /// The directory and its `lock` file (against the held file) are still the ones fixed
+      /// `real_login_root(env)` is still `Some(this directory's parent)`, so `login/` itself is
+      /// a real directory and no link (checked first, before anything under it is resolved);
+      /// then the directory and its `lock` file (against the held file) are still the ones fixed
       /// when it was taken, by `FileId`, neither a link; so is `home` while one is recorded
-      /// (cleanup's removal of `home` clears it).
-      pub(crate) fn verify(&self) -> bool;
+      /// (cleanup's removal of `home` clears it). Written `verify()` below.
+      pub(crate) fn verify(&self, env: &Env) -> bool;
   }
   /// A cleanup that stopped: the directory, the items its record names, and why (a fixed
   /// phrase and the failing step's error). Each caller says it its own way.
@@ -596,7 +602,9 @@ first, then `record`, `lock` and the directory.
       /// whose path cannot be resolved, for any cause but a missing target, fails closed
       /// (`EngineError::Io` naming it).
       pub(crate) fn guarded_items(&self) -> Result<BTreeSet<ItemName>, EngineError>;
-      /// Every other entry of `login/`'s recorded items, each with whether its lock is held.
+      /// Every other entry of `login/`'s recorded items, each with whether its lock is held,
+      /// listed through `real_login_root` and `inspect_entry` (a root that is no real directory
+      /// is `EngineError::Io`; an entry that is no real directory claims nothing).
       pub(crate) fn login_claims(&self, except: &Path) -> Result<Vec<(ItemName, bool)>, EngineError>;
   }
   ```
@@ -986,6 +994,10 @@ first, then `record`, `lock` and the directory.
   `crates/tagteam-tui/src/screens/history/marks.rs:37` (`Login` beside `Import`).
 - Modify: `crates/tagteam-engine/src/error.rs`: `LoginFailed`, `LoginMismatch`,
   `LoginOwnerMismatch`, `LoginUnverified`, kinds and pinned rows.
+- Modify: `crates/tagteam-provider/src/keychain.rs`, the test double only:
+  `FakeKeychain::set_unreadable_secret(&self, s: &str, a: &str, on: bool)`, whose items `find`
+  answers as for `set_unreadable` (`:312-314`) while `exists`, `upsert` and `delete` behave as
+  for any item. It is a new set, empty unless a test fills it, so no other test changes.
 - Modify: `crates/tagteam-engine/tests/common/mod.rs`: `pub fn owner(email) -> Identity`
   (`identity` `:47` with `account_uuid` `uuid-{email}`); `Fx::child_logs_in(&self, started:
   &LoginStarted, email: &str, rt: &str)`: what `claude auth login` leaves, `oauthAccount`
@@ -1046,8 +1058,7 @@ first, then `record`, `lock` and the directory.
   2. `verify()`; then `p.profile_identity(env, home)` and `p.read_profile_credential(env, home,
      spelling)`. Absent or unreadable is `LoginFailed` with a fixed phrase ("it wrote no
      identity", "it wrote no credential", "its credential cannot be read", …); degraded is
-     `DegradedRead`; empty or fingerprint-less `LoginFailed` ("its credential has no refresh
-     token").
+     `DegradedRead`; empty or fingerprint-less `LoginFailed` ("its credential holds no token").
   3. S§3.5, before any lock. With ACCOUNT: `p.identity_key(&identity)` must equal the row's
      `identity_key`, then `check_identity_conflict`. With `--email`: the email must equal it,
      ignoring ASCII case. Otherwise `LoginMismatch { got: identity.display_email(), expected:
@@ -1110,7 +1121,10 @@ first, then `record`, `lock` and the directory.
     credential of its own (so nothing but `verify` refuses it before the oracle): the error is
     `login-cleanup-failed` saying "nothing was stored"; the engine, from
     `fx.engine_with_oracle` (`common/mod.rs:947`) with a test-local oracle that counts its calls,
-    called it zero times; vaults and rows unchanged; the recorded item is gone.
+    called it zero times; vaults and rows unchanged; the recorded item is gone. The same, with
+    `home` untouched, when `login/` itself is renamed away after `child_logs_in` and a link to
+    it put at its old path: the directory, `lock` and `home` keep their `FileId`s through the
+    link, so only `verify`'s root check refuses it.
   - `a_live_credential_linked_to_the_account_s_vault_file_is_never_written_through`: Linux, a's
     vault file linked as the live `.credentials.json`, as
     `a_live_credential_that_links_to_an_accounts_vault_file_refuses_a_provider_purge`
@@ -1159,11 +1173,14 @@ first, then `record`, `lock` and the directory.
   - `a_failed_login_changes_nothing_and_leaves_no_directory`. Cases: `Exited(3)`
     (`login-failed`); only the identity written, and only the credential, each by hand as
     `child_logs_in` writes it (`login-failed`, with "it wrote no credential" and "it wrote no
-    identity"); on macOS, the recorded OAuth item unreadable (`fx.kc.set_unreadable`) beside a
-    readable `home/.credentials.json`, which `read_credential` reads as degraded
-    (`tagteam-cc/src/live.rs:606-607`), an oracle answering `owner(email)` (`degraded-read`); a
-    present credential with no refresh token, so no fingerprint (`login-failed`, "its credential
-    has no refresh token"); no `PATH`
+    identity"); on macOS, the recorded OAuth item's secret read failing
+    (`fx.kc.set_unreadable_secret`, below) beside a readable `home/.credentials.json`, which
+    `read_credential` reads as degraded (`tagteam-cc/src/live.rs:606-607`), with an oracle
+    answering `owner(email)` (`degraded-read`; `set_unreadable` would also fail `exists`,
+    `keychain.rs:326-331`, so the cleanup's verified delete, `live.rs:714`, could not succeed);
+    a non-empty credential with both tokens empty, `{"claudeAiOauth":{"accessToken":"",
+    "refreshToken":""}}`, which has no fingerprint (`login-failed`, "its credential holds no
+    token"); no `PATH`
     (`start_login` refuses
     `launch-command-missing`); a signal pending when the store step starts
     (`fx.env.cancel.request(2)` after `child_logs_in`: `interrupted`); and
