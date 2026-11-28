@@ -238,4 +238,37 @@ fn a_program_not_on_path_is_refused() {
     assert!(text.contains("no-such-browser"), "{text}");
     assert!(text.contains("not on PATH"), "{text}");
     assert!(text.ends_with(", so this login was not started"), "{text}");
+
+    write_config(
+        &t.fx,
+        "[provider.claude-code.login]\nbrowser = [\"/no/such/dir/firefox\", \"x\"]\n",
+    );
+    let text = refusal(choose(&t, BrowserTarget::Anyone));
+    assert!(text.contains("`/no/such/dir/firefox`"), "{text}");
+    assert!(text.contains("which is not an executable file"), "{text}");
+    assert!(!text.contains("PATH"), "{text}");
+    assert!(text.ends_with(", so this login was not started"), "{text}");
+}
+
+#[test]
+fn a_malformed_fallback_refuses_a_login_with_no_entry_of_its_own() {
+    let t = on_path("/bin");
+    write_config(
+        &t.fx,
+        "[provider.claude-code.login]\nbrowser = []\n[provider.claude-code.login.browsers]\n\"work\" = [\"sh\", \"w\"]\n",
+    );
+    for target in [
+        BrowserTarget::Anyone,
+        BrowserTarget::Account(t.b.clone()),
+        BrowserTarget::Email("b@x.co".into()),
+    ] {
+        let text = refusal(choose(&t, target));
+        assert!(
+            text.contains("provider.claude-code.login.browser`"),
+            "{text}"
+        );
+        assert!(text.ends_with(", so this login was not started"), "{text}");
+    }
+    let own = choose(&t, BrowserTarget::Account(t.a.clone())).unwrap();
+    assert_eq!(own.command.unwrap().args, ["w"]);
 }

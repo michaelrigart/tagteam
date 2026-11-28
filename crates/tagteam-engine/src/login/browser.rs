@@ -101,10 +101,12 @@ impl Engine {
 
         let word = &words[0];
         let found = find_on_path(word, self.env.var("PATH")).ok_or_else(|| {
-            refuse(
-                &entry.dotted,
-                format!("runs `{word}`, which is not on PATH"),
-            )
+            let what = if word.contains('/') {
+                "an executable file"
+            } else {
+                "on PATH"
+            };
+            refuse(&entry.dotted, format!("runs `{word}`, which is not {what}"))
         })?;
         let program = if found.is_relative() {
             std::env::current_dir()
