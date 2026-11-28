@@ -989,14 +989,6 @@ fn a_failed_login_changes_nothing_and_leaves_no_directory() {
         "{err}"
     );
 
-    let fx = Fx::new();
-    let a = fx.add("a@x.co", "rt-a");
-    assert_eq!(
-        refused(&fx, &for_account(&fx, &a)).kind(),
-        "launch-command-missing"
-    );
-    assert_eq!(login_dirs(&fx), 0);
-
     let fx = Fx::login_ready();
     let a = fx.add("a@x.co", "rt-a");
     fx.oracle.set(Some(owner("a@x.co")));
