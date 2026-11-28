@@ -1,12 +1,12 @@
 # tagteam — `tagteam login`
 
-**Status:** Approved
+**Status:** In progress
 **Date:** 2026-11-28
-**Size:** about 2,000 lines of non-test code, in three increments (§7). The estimate rests on
-the task sizes of increment 1's plan
-([`2026-11-28-tagteam-login.md`](../plans/2026-11-28-tagteam-login.md)). The estimate at
-sign-off was 950 lines in two increments; planning against the code, and the cleanup and
-recheck rules the plan review added, roughly doubled it (§7).
+**Size:** about 3,600 lines of non-test code, in four increments (§7). The figure rests on
+the measured size of increment 1a (2,503 lines) and on the task sizes that
+[the plan](../plans/2026-11-28-tagteam-login.md) gives the rest. The estimate at sign-off was
+950 lines in two increments; planning against the code, the cleanup and recheck rules the plan
+review added, and the engine side's real size raised it twice (§7).
 **Scope:**
 - A new command, `tagteam login`, that logs one account in through Claude Code's own browser
   login, in isolation, and stores the result in the vault.
@@ -72,7 +72,7 @@ chose this over year-long setup tokens, whose only scope is `user:inference`.
 - **Logout is local.** Nothing in the binary revokes a login at the server.
 - **Linux is not yet verified.** The opener in the macOS build reads `BROWSER` before it
   falls back to the platform's own opener, and nothing in it is specific to macOS, but the
-  Linux build has not been run. Before increment 1 merges, the probe of 2026-11-28 is repeated
+  Linux build has not been run. Before increment 1a merges, the probe of 2026-11-28 is repeated
   by hand on Linux, in the Docker setup CONTRIBUTING describes: `claude auth login` with a
   scratch `CLAUDE_CONFIG_DIR` and `BROWSER` set to a recorder. If Linux ignores `BROWSER`, the
   line stops and reports it. The `auth-login-env` compat check (§4, increment 2) then repeats
@@ -509,9 +509,10 @@ No test touches a real account, the login keychain or the real Claude Code home.
 
 | # | Name | Delivers | Estimate | Why main works with it alone |
 |---|---|---|---|---|
-| 1 | `login` command | §3.1 to §3.9 with purge and doctor, their tests, the hand-run Linux probe (§1.3), the records | about 1,600 lines | The command is complete; the TUI still offers `A` and its remedy still describes a path that works. |
+| 1a | Engine side | the provider's login arguments and item names, the browser command (§3.2), the login directory and its cleanup (§3.3, §3.7), starting and finishing a login (§3.4 to §3.6), their tests, the hand-run Linux probe (§1.3) | 2,503 lines, measured; an exception to the ceiling | Nothing calls it: no command, text or document refers to a login yet. |
+| 1b | `login` command | the command (§3.1, §3.8), purge and doctor (§3.9), the texts, their tests, the records (§6) | about 700 lines | The command is complete; the TUI still offers `A` and its remedy still describes a path that works. |
 | 2 | Compat | both compat changes of §4 (`auth-login-env`, and `compat login` through `tagteam login`) | about 225 lines | It changes only the compat tooling. |
-| 3 | TUI key | §3.10 and its tests | about 200 lines | It only adds a key that calls increment 1. |
+| 3 | TUI key | §3.10 and its tests | about 200 lines | It only adds a key that calls increment 1b. |
 
 *Changed on 2026-11-28, after sign-off:* the plan for the first increment came to about 1,800
 lines against 750, close to the 2,000-line ceiling, so the compat work became an increment of
@@ -520,6 +521,14 @@ never has a full purge that misses a login directory. Michael had not answered t
 question when the review was ready to continue; the split was taken under his rule of
 2026-10-22 for calls that stay inside the spec's goals and are easy to reverse, and it is his
 to overturn.
+
+*Changed on 2026-11-29:* the first increment passed the ceiling while it was built: 2,503
+lines after six of its ten code tasks, against an estimate of 1,600. Michael split it in two.
+Increment 1a is the engine side as built, and he accepted its size as an exception to the
+ceiling: it is one replacement path whose parts are tested through each other, and each task's
+review judged its size warranted. It merges unreferenced; increment 1b turns it on. Until 1b
+merges, a full purge and doctor do not know the `login/` directory, and nothing creates one.
+Both increments run from the one plan: Tasks 1 to 6 and 12 are 1a, Tasks 7 to 11 and 13 are 1b.
 
 ## 8. Left to the builder
 

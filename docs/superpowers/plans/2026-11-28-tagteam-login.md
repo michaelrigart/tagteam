@@ -1,6 +1,11 @@
 # tagteam login — increment 1 implementation plan
 
-**Status:** Approved
+**Status:** In progress
+
+**Increments (2026-11-29):** the spec's §7 now splits this plan's increment in two. Tasks 1 to
+6 and 12 are increment 1a (the engine side) and are done. Tasks 7 to 11 and 13 are increment
+1b, a line of its own stacked on 1a. Task 11's records were written early, in commit
+`72832da0`, and reverted on 1a; increment 1b restores them by reverting that revert.
 
 **Goal:** `tagteam login [ACCOUNT]` logs one account in through Claude Code's own browser login in
 a throwaway config home, with a browser command per account, and stores the result in the vault
