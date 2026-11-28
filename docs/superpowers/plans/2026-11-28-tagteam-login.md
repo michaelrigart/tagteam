@@ -187,7 +187,8 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   (Proposed follow-ups).
 - **A renewable account's relogin text names `tagteam login {n}{flag}`** (S§3.9). One writer,
   `Engine::relogin_command(p, row) -> Option<String>` (Task 10): `Some` for a kind `login`
-  renews (`refreshable`, `shape.rs:174-178`), `{flag}` being `provider_flag(&row.provider)`
+  renews (`refreshable`, `shape.rs:174-178`) that `login` would also accept (Task 5's
+  `login_refusal` is `None`: the provider has a login, the row is no API key), `{flag}` being `provider_flag(&row.provider)`
   (`import.rs:366`) since an unqualified position resolves within the default provider
   (`refs.rs:20-24`); `None` for every other kind, whose text keeps main's words exactly. No
   call site formats a login command by hand, and none prints an email.
@@ -317,7 +318,7 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 | Purge | 9 `a_full_purge_cleans_up_login_directories_and_refuses_while_one_runs`, `a_login_started_between_the_plan_and_the_purge_refuses_it` |
 | Leftovers | 9 `leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor` |
 | Cancel | 8 `a_signal_during_the_child_cleans_up_and_exits_with_its_code`; 4 `a_cleanup_after_a_signal_still_runs` |
-| Texts | 10 `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message`, `a_printed_login_remedy_names_the_account_it_renews`, `the_printed_login_remedy_renews_that_account`, `a_token_account_s_relogin_text_is_unchanged` (and the per-site table) |
+| Texts | 10 `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message`, `a_printed_login_remedy_names_the_account_it_renews`, `the_printed_login_remedy_renews_that_account`, `an_account_login_cannot_renew_keeps_main_s_relogin_text` (and the per-site table) |
 | Compat, `auth-login-env` / end to end | increment 2 (S§7); S§1.3's Linux probe is Task 12, by hand |
 
 ### Task 1: Provider side
@@ -867,6 +868,14 @@ first, then `record`, `lock` and the directory.
   pub struct LoginStarted { /* dir: HeldDir, spec: SpawnSpec, warnings, provider, expected:
       Expected, account: Option<AccountRow>, email, position, alias (normalised), browser:
       Option<String> (the entry's dotted key), launch: &'static str */ }
+  impl Engine {
+      /// The refusals `login` makes from the provider and the row alone: a provider with no
+      /// login (`p.login_args(None)` is `None`) is `LoginUnsupported`; a row of a
+      /// `managed_key_axis` kind is `ApiKeyLogin`. `start_login` (steps 2 and 8), `recheck`
+      /// (Task 6) and `relogin_command` (Task 10) all ask it, so none can disagree.
+      pub(crate) fn login_refusal(&self, p: &dyn Provider, row: Option<&AccountRow>)
+          -> Option<EngineError>;
+  }
   impl LoginStarted {
       pub fn spec(&self) -> &SpawnSpec; pub fn lock_fd(&self) -> RawFd;
       pub fn warnings(&self) -> &[String]; pub fn dir(&self) -> &HeldDir;
@@ -884,7 +893,7 @@ first, then `record`, `lock` and the directory.
   ```
 - Order, every refusal before anything exists (S§3.3 step 1, "without keeping a lock"):
   1. `refuse_inside_run_shell`;
-  2. `p.login_args(None)` is `None`: `LoginUnsupported`;
+  2. `login_refusal(p, None)` (a provider with no login);
   3. `alias_arg`; an invalid `--email` (`is_valid_email`) is `invalid-input`;
      `next_position_precheck`; `--position` holding an account O: `Ask`, or `Account(id)` with
      `id != O.id`, is `NeedsConfirmation` naming O; `Any`, or `Account(O.id)`, makes
@@ -896,8 +905,8 @@ first, then `record`, `lock` and the directory.
      `LoginStarted::warnings`, before set-up's;
   7. `find_on_path(p.launch_command(), env PATH)`, else `LaunchCommandMissing`;
   8. with ACCOUNT, under `lock_account` (whose reconciliation may install a pending
-     replacement, `engine.rs:708-754`): the row read again, which `LoginStarted` carries; a
-     `managed_key_axis` kind is `ApiKeyLogin`; then `vault.probe_write`, and release.
+     replacement, `engine.rs:708-754`): the row read again, which `LoginStarted` carries;
+     `login_refusal(p, Some(&row))`; then `vault.probe_write`, and release.
      `Ok(false)` is `VaultUnwritable`; `Ok(true)` and `Err` pass. `keychain.file_fallback` is
      never read here;
   9. `set_up_login_dir`, the last step that can fail: `LoginStarted` is built from what is
@@ -928,7 +937,9 @@ first, then `record`, `lock` and the directory.
     `Replace::Ask`: `NeedsConfirmation` with b's id; after `fx.engine.move_to(&a, 2)` (a and b
     swap), `Replace::Account(b)` is `NeedsConfirmation` with a's id, and nothing is
     created; `Replace::Account(a)` then starts.
-  - `start_login_sets_up_the_login_command`: for a with `browsers."a@x.co" = ["/bin/sh"]`:
+  - `start_login_sets_up_the_login_command`: for a with `browsers."a@x.co" = ["/bin/sh"]` and a
+    malformed `browsers."b@x.co"` (whose warning `warnings()` holds; Task 8's
+    `a_browser_warning_is_shown_once` checks only that it is not printed twice):
     `spec.program == <root>/bin/claude`; `spec.args == cc.login_args(Some("a@x.co"))`; `set`
     holds `CLAUDE_CONFIG_DIR` = the record's spelling and `BROWSER` = the launcher; `remove`
     equals `fx.cc.session_env(spelling).remove`, the provider's own scrub list; the mutation lock
@@ -1018,8 +1029,8 @@ first, then `record`, `lock` and the directory.
   have changed them). It refuses, writing nothing:
   - with `expected.account`: `prep.id` another account, or no row, is `NoSuchAccount(position)`
     (`prepare` finds the row by the login's identity key, which no replacement changes);
-  - the row the login would replace (`prep.existing`, read again), with or without ACCOUNT: a
-    `managed_key_axis` kind is `ApiKeyLogin` (S§3.1 refuses an API-key account); and
+  - the row the login would replace (`prep.existing`, read again), with or without ACCOUNT:
+    `login_refusal(p, Some(row))` (S§3.1 refuses an API-key account); and
     `refuse_live_vault_files` (`lifecycle.rs:372`), since `commit_login` rewrites its
     `vault/<id>.json` and `<id>.prev.json` by rename, which a live credential linked to either
     would follow (the occupant's are checked by `refuse_destroying`, `:365`);
@@ -1034,8 +1045,9 @@ first, then `record`, `lock` and the directory.
      `LoginFailed("`{launch}` exited with {c}")`.
   2. `verify()`; then `p.profile_identity(env, home)` and `p.read_profile_credential(env, home,
      spelling)`. Absent or unreadable is `LoginFailed` with a fixed phrase ("it wrote no
-     identity", "its credential cannot be read", …); degraded is `DegradedRead`; empty or
-     fingerprint-less `LoginFailed`.
+     identity", "it wrote no credential", "its credential cannot be read", …); degraded is
+     `DegradedRead`; empty or fingerprint-less `LoginFailed` ("its credential has no refresh
+     token").
   3. S§3.5, before any lock. With ACCOUNT: `p.identity_key(&identity)` must equal the row's
      `identity_key`, then `check_identity_conflict`. With `--email`: the email must equal it,
      ignoring ASCII case. Otherwise `LoginMismatch { got: identity.display_email(), expected:
@@ -1146,7 +1158,13 @@ first, then `record`, `lock` and the directory.
     directory; the item gone.
   - `a_failed_login_changes_nothing_and_leaves_no_directory`. Cases: `Exited(3)`
     (`login-failed`); only the identity written, and only the credential, each by hand as
-    `child_logs_in` writes it (`login-failed`); no `PATH` (`start_login` refuses
+    `child_logs_in` writes it (`login-failed`, with "it wrote no credential" and "it wrote no
+    identity"); on macOS, the recorded OAuth item unreadable (`fx.kc.set_unreadable`) beside a
+    readable `home/.credentials.json`, which `read_credential` reads as degraded
+    (`tagteam-cc/src/live.rs:606-607`), an oracle answering `owner(email)` (`degraded-read`); a
+    present credential with no refresh token, so no fingerprint (`login-failed`, "its credential
+    has no refresh token"); no `PATH`
+    (`start_login` refuses
     `launch-command-missing`); a signal pending when the store step starts
     (`fx.env.cancel.request(2)` after `child_logs_in`: `interrupted`); and
     `set_fail_write(SERVICE)` after `start_login` (kind `vault`), both for ACCOUNT a and for a new
@@ -1190,8 +1208,10 @@ first, then `record`, `lock` and the directory.
      - with `TAGTEAM_TEST_PLATFORM=linux`, in `$CLAUDE_CONFIG_DIR/.credentials.json`, 0600;
      - else in the file Keychain item `$TAGTEAM_TEST_KEYCHAIN_DIR/<hex(service)>.<hex(account)>`:
        `service` is `Claude Code-credentials-` and 8 hex digits of sha256 of
-       `$CLAUDE_CONFIG_DIR` (`sha256sum`, else `shasum -a 256`); `account` is `$USER` when it
-       matches `^[A-Za-z0-9._-]+$`, else `claude-code-user`; hex by `od -An -v -tx1 | tr -d ' \n'`;
+       `$CLAUDE_CONFIG_DIR` (`sha256sum`, else `shasum -a 256`); `account` is what
+       `keychain_account` picks (`tagteam-cc/src/naming.rs:44-60`): `$USER` when non-empty,
+       else the effective user's passwd name (`id -un`, as `passwd::user_name` uses `geteuid`),
+       that name when it matches `^[A-Za-z0-9._-]+$`, else `claude-code-user`; hex by `od -An -v -tx1 | tr -d ' \n'`;
   3. `note ready`, then `FAKE_CLAUDE_HOLD`/`FAKE_CLAUDE_SLEEP`, signals and `FAKE_CLAUDE_EXIT`
      (default 0) as for a session.
 
@@ -1218,7 +1238,9 @@ first, then `record`, `lock` and the directory.
   - the recorder got `[FAKE_LOGIN_URL]`; stdout holds the URL line; the call's mode is `login`.
   - With `TAGTEAM_TEST_PLATFORM=linux` the credential is `<dir>/.credentials.json` and no
     Keychain file exists; with `FAKE_CLAUDE_LOGIN_WRITE=none` neither file exists; with
-    `FAKE_CLAUDE_EXIT=3` it exits 3; with `FAKE_CLAUDE_LOGIN_EMAIL=c@x.co` it is `c@x.co`.
+    `FAKE_CLAUDE_EXIT=3` it exits 3; with `FAKE_CLAUDE_LOGIN_EMAIL=c@x.co` it is `c@x.co`; with
+    no `USER` set, and again with `USER=`, the provider built with `env.user` `None` reads the
+    credential (both name the item by the passwd name).
 - [ ] **Step 2: Run it; expect failure.** `cargo test -p tagteam --locked --features test-support
   --test login_cli the_fake_claude`.
 - [ ] **Step 3: Implement** the script mode and helpers.
@@ -1327,7 +1349,9 @@ first, then `record`, `lock` and the directory.
     `needs-confirmation` naming b@x.co, and both accounts keep their rows. Answering no without
     the swap is `cancelled`, and `<data_dir>/login/` holds no entry.
   - `login_refuses_flags_beside_an_account_and_an_api_key_account`: `login 1 --email x@x.co`,
-    `--alias`, `--position`, `--yes` each exit 2 with no fake call; after `add-token
+    `login 1 --alias work`, `login 1 --position 2` and `login 1 --yes`, each complete so that
+    only the `conflicts_with` can refuse it, exit 2 with stderr naming the conflict and no fake
+    call; after `add-token
     sk-ant-api03-…`, `login 3 --json` is `api-key-account`. In `run_shell_cli.rs`, add
     `&["login", "1"]` to the loop of
     `a_run_shell_sees_the_default_home_and_refuses_account_changes`.
@@ -1462,9 +1486,10 @@ first, then `record`, `lock` and the directory.
 - Modify, in `crates/tagteam-engine/src/`:
   - `switch/support.rs`: `impl Engine { pub(crate) fn relogin_command(&self, p: &dyn Provider,
     row: &AccountRow) -> Option<String> }`: `Some(format!("tagteam login {}{}", row.position,
-    self.provider_flag(&row.provider)))` when `p.kind_traits(&row.kind).refreshable`, else
-    `None`, meaning "keep main's words" (Rulings, "A renewable account's relogin text" and
-    "Token accounts keep their existing relogin texts"). Every site below has the row, so each
+    self.provider_flag(&row.provider)))` when `p.kind_traits(&row.kind).refreshable` and
+    `self.login_refusal(p, Some(row))` is `None` (Task 5: the provider has a login, the row is
+    no API key), else `None`, meaning "keep main's words" (Rulings, "A renewable account's
+    relogin text" and "Token accounts keep their existing relogin texts"). Every site below has the row, so each
     chooses by it: `Some(cmd)` gives the new text, `None` main's text, byte for byte.
     `needs_relogin` (`:281-287`) and `profile_conflict` (`:311`) become `Engine` methods
     taking `p`; their callers `switch/transact.rs:174`, `switch/freshen.rs:193`, `:285`, `:292`,
@@ -1506,10 +1531,13 @@ first, then `record`, `lock` and the directory.
     `relogin-required`, naming `tagteam login 1` for a and `tagteam login 1 --provider
     fake-agent` for f; for each, `engine.resolve("1", P)` with the command's `--provider` (none
     for a) is that account's id, and for f, without `--provider fake-agent` it would be a.
-  - `tests/switch.rs`: `a_token_account_s_relogin_text_is_unchanged`: an API-key account k and a
-    setup-token account s (`fx.engine.add_token`), each with its vault entry deleted: `switch`
-    to each is `relogin-required` with exactly main's text, "{label} cannot be activated: it has
-    no stored credential; log in and run `tagteam add` again" (`switch/plan.rs:133-136`).
+  - `tests/switch.rs`: `an_account_login_cannot_renew_keeps_main_s_relogin_text`: an API-key
+    account k and a setup-token account s (`fx.engine.add_token`), and, in a
+    `FakeFx::with_fake(FakeAgent::new().without_login())`, a refreshable `fa_token` account g
+    (`fake_add`), each with its vault entry deleted: `switch` to each is `relogin-required` with
+    exactly main's text, "{label} cannot be activated: it has no stored credential; log in and
+    run `tagteam add` again" (`switch/plan.rs:133-136`). Without the `login_refusal` term, g's
+    text would name `tagteam login 1 --provider fake-agent`, which `login-unsupported` refuses.
   - `crates/tagteam/tests/login_cli.rs`: `the_printed_login_remedy_renews_that_account`: a's
     vault entry deleted, `switch 1` fails; the words of the command its error names, run as they
     are through the binary with the fake `claude` logging in as `a@x.co`, succeed, and `list
