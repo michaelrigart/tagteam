@@ -112,8 +112,9 @@ spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
   when its key names exactly that account (`Named::account()`), so a position or an ambiguous key
   applies to none. `login_browser` reads the file as it stands, through the same reader the
   command's load uses (`read_file`, `settings.rs:1215`), so its warning texts equal the load's,
-  and returns that read's warnings with the command it chose; `start_login` passes them on in `LoginStarted::warnings`,
-  and the CLI prints those its own load did not (`App::settings_warnings`, `app/mod.rs:55`,
+  and returns that read's warnings with the command it chose; `start_login` pushes them, and
+  set-up's sweep pushes its own, onto the caller's `warnings`, which the CLI prints whatever
+  `start_login` returned, leaving out those its own load printed (`App::settings_warnings`, `app/mod.rs:55`,
   filtered as `config.rs:109` filters them). A command resolved against another provider's
   table, or a file changed during the prompt, still has its warnings shown, and none twice.
 - **The program** is resolved at pre-flight with `find_on_path` on the engine's `PATH`, made
@@ -607,9 +608,10 @@ first, then `record`, `lock` and the directory.
       /// What remains, in words, each phrase from one field (`{…}` lists the items in that
       /// state; a phrase whose list is empty is left out):
       /// - `dir_ours`: "it is kept"; `home_left`: ", with its `home`, which may hold the login's
-      ///   credential file"; `NotDeleted`: ", with the Keychain items it names, not deleted
-      ///   ({…})"; `Unconfirmed`: ", and Keychain items whose deletion could not be confirmed
-      ///   ({…})"; then ", and the next `tagteam login` or `tagteam purge` tries again, saying
+      ///   credential file", else ", its `home` removed"; `NotDeleted`: ", with the Keychain
+      ///   items it names, not deleted ({…})"; `Unconfirmed`: ", and Keychain items whose
+      ///   deletion could not be confirmed ({…})"; `Deleted`: ", its Keychain items ({…})
+      ///   deleted"; then ", and the next `tagteam login` or `tagteam purge` tries again, saying
       ///   what stops it" (a directory still under `login/` is what the sweep reaches);
       /// - not `dir_ours`: "it is no longer this login's directory, so no cleanup reaches its
       ///   `home`, which may hold the login's credential file where the directory went";
@@ -719,7 +721,8 @@ first, then `record`, `lock` and the directory.
     or `record`, and one with a `lock` and nothing else, are removed (the interrupted set-up with
     a `home` is Task 9's S§4 test). A leftover whose `junk/` subdirectory cannot be removed (mode
     0500 with a file in it) loses its item and `home` and is left with its `record` and `lock`;
-    its warning says its Keychain items and `home` are gone. Once `junk/` is writable again, the
+    its warning says its `home` was removed and its Keychain items deleted, and that the next
+    sweep tries again. Once `junk/` is writable again, the
     next sweep removes it.
 - [ ] **Step 2: Run them; expect failures.** `cargo test -p tagteam-engine --locked --test
   login_dir`.
@@ -751,11 +754,12 @@ first, then `record`, `lock` and the directory.
   impl LoginRecord { pub(crate) fn write(&self, dir: &Path) -> io::Result<()>; } // 0600
   /// How the login a cleanup follows ended, for its error (Rulings: read, never assumed).
   pub enum LoginEnd { Stored, NotStored(String), MaybeStored(String) }
-  pub struct SetUp { pub dir: HeldDir, pub launcher: Option<PathBuf>, pub warnings: Vec<String> }
+  pub struct SetUp { pub dir: HeldDir, pub launcher: Option<PathBuf> }
   impl Engine {
-      /// Login spec §3.3 step 2, under one short hold of the mutation guard.
-      pub fn set_up_login_dir(&self, p: &dyn Provider, browser: Option<&BrowserCommand>)
-          -> Result<SetUp, EngineError>;
+      /// Login spec §3.3 step 2, under one short hold of the mutation guard. The sweep's
+      /// warnings are pushed onto `warnings` as it makes them, so they survive an error after it.
+      pub fn set_up_login_dir(&self, p: &dyn Provider, browser: Option<&BrowserCommand>,
+          warnings: &mut Vec<String>) -> Result<SetUp, EngineError>;
       /// Login spec §3.7 for a directory this process set up: `clean_login_dir` under a guard it
       /// takes, an `Unclean` becoming `LoginCleanupFailed`. A guard that cannot be taken (a
       /// timeout, or a signal that arrives while it waits) deletes nothing: `LoginCleanupFailed`,
@@ -777,7 +781,7 @@ first, then `record`, `lock` and the directory.
 - Set-up, under one `acquire_guard(MutationGuard::TIMEOUT)`:
   1. `real_login_root`, creating `login/` 0700 non-recursively when absent (a link or a file
      there refuses, and nothing is made);
-  2. `sweep_login_dirs_under`, whose warnings become `SetUp::warnings`;
+  2. `sweep_login_dirs_under`, whose warnings are pushed onto `warnings`;
   3. per name: under test-hooks the queued names first, else 16 lowercase hex digits
      (`format!("{:016x}", fastrand::u64(..))`). At most 16 names are tried, each counting
      whether it already exists or its items are taken; then set-up refuses with
@@ -807,8 +811,8 @@ first, then `record`, `lock` and the directory.
     holds `{`: the directory and `home` are 0700 under `login_root`; `LoginRecord::read` equals
     `dir.record()`, its `spelling` the canonical `home` and its `items`
     `fx.cc.home_items(&fx.env, spelling)`; `probe_lock(<dir>/lock)` is `Held` until the `SetUp`
-    drops, then `Free`; no `open-url` without a browser; `SetUp::warnings` is the one warning
-    naming the leftover; the mutation lock is free on return (`common::mutation_lock_free`).
+    drops, then `Free`; no `open-url` without a browser; `warnings` holds the one warning naming
+    the leftover; the mutation lock is free on return (`common::mutation_lock_free`).
   - `a_home_its_spelling_does_not_name_is_never_used` (`#[cfg(target_os = "linux")]`):
     `Fx::with(Platform::Linux, ..)` whose `xdg_data_home` is under a directory named `cafe` +
     U+0301 (decomposed): `set_up_login_dir` is kind `invalid-input`, `login_root` holds no entry,
@@ -829,8 +833,9 @@ first, then `record`, `lock` and the directory.
     - an item exists under the first name's OAuth item: the second is used, and that item's bytes
       are unchanged;
     - a held planted login whose `record` names those items: the second;
-    - `fx.kc.set_unreadable` on that item: `Err` of kind `unreadable`, and `login_root` holds no
-      directory of either name.
+    - `fx.kc.set_unreadable` on that item, with a planted leftover whose `record` holds `{`:
+      `Err` of kind `unreadable`, `login_root` holds no directory of either name, and
+      `warnings` still holds the leftover's warning.
     - 17 names queued, the first 16 each taken (an item under its OAuth item): `Err` of kind
       `io` with the text above, `login_root` holds no entry, and no directory of the 17th name
       was made.
@@ -918,10 +923,10 @@ first, then `record`, `lock` and the directory.
       /// The answer to a confirmation: this account, and no other.
       Account(AccountId),
   }
-  /// A login set up and not yet finished: its directory, the child to run and the warnings.
+  /// A login set up and not yet finished: its directory and the child to run.
   /// Task 6 adds the fields its store step reads, each with its first reader, so this task's
   /// `-D warnings` gate never meets an unread field. No `Debug`.
-  pub struct LoginStarted { /* dir: HeldDir, spec: SpawnSpec, warnings: Vec<String> */ }
+  pub struct LoginStarted { /* dir: HeldDir, spec: SpawnSpec */ }
   impl Engine {
       /// The refusals `login` makes from the provider and the row alone: a provider with no
       /// login (`p.login_args(None)` is `None`) is `LoginUnsupported`; a row of a
@@ -932,9 +937,13 @@ first, then `record`, `lock` and the directory.
   }
   impl LoginStarted {
       pub fn spec(&self) -> &SpawnSpec; pub fn lock_fd(&self) -> RawFd;
-      pub fn warnings(&self) -> &[String]; pub fn dir(&self) -> &HeldDir;
+      pub fn dir(&self) -> &HeldDir;
   }
-  impl Engine { pub fn start_login(&self, req: &LoginRequest) -> Result<LoginStarted, EngineError>; }
+  impl Engine {
+      /// Every warning it meets is pushed onto `warnings`, whatever it returns.
+      pub fn start_login(&self, req: &LoginRequest, warnings: &mut Vec<String>)
+          -> Result<LoginStarted, EngineError>;
+  }
   // EngineError:
   /// kind `login-unsupported`: "{app} has no login tagteam can run; log in with it, then run `tagteam add{flag}`", `flag` the provider's `provider_flag`
   LoginUnsupported { app: &'static str, flag: String },
@@ -954,8 +963,8 @@ first, then `record`, `lock` and the directory.
      records O's id as `Expected::occupant`);
   4. with ACCOUNT: `managed_row` (it exists; its kind is judged in step 8);
   5. `settle_or_refuse(&GuardRequest::refusing_one(&provider))`;
-  6. `login_browser` with `Account(id)`, `Email(e)` or `Anyone`; its `warnings` open
-     `LoginStarted::warnings`, before set-up's;
+  6. `login_browser` with `Account(id)`, `Email(e)` or `Anyone`; its `warnings` are pushed
+     onto `warnings`, before set-up's;
   7. `find_on_path(p.launch_command(), env PATH)`, else `LaunchCommandMissing`;
   8. with ACCOUNT, under `lock_account` (whose reconciliation may install a pending
      replacement, `engine.rs:708-754`): the row read again, whose email the child's arguments
@@ -991,7 +1000,7 @@ first, then `record`, `lock` and the directory.
     swap), `Replace::Account(b)` is `NeedsConfirmation` with a's id, and nothing is
     created; `Replace::Account(a)` then starts.
   - `start_login_sets_up_the_login_command`: for a with `browsers."a@x.co" = ["/bin/sh"]` and a
-    malformed `browsers."b@x.co"` (whose warning `warnings()` holds; Task 8's
+    malformed `browsers."b@x.co"` (whose warning `warnings` holds; Task 8's
     `a_browser_warning_is_shown_once` checks only that it is not printed twice):
     `spec.program == <root>/bin/claude`; `spec.args == cc.login_args(Some("a@x.co"))`; `set`
     holds `CLAUDE_CONFIG_DIR` = the record's spelling and `BROWSER` = the launcher; `remove`
@@ -1042,9 +1051,12 @@ first, then `record`, `lock` and the directory.
 - Modify: `crates/tagteam-engine/src/error.rs`: `LoginFailed`, `LoginMismatch`,
   `LoginOwnerMismatch`, `LoginUnverified`, kinds and pinned rows.
 - Modify: `crates/tagteam-provider/src/keychain.rs`, the test double only:
+  `FakeKeychain::set_misread(&self, s: &str, on: bool)`: `find` for service `s` answers the
+  stored bytes with one byte appended, so `Vault::store`'s read-back (`vault.rs:213-216`) fails
+  after its write landed, while `upsert`, `exists` and `delete` behave as for any item; and
   `FakeKeychain::set_unreadable_secret(&self, s: &str, a: &str, on: bool)`, whose items `find`
   answers as for `set_unreadable` (`:312-314`) while `exists`, `upsert` and `delete` behave as
-  for any item. It is a new set, empty unless a test fills it, so no other test changes.
+  for any item. Each is a new set, empty unless a test fills it, so no other test changes.
 - Modify: `crates/tagteam-engine/tests/common/mod.rs`: `pub fn account_lock_free(env: &Env, id:
   &AccountId) -> bool`, as `mutation_lock_free` (`:162`) takes the mutation lock, through
   `AccountLock::try_acquire` (`account_lock.rs:29`); `pub fn owner(email) -> Identity`
@@ -1226,7 +1238,12 @@ first, then `record`, `lock` and the directory.
     - that vault, and `fail_at(Some("commit-before-write"))`: nothing began, so the text says
       "nothing was stored" although the vault's fingerprint is the login's; `login_epoch`,
       quarantine and vault bytes as before;
-    - `fx.kc.set_unreadable(SERVICE)` after `start_login`: "the login may have been stored".
+    - `fx.kc.set_unreadable(SERVICE)` after `start_login`: "the login may have been stored";
+    - a new account (no ACCOUNT, the child as `c@x.co`), with `fx.kc.set_misread(SERVICE, true)`
+      and `fx.kc.set_fail_delete(SERVICE, true)` after `start_login`: the vault write lands and
+      fails its read-back, and the compensating delete fails (`lifecycle.rs:769-780`); no row
+      names `c@x.co`, a `tagteam` item stays under an account no row has, and the text says "the
+      login may have been stored", not "nothing was stored".
   - `an_unverified_or_foreign_credential_is_never_stored`: oracle `None`, `login-unverified`, text
     "nothing was stored" and "try again"; oracle `owner("a@x.co")` with `account_uuid: None`
     (email and organisation the login's), `login-unverified` too; oracle `owner("c@x.co")` for a
@@ -1399,8 +1416,9 @@ first, then `record`, `lock` and the directory.
      position, occupant, id }` and `can_prompt()`, ask "Position {position} holds {occupant}.
      Replace it?" (`after_prompt` follows); a yes runs `start_login` once more with
      `Replace::Account(id)`, whose own refusal is the command's error; a no is `cancelled()`. Off
-     a terminal the refusal stands. Then each of `warnings()` not in `self.settings_warnings`
-     (printed by the command's own load) via `io.warn`.
+     a terminal the refusal stands. Each call gets a `warnings` vector, and after it returns,
+     whatever it returned, each of its warnings not in `self.settings_warnings` (printed by the
+     command's own load) goes to `io.warn`.
   4. From `start_login`'s `Ok` to `finish_login` nothing returns early (Rulings, "Every path is
      cleaned up"): a signal at the last look (`cancel.take()`) is `finish_login(started,
      Err(Interrupted(n)))`; `spawn_session_with(spec, Some(lock_fd()), stdout)`, a spawn error
@@ -1470,7 +1488,7 @@ first, then `record`, `lock` and the directory.
     1` succeeds and its stderr holds that entry's warning exactly once; and with a leftover
     under `<data_dir>/login/` whose `record` holds `{`, which only `start_login`'s sweep reports
     (the command's own load never sees it), `login 1`'s stderr holds that leftover's warning
-    exactly once, so a CLI that dropped `warnings()` fails here.
+    exactly once, so a CLI that dropped `start_login`'s warnings fails here.
   - `the_log_names_the_account_by_position_and_id_only`: after `login 1` with a browser entry,
     the log file (`Env::for_test(root).log_file()`) holds "logged in an account" with `position=1`
     and a's id, and neither `a@x.co`, `oauth/authorize` nor "alias entry".
