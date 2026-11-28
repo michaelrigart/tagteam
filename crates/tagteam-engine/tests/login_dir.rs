@@ -699,6 +699,27 @@ fn a_cleanup_after_a_signal_still_runs() {
     assert!(gone(&home));
     assert!(gone(&dir));
     assert_eq!(fx.env.cancel.requested(), Some(2));
+
+    // A newer signal that arrives during the cleanup is the one that stays.
+    #[cfg(feature = "test-hooks")]
+    {
+        let fx = Fx::new();
+        let later = crate::set_up(&fx);
+        let dir = later.dir.path().to_path_buf();
+        let cancel = fx.env.cancel.clone();
+        fx.engine.on_point(
+            "login-credential-gone",
+            Box::new(move || cancel.request(15)),
+        );
+        fx.env.cancel.request(2);
+
+        fx.engine
+            .clean_up_login_dir(later.dir, LoginEnd::NotStored("x".into()))
+            .unwrap();
+
+        assert!(gone(&dir));
+        assert_eq!(fx.env.cancel.requested(), Some(15));
+    }
 }
 
 #[test]
