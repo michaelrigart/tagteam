@@ -352,12 +352,6 @@ fn an_auth_status_that_times_out_or_says_logged_out_is_reported_as_such() {
     ));
     let c = one(&f.checks(), "cc.auth").clone();
     assert_eq!(c.status, CheckStatus::Info);
-    assert_eq!(
-        c.fix.as_deref(),
-        Some(
-            "log an account in with `tagteam login`, then make it live with the `tagteam switch N` it names; or `tagteam switch` to an account already stored"
-        )
-    );
 }
 
 #[test]

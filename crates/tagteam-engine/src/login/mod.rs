@@ -12,8 +12,8 @@ use crate::error::{EngineError, SessionOwner};
 use crate::event::EventKind;
 use crate::import::session_keeps_login;
 use crate::lifecycle::{
-    AddRequest, LoginSource, LoginWrite, Prepared, alias_arg, check_identity_conflict,
-    oracle_resolved, same_owner,
+    AddRequest, LoginSource, LoginWrite, PLACEHOLDER_DOMAIN, Prepared, alias_arg,
+    check_identity_conflict, oracle_resolved, same_owner,
 };
 use crate::store::{AccountRow, Store};
 
@@ -22,10 +22,6 @@ use self::dir::{HeldDir, LoginEnd, SetUp};
 
 pub mod browser;
 pub mod dir;
-
-/// The domain of the email `add-token` makes up for an account added without one (§10.2): no
-/// login page can be filled in with it.
-const PLACEHOLDER_DOMAIN: &str = "@token.local";
 
 /// What `tagteam login` was asked for (login spec §3.1).
 pub struct LoginRequest {
@@ -249,7 +245,9 @@ impl Engine {
     }
 
     /// Login spec §3.4–§3.7. `ran` is how the child ended, or why it never ran. Cleanup runs
-    /// whatever happened; its failure is the error.
+    /// whatever happened; its failure is the error. The caller has reaped the child, or it
+    /// never ran: the cleanup deletes the recorded items and `home`, and cannot tell whether a
+    /// child that shares the lock still lives.
     pub fn finish_login(
         &self,
         started: LoginStarted,
@@ -417,16 +415,13 @@ impl Engine {
                 let read =
                     self.what_was_stored(&store, p, &prep, before.as_ref(), cred.bytes(), &e);
                 let said = match &read {
-                    LoginEnd::Stored => Some("the login was stored"),
+                    LoginEnd::Stored => Some(STORED),
                     LoginEnd::MaybeStored(_) => Some("the login may have been stored"),
                     LoginEnd::NotStored(_) => None,
                 };
                 *end = Some(read);
                 return Err(match said {
-                    Some(said) => EngineError::LoginCommitFailed {
-                        said: said.to_owned(),
-                        source: Box::new(e),
-                    },
+                    Some(said) => after_commit(said, e),
                     None => e,
                 });
             }
@@ -443,7 +438,9 @@ impl Engine {
                 self.provider_flag(&account.provider)
             ));
         }
-        let state = self.session_state(p, &account)?;
+        let state = self
+            .session_state(p, &account)
+            .map_err(|e| after_commit(STORED, e))?;
         if state.owned() {
             warnings.push(session_keeps_login(
                 account.position,
@@ -547,4 +544,15 @@ impl Engine {
 /// `login-failed`, for `why`.
 fn failed(why: impl Into<String>) -> EngineError {
     EngineError::LoginFailed { why: why.into() }
+}
+
+/// What a store step that failed once `commit_login` stored the login says of it.
+const STORED: &str = "the login was stored";
+
+/// `source`, from a store step that failed once `commit_login` had recorded `said`.
+fn after_commit(said: &str, source: EngineError) -> EngineError {
+    EngineError::LoginCommitFailed {
+        said: said.to_owned(),
+        source: Box::new(source),
+    }
 }

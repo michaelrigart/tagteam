@@ -350,9 +350,9 @@ pub enum EngineError {
     /// Login spec §3.4 "Ownership": the oracle gave no answer.
     #[error("{}, so nothing was stored; try again", self.refusal_reason())]
     LoginUnverified { label: String },
-    /// Login spec §3.7: `source`, from a `commit_login` that failed although what it recorded
-    /// says the login was, or may have been, stored; `said` says which. It reads as `source`
-    /// does: its `kind()` and its `signal()`.
+    /// Login spec §3.7: `source`, from a login's store step that failed once `commit_login` had
+    /// recorded that the login was, or may have been, stored; `said` says which. It reads as
+    /// `source` does: its `kind()` and its `signal()`.
     #[error("{source}; {said}")]
     LoginCommitFailed {
         said: String,

@@ -142,6 +142,10 @@ pub(crate) fn check_identity_conflict(
     Ok(())
 }
 
+/// The domain of the email `add-token` makes up for an account added without one (§10.2): no
+/// login page can be filled in with it.
+pub(crate) const PLACEHOLDER_DOMAIN: &str = "@token.local";
+
 /// §10.2's default email, `<prefix>-<N>@token.local`, with N the position the token goes to,
 /// or the next N no account holds when that identity is taken. A defaulted identity never
 /// names an existing account, so a plain `add-token` never replaces one: only an explicit
@@ -155,7 +159,7 @@ fn unused_token_identity(
 ) -> Result<Identity, EngineError> {
     let mut n = position;
     loop {
-        let identity = p.token_identity(&format!("{prefix}-{n}@token.local"));
+        let identity = p.token_identity(&format!("{prefix}-{n}{PLACEHOLDER_DOMAIN}"));
         let key = p.identity_key(&identity);
         if store
             .find_by_identity_key(provider, key.as_str())?
