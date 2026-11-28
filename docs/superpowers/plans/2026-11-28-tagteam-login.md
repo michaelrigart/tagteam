@@ -19,7 +19,8 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 `claude`, the file Keychain and `MockServer`.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-tagteam-login-design.md`, increment 1 (§7), cited
-"S§n". The core spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
+"S§n"; the compat work (S§4's two compat bullets) is increment 2, with its own plan. The core
+spec is cited "core §n". Line references are as of `a0e77e95` and will drift.
 
 ## Global Constraints
 
@@ -35,11 +36,9 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 - The mutation guard and account locks are never held while the child runs; only the login
   directory's `lock` is, from set-up to cleanup, and the child inherits it.
 - Tests never touch a real account, the login keychain or the real Claude Code home: the fake
-  `claude`, `FakeKeychain`/`FileKeychain`, `Env::for_test` and `tagteam-fake` only. xtask's unit
-  tests run with `macos: false` and never call `security`. A live `cargo xtask compat` run is the
-  documented exception: it runs the real `claude`, whose items live in the login keychain, and
-  names only the hash-suffixed services of its scratch homes (`guard.rs:1-5`,
-  `keychain.rs:411`, CONTRIBUTING.md:119-121).
+  `claude`, `FakeKeychain`/`FileKeychain`, `Env::for_test` and `tagteam-fake` only. The Linux
+  probe (Task 12) runs the real `claude` only inside a throwaway container, with a scratch
+  config home, and stops it before any login completes.
 - Nothing under `<data_dir>/login/` is followed: `login/` itself, each entry, its `lock`,
   `record` and `home` are checked with `symlink_metadata` before anything opens, enumerates or
   deletes them, and only a regular file is ever opened (S§3.7).
@@ -52,12 +51,14 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   `login.leftover` (both warn).
 - `--json` is additive under `schemaVersion: 1`: `login` prints `add`'s object
   `{schemaVersion, ok, account, created}`; purge's result gains `logins` (a count). CHANGELOG
-  entry under `## [Unreleased]` (Task 12).
-- Implementers run only the focused suites their task names, `cargo fmt --all --check`, and
-  `cargo clippy --locked --all-targets -p <crate> -- -D warnings` for each crate the task edits and
-  each workspace crate that depends on it (the engine's: `tagteam-engine`, `tagteam-daemon`,
-  `tagteam-tui`, `tagteam`; xtask's: `xtask`), adding `--features tagteam/test-support` for
-  `tagteam`. Never a `--workspace` command or the full suite: those are Task 14's.
+  entry under `## [Unreleased]` (Task 11).
+- Implementers run only the focused suites their task names, `cargo fmt --check -p <crate>` for
+  each crate the task edits, and `cargo clippy --locked --all-targets -p <crate> -- -D warnings`
+  for each crate the task edits and each workspace crate that depends on it (the engine's:
+  `tagteam-engine`, `tagteam-daemon`, `tagteam-tui`, `tagteam`), adding `--features
+  tagteam/test-support` for `tagteam`. Never `cargo fmt --all`, a `--workspace` command or the
+  full suite: those are Task 13's, and another task may be mid-edit in a crate this one does not
+  touch.
 - Cargo takes one test-name filter before `--`; several go after `--`, where libtest takes them.
   Either way a filter applies to every target named, so one meant for one of several targets is
   a command of its own.
@@ -92,7 +93,7 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 6. **What changed while the browser was open:** the account an approval named, an account turned
    API key by a landed replacement, and a directory replaced or moved. Task 5,
    `a_confirmation_names_the_occupant_it_was_given_for`; Task 6,
-   `a_login_for_an_account_that_became_an_api_key_is_refused_under_its_lock`,
+   `a_login_onto_an_api_key_account_is_refused_under_its_lock`,
    `a_confirmed_occupant_that_changed_while_the_browser_was_open_is_refused`,
    `a_login_whose_directory_was_replaced_never_reads_it`.
 
@@ -108,8 +109,10 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   the command's own load printed (the config-mappings ruling).
 - **The program** is resolved at pre-flight with `find_on_path` on the engine's `PATH`, made
   absolute, and the launcher `exec`s that path.
-- **Launcher text (S§8):** `#!/bin/sh\nexec 'w0' 'w1' … "$1"\n`, every `'` in a word written
-  `'\''`; 0700, by `write_atomic_private`.
+- **Launcher text (S§8):** `#!/bin/sh\nexec 'w0' 'w1' … "$1"\n`, `w0` the program's OS bytes
+  (`OsStrExt::as_bytes`) and the others the configured words, every `'` in each written `'\''`;
+  built as bytes and written 0700 by `write_atomic_private` (`atomic.rs:188`, which takes
+  bytes).
 - **Random name (S§8):** 16 lowercase hex digits (`fastrand::u64`), at most 16 tries, then
   `EngineError::Io("no login directory name with new Keychain items in 16 tries")`.
 - **A login directory's lifecycle** has one shape for every path (Task 3). A `HeldDir` is a
@@ -186,21 +189,32 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   fingerprint-less is `login-failed`, since `no-live-login`'s text points at the live login.
 - **`add-token` accounts (S§8)** are treated as `add` treats a live login stored with another
   kind: the identity key must match, and a match is replaced in place with the login's kind. An
-  API-key account is refused first (`api-key-account`). No stored email: no `--email`.
+  API-key account is refused (`api-key-account`), whether ACCOUNT names it or the login's
+  identity finds it. No stored email: no `--email`.
 - **A cleanup that fails after a refusal** is `login-cleanup-failed`, its text carrying the refusal.
 - **Purge** refuses a running login with a kind of its own, `login-running`; a `--provider` purge
   leaves `login/` alone.
 - **Supersession for a new row (S§3.4)** is `LoginSource::supersede_new`, set by `login` only
-  (Answers, 3).
+  (Answers, 2).
 - **`NeedsRelogin`** is `error.rs:85-92` (S§1.2 cites `words.rs:840-853`, the TUI's "press A"
-  remedy, which is increment 2). It drops its `launch` field.
+  remedy, which is the TUI increment, S§7's third). It drops its `launch` field.
 - **Texts left alone:** `switch/mod.rs:269` and `daemon.rs:31` are neither relogin remedies nor
   S§3.9's onboarding texts.
+- **A session profile created while a login is open** (the controller's ruling, review round 4):
+  S§3.3 requires the name check when the login directory is set up. The reverse order needs a
+  profile first created (or re-spelled) during an open login whose eight-hex suffix
+  (`naming.rs:33`) equals that login's, a 1-in-2^32 collision, and closing it means changing the
+  session launch path, which is outside this spec. Cleanup still never deletes that profile's
+  item (`guarded_items`).
+- **Leaves inside `home`** (the controller's ruling, review round 4): `home` was created empty by
+  this login and is written only by the child; its files are read as session profiles' are
+  (`profile_identity`, `provider.rs:733-735`), and a leaf replaced by a link or a FIFO needs
+  same-user interference, SECURITY.md's out-of-scope case (`:131`).
 - **Build order is in `Depends on:`.** One checkout, so a task that builds a crate another task
-  edits depends on it. Tasks 2–10 each build the engine, so they form one chain. Task 11 builds
-  only `tagteam-provider`, `tagteam-cc` and `xtask`, which only Task 1 edits, and its commands are
-  scoped to `-p xtask`; Task 12 builds nothing. Both run beside the chain. Task 13 builds the
-  workspace's xtask and Task 14 everything, so each depends on every implementer task.
+  edits depends on it. Tasks 2–10 each build the engine, so they form one chain. Task 11 writes
+  documents and Task 12 runs a container from no checkout; neither builds anything, so both run
+  beside the chain, Task 12 best first, since its failure stops the line. Task 13 builds
+  everything, so it depends on every other task.
 
 ## File structure
 
@@ -225,7 +239,6 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 | `crates/tagteam/tests/common/mod.rs` | the fake `claude`'s `auth login` mode and login helpers |
 | `crates/tagteam-engine/tests/common/mod.rs` | `Fx::plant_login`, `Fx::login_ready`, `Fx::child_logs_in`, `owner`, `FakeFx::with_fake` |
 | tests: engine `login_browser.rs`, `login_dir.rs`, `login.rs` (new), `settings.rs`, `purge.rs`, `doctor.rs`; CLI `login_cli.rs` (new), `config_cli.rs`, `run_shell_cli.rs`, `app.rs` | |
-| `crates/xtask/src/compat/{checks/standalone.rs,checks/mod.rs,run.rs,login.rs}` | `auth-login-env`; `run_standalone`, a run with no store, vault, account or tagteam build; `compat login` via `tagteam login` |
 | core spec, `README.md`, `SECURITY.md`, `CHANGELOG.md` | S§6 |
 
 ## Order
@@ -233,19 +246,18 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 | Task | Depends on | Tier | Non-test lines |
 |---|---|---|---|
 | 1 Provider side | none | sp-standard | ~150 |
-| 2 The browser command | 1 | sp-mechanical | ~170 |
+| 2 The browser command | 1 | sp-mechanical | ~180 |
 | 3 A login directory, held, checked and cleaned up | 2 | sp-architect | ~260 |
-| 4 Setting up a login directory | 3 | sp-standard | ~175 |
+| 4 Setting up a login directory | 3 | sp-standard | ~180 |
 | 5 `start_login` | 4 | sp-standard | ~145 |
-| 6 `finish_login` | 5 | sp-architect | ~275 |
+| 6 `finish_login` | 5 | sp-architect | ~280 |
 | 7 The fake `claude` | 6 | sp-mechanical | 0 (test support) |
 | 8 The command | 7 | sp-standard | ~185 |
 | 9 Purge and doctor | 8 | sp-standard | ~170 |
 | 10 Texts | 9 | sp-mechanical | ~40 |
-| 11 Compat | 1 | sp-standard | ~225 |
-| 12 Records | none | sp-mechanical | docs |
-| 13 `auth-login-env` on macOS and Linux | 1–12 | controller, unsandboxed | 0 |
-| 14 Verification | 1–13 | controller, unsandboxed | 0 |
+| 11 Records | none | sp-mechanical | docs |
+| 12 Linux probe of `BROWSER` by hand | none | controller, unsandboxed | 0 |
+| 13 Verification | 1–12 | controller, unsandboxed | 0 |
 
 ## §4 coverage
 
@@ -253,7 +265,7 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 |---|---|
 | The fake `claude` | 7 `the_fake_claude_logs_in_where_claude_code_would` |
 | Command 1–5 | 8 `login_n_replaces_the_login_in_place_and_leaves_the_live_store_alone`, `the_child_runs_auth_login_for_the_stored_email_in_a_login_home`, `login_without_an_account_stores_whichever_account_the_browser_logs_in_as`, `login_refuses_flags_beside_an_account_and_an_api_key_account` (+ `run_shell_cli.rs` loop), `json_prints_one_object_and_the_child_s_output_goes_to_stderr`, `a_confirmation_at_the_prompt_is_for_the_account_it_named` |
-| Right account | 6 `a_login_for_another_account_stores_nothing_and_names_what_it_got`, `a_login_for_an_account_that_became_an_api_key_is_refused_under_its_lock` |
+| Right account | 6 `a_login_for_another_account_stores_nothing_and_names_what_it_got`, `a_login_onto_an_api_key_account_is_refused_under_its_lock` |
 | Failure | 6 `a_failed_login_changes_nothing_and_leaves_no_directory` |
 | Browser 1 / 2 / 3 / 4 | 8 `the_browser_entry_that_applies_reaches_the_child` / 4 `the_launcher_passes_each_word_unchanged_and_the_url_last` / 2 `a_bad_entry_refuses_only_the_login_it_applies_to` / 2 `a_position_key_never_applies`, `config_list_leaves_the_login_tables_out`, `the_login_tables_pass_the_unknown_key_check` |
 | Ownership | 6 `an_unverified_or_foreign_credential_is_never_stored` |
@@ -272,7 +284,7 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
 | Leftovers | 9 `leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor` |
 | Cancel | 8 `a_signal_during_the_child_cleans_up_and_exits_with_its_code`; 4 `a_cleanup_after_a_signal_still_runs` |
 | Texts | 10 `a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message` |
-| Compat, `auth-login-env` / end to end | 11 `a_recorded_authorize_url_passes_only_as_one_https_argument_back_to_localhost`, `standalone_checks_run_without_a_compat_store`, 13 (macOS and Linux runs) / 11 `compat_login_renews_an_account_the_store_already_holds` (a live renewal is Michael's) |
+| Compat, `auth-login-env` / end to end | increment 2 (S§7); S§1.3's Linux probe is Task 12, by hand |
 
 ### Task 1: Provider side
 
@@ -393,10 +405,10 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   // Settings: pub login: LoginSettings — the loaded provider's only; not a registry key.
 
   // login/browser.rs
-  /// The command a login runs (login spec §3.2): its entry, and its words with the program
-  /// absolute.
+  /// The command a login runs (login spec §3.2): its entry; the program, as `find_on_path`
+  /// found it, by its OS bytes (a `PATH` directory need not be UTF-8); and the words after it.
   #[derive(Debug, Clone, PartialEq, Eq)]
-  pub struct BrowserCommand { pub dotted: String, pub argv: Vec<String> }
+  pub struct BrowserCommand { pub dotted: String, pub program: PathBuf, pub args: Vec<String> }
   #[derive(Debug, Clone, PartialEq, Eq)]
   pub enum BrowserTarget { Account(AccountId), Email(String), Anyone }
   impl Engine {
@@ -415,8 +427,9 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   ASCII case; `Anyone`: none. No entry: `browser`. Neither: `Ok(None)`.
 - Refusals, each `EngineError::InvalidInput` naming the file (`config_path`) and the entry, each
   ending ", so this login was not started": an applying entry that is malformed (its `why`); two
-  applying entries whose words differ (naming both); a program `find_on_path(argv[0],
-  env.var("PATH"))` does not find ("runs `{program}`, which is not on PATH").
+  applying entries whose words differ (naming both); a first word `find_on_path(word,
+  env.var("PATH"))` does not find ("runs `{word}`, which is not on PATH"). The path it finds is
+  `program`, never converted to a string.
 
 - [ ] **Step 1: Write the failing tests.**
   - `tests/settings.rs`: `login_browser_entries_are_read_as_written` (a `browser`, an alias and an
@@ -430,9 +443,13 @@ non-secret Keychain item names of a config home, so the engine stays provider-ne
   - `tests/login_browser.rs` (`Fx::with(Platform::MacOs, |e| PATH = "/bin")`, three accounts,
     `set_alias(a, "work")`, the file at `settings::config_path(&fx.env)`):
     - `the_entry_for_the_account_applies_by_alias_or_email`: `browser = ["sh", "default"]`,
-      `browsers."work" = ["/bin/sh", "w"]`, `browsers."b@x.co" = ["/bin/sh", "e"]`. Account a gives
-      `argv == ["/bin/sh","w"]`, b `["/bin/sh","e"]`, c `["/bin/sh","default"]` (resolved on PATH),
-      `Email("B@X.CO")` gives b's, `Anyone` the default; no file gives `None`.
+      `browsers."work" = ["/bin/sh", "w"]`, `browsers."b@x.co" = ["/bin/sh", "e"]`. Each gives
+      `program == "/bin/sh"` (c's resolved on PATH) and `args` `["w"]` for a, `["e"]` for b and
+      `["default"]` for c; `Email("B@X.CO")` gives b's, `Anyone` the default; no file gives
+      `None`.
+    - `a_program_under_a_path_that_is_not_utf8_keeps_its_bytes` (`#[cfg(target_os =
+      "linux")]`): `PATH` a directory named `d` + byte `0xff` holding an executable `br`, and
+      `browsers."work" = ["br"]`: `program` is exactly that path, byte for byte.
     - `a_position_key_never_applies`: `browsers."1" = […]` with no `browser`: account 1 gives `None`.
     - `a_bad_entry_refuses_only_the_login_it_applies_to`: a malformed `work` entry refuses a
       (`invalid-input`, text holds `provider.claude-code.login.browsers."work"` and the file's
@@ -678,11 +695,12 @@ first, then `record`, `lock` and the directory.
     `Fx::with(Platform::Linux, ..)` whose `xdg_data_home` is under a directory named `cafe` +
     U+0301 (decomposed): `set_up_login_dir` is kind `invalid-input`, `login_root` holds no entry,
     and no directory exists at the NFC spelling.
-  - `the_launcher_passes_each_word_unchanged_and_the_url_last`: `BrowserCommand { argv:
-    [recorder, "a b", "it's", "\"q\"", "$HOME", "*"] }`, where `recorder` writes `"$@"`
+  - `the_launcher_passes_each_word_unchanged_and_the_url_last`: `BrowserCommand { program:
+    recorder, args: ["a b", "it's", "\"q\"", "$HOME", "*"] }`, where `recorder` writes `"$@"`
     NUL-separated to a file. `/bin/sh <open-url> 'https://x/y?a=1&b=2'` records exactly
     `["a b","it's","\"q\"","$HOME","*","https://x/y?a=1&b=2"]`; the mode is 0700; the text starts
-    `#!/bin/sh\nexec '`.
+    `#!/bin/sh\nexec '`. On Linux (`#[cfg(target_os = "linux")]` case), the same with the
+    recorder in a directory named `r` + byte `0xff` (and `'`): it runs, and records the same.
   - `a_name_whose_items_are_taken_is_never_used` (`#[cfg(feature = "test-hooks")]`), names queued
     `["0000000000000001", "0000000000000002"]` in each case, with the first name's items computed
     beforehand:
@@ -937,8 +955,9 @@ first, then `record`, `lock` and the directory.
   `lock_prepared`, on rows read again then (reconciling a pending replacement under the lock may
   have changed them). It refuses, writing nothing:
   - with `expected.account`: `prep.id` another account, or no row, is `NoSuchAccount(position)`
-    (`prepare` finds the row by the login's identity key, which no replacement changes); a
-    `managed_key_axis` kind is `ApiKeyLogin`;
+    (`prepare` finds the row by the login's identity key, which no replacement changes);
+  - the row the login would replace (`prep.existing`, read again), with or without ACCOUNT: a
+    `managed_key_axis` kind is `ApiKeyLogin` (S§3.1 refuses an API-key account);
   - `check_identity_conflict` on the row, as `add` runs it again (`lifecycle.rs:885-889`);
   - the account `prep.occupant` would remove, when there is one, other than
     `expected.occupant`, is `NeedsConfirmation` naming it (no occupant, as when the login
@@ -995,8 +1014,11 @@ first, then `record`, `lock` and the directory.
     `c@x.co`: `login-mismatch`; a removed (`fx.engine.remove`) between `start_login` and
     `finish_login`, the child as `a@x.co`: `no-such-account`, and no new account. Rows and
     vaults as they were before `finish_login`; no entries under `login_root`.
-  - `a_login_for_an_account_that_became_an_api_key_is_refused_under_its_lock`, the child as
-    `a@x.co`, and between `start_login` and `finish_login`, with `key` the vault bytes `add_token`
+  - `a_login_onto_an_api_key_account_is_refused_under_its_lock`. Without ACCOUNT: an account
+    `add_token` stored for `API_KEY` with email `k@x.co` (identity key `k@x.co` and no
+    organisation), and the child as `k@x.co` with no organisation, under bare `login` and under
+    `--email k@x.co`: `api-key-account`, and that account's vault bytes unchanged. With ACCOUNT,
+    the child as `a@x.co`, and between `start_login` and `finish_login`, with `key` the vault bytes `add_token`
     stores for `API_KEY` (`common/mod.rs:137`), either `fx.replace_login(&a, key, "api_key")` (a
     finished replacement, `:779`) or `fx.begin_replacement_with(&a, key,
     &Fx::oauth_account("a@x.co"), "api_key", false)` (a landed replacement that only the lock's
@@ -1370,109 +1392,18 @@ first, then `record`, `lock` and the directory.
   --test freshen --test doctor --lib`; `cargo test -p tagteam --locked --features test-support
   --test cli --test tui_cli --test app` (unsandboxed); `cargo test -p tagteam --locked
   --features test-support --lib render`.
-- [ ] **Step 3: Change the texts.** Then this finds nothing outside tests:
+- [ ] **Step 3: Change the texts.** Then this prints nothing. The one line it drops is
+  `LoginUnsupported`'s text (Task 5), whose "then run `tagteam add`" is meant: a provider with
+  no login has only `add`.
   ```sh
   rg -n 'then run `tagteam add|tagteam add` again|again with `tagteam add|then `tagteam add|add --position' \
-    crates/tagteam-engine/src crates/tagteam-cc/src crates/tagteam/src
+    crates/tagteam-engine/src crates/tagteam-cc/src crates/tagteam/src \
+    | rg -v 'has no login tagteam can run'
   ```
 - [ ] **Step 4: Run Step 2's commands; expect PASS.**
 - [ ] **Step 5: Commit**: "Point every new-login remedy at tagteam login".
 
-### Task 11: Compat
-
-**Depends on:** Task 1.
-
-**Files:**
-- Modify: `crates/xtask/src/compat/checks/standalone.rs`; `checks/mod.rs` (a `CHECKS` entry after
-  `locked-file-probe` `:59-66`: `auth-login-env`, `Phase::Standalone`, `macos_only: false`).
-- Modify: `crates/xtask/src/compat/run.rs`: the `match setup(..)` block of `run` (`:208-240`)
-  moves into `run_selected`, which chooses between `run_standalone` and `setup`, `run_checks`
-  and teardown by `needs_store`; `run` reads `RunEnv::from_process()` once and calls it. `setup`
-  (`:438`) takes `&RunEnv` for the `HOME`, state directory and `PATH` it reads from the process
-  today (`:444-445`, `:455`); `prepare` (`:479`) and `teardown` (`:695`) are unchanged.
-- Modify: `crates/xtask/src/compat/login.rs`: `log_in` (`:194-207`) runs `tagteam login
-  compat-oauth` when `ctx.list()` holds that alias, else `tagteam login --alias compat-oauth`,
-  through `.attached`; a failure is "tagteam login failed; …"; the prompt names the browser;
-  `kept` (`:128-143`) no longer says the scratch home may hold an uncaptured login.
-- Test: the unit tests of those files (`login.rs`'s fakes `:278-321` and tests `:374-447`).
-
-**Interfaces:**
-- Produces:
-  ```rust
-  /// S§4: `claude auth login` in a scratch home runs `BROWSER` with the authorize URL alone.
-  pub fn auth_login_env(ctx: &mut Ctx) -> Result<Outcome, HarnessError>;
-  /// The URL the recorder got, when it got exactly one argument (NUL-separated), an `https` URL
-  /// whose `redirect_uri` (percent-decoded) is `http://localhost:<port>/…`; else why not.
-  fn recorded_login_url(recorded: &[u8]) -> Result<(), String>;
-  // run.rs
-  /// What a run reads from the process: `HOME`, the compat state directory (`layout::state_dir`),
-  /// `PATH`, and whether this is macOS.
-  struct RunEnv { home: PathBuf, state: PathBuf, path: OsString, macos: bool }
-  impl RunEnv { fn from_process() -> Result<RunEnv, HarnessError>; }
-  /// The selected checks, as `run` runs them: `run_standalone` when `needs_store` is false, else
-  /// `setup`, `run_checks` and teardown. Returns the scratch directory a store run kept.
-  fn run_selected(args: &CompatArgs, env: &RunEnv, workspace: &Path, reports: &Path,
-      selected: &[usize], report: &mut Report) -> Option<PathBuf>;
-  /// False when every selected check is `Phase::Standalone`.
-  fn needs_store(selected: &[usize]) -> bool;
-  /// A run of standalone checks alone (S§4: `auth-login-env` needs no account): the guard's
-  /// roots over a new scratch directory, `claude --version` noted, the checks, then, unless
-  /// `keep`, every home under `homes/` forgotten (`Ctx::forget`, `ctx.rs:248`: its items on
-  /// macOS and its `.credentials.json`), as teardown does (`run.rs:741-747`), and the scratch
-  /// directory removed. With `keep`, or once a forget fails, the scratch directory stays and
-  /// the report carries `kept_note(scratch, true, &scratch_items(ctx))`. No compat store,
-  /// redactor, vault, account, settle gate, tagteam build or teardown; `Ctx::tagteam` is never
-  /// run.
-  fn run_standalone(home: PathBuf, state: PathBuf, path: &OsStr, claude: PathBuf, macos: bool,
-      selected: &[usize], keep: bool, report: &mut Report) -> Result<(), HarnessError>;
-  ```
-- The check:
-  1. `ctx.new_home("auth-login")`;
-  2. a recorder `<scratch>/bin/browser` writing `"$@"` NUL-separated, by rename;
-  3. before: a `snapshot` of `ctx.live()` and, on macOS, the `exists` of both homes' OAuth
-     items (`ctx.item`);
-  4. `ctx.claude(&home, &["auth","login","--claudeai"]).var("BROWSER", recorder).pty(&ctx.roots)`;
-  5. `wait_until(30 s)` for the recorder's file, then `finish(Duration::ZERO)`;
-  6. it passes when `recorded_login_url` is `Ok`, the live home's snapshot has no `changes`, both
-     items read as before (the probe home's absent), and on Linux the probe home has no
-     `.credentials.json`.
-  The URL is never put in the report: only "one argument", "https" and "redirect to localhost".
-
-- [ ] **Step 1: Write the failing tests.**
-  - `a_recorded_authorize_url_passes_only_as_one_https_argument_back_to_localhost`: `Ok` for
-    `https://claude.ai/oauth/authorize?…&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&…`
-    followed by `\0`; `Err` for two arguments, `http://`, a `redirect_uri` on `example.com`, and
-    none.
-  - `every_check_is_listed_once_in_phase_order`: `auth-login-env` second.
-  - `run.rs`: `standalone_checks_run_without_a_compat_store` (under `sys::serial()`, unsandboxed:
-    it opens a pty), through `run_selected`, the dispatch `run` uses. A `RunEnv` with an empty
-    state directory, a temporary home, `macos: false`, and a `PATH` holding only a fake `claude`
-    whose `--version` prints a version line and whose `auth login` runs `"$BROWSER"` with an
-    authorize URL redirecting to `localhost`, then sleeps. With `auth-login-env` selected the
-    report passes it, the state directory stays empty, and the scratch directory is gone. With a
-    fake that hands `BROWSER` an `http://example.com/` URL the check fails, and with one that
-    writes the probe home's `.credentials.json` too. With a profile check selected as well, the
-    report's failure is "no compat store in {state}" and no check ran (a `run_selected` that
-    always took the store path fails the first case; one that never did fails this one).
-  - `login.rs`. The fakes change:
-    - fake `tagteam login` writes `bin/ready`, waits for `bin/go` (5 s at most), records its
-      arguments in `bin/argv`, and stores vault entry `1`;
-    - fake `list` prints each compat account whose vault entry exists;
-    - the bare-`claude` path goes.
-    `a_login_s_scratch_directory_goes_only_once_the_login_is_captured` keeps its three cases:
-    "tagteam login failed" and the kept directory; SIGINT once `bin/ready` exists, with exit 130;
-    and a captured login, after which the directory is gone and `bin/argv` is `login --alias
-    compat-oauth`. The `live/.credentials.json` assertions go, in that test and in
-    `a_login_the_vault_does_not_hold_keeps_its_scratch_directory`: no login lands in `live/`
-    now. New: `compat_login_renews_an_account_the_store_already_holds`: with vault entry `1`
-    present before the run, `bin/argv` is `login compat-oauth`.
-- [ ] **Step 2: Run them; expect failures.** `cargo test -p xtask --locked` (unsandboxed).
-- [ ] **Step 3: Implement** the Interfaces.
-- [ ] **Step 4: Run `cargo test -p xtask --locked` (unsandboxed); expect PASS.**
-- [ ] **Step 5: Commit**: "Check claude auth login's BROWSER handling, and log the compat account
-  in with tagteam login".
-
-### Task 12: Records
+### Task 11: Records
 
 **Depends on:** none.
 
@@ -1503,77 +1434,106 @@ first, then `record`, `lock` and the directory.
 - Modify: `SECURITY.md` "What tagteam stores and protects" (`:34`): S§5's six points.
 - Modify: `CHANGELOG.md` `## [Unreleased]`. Added: `tagteam login`, `[provider.<id>.login]`, the
   error kinds, the `login` event kind, doctor's two checks, a full purge's login directories and
-  `logins`, the compat check `auth-login-env`. Changed: every new-login remedy names `tagteam
-  login N`; "No accounts yet"; `cargo xtask compat login` uses `tagteam login`; a compat run of
-  standalone checks needs no store.
+  `logins`. Changed: every new-login remedy names `tagteam login N`; "No accounts yet".
 
 - [ ] **Step 1: Write the documents.**
-- [ ] **Step 2: Check** that no README or SECURITY sentence promises more than Tasks 1–11 build,
+- [ ] **Step 2: Check** that no README or SECURITY sentence promises more than Tasks 1–10 build,
   and that no core-spec passage listing `add`, `add-token` and `import` as the explicit
   replacements is left unamended (`rg -n 'add-token. and .import' docs/superpowers/specs/2026-09-26-tagteam-core-cli-design.md`).
 - [ ] **Step 3: Commit**: "Record tagteam login in the core spec, README, SECURITY and CHANGELOG".
 
-### Task 13: `auth-login-env` on macOS, then the Linux check of `BROWSER` (controller, unsandboxed)
+### Task 12: Linux probe of `BROWSER` by hand (controller, unsandboxed, no code)
 
-**Depends on:** Tasks 1–12.
+**Depends on:** none. Run it first: if Linux ignores `BROWSER`, the line stops (S§1.3).
 
-S§4 runs `auth-login-env` on macOS, and once on Linux before increment 1 merges (S§1.3). On macOS
-it uses the real `claude` and the login keychain, as every compat check does, naming only the
-probe home's hash-suffixed item (Global Constraints). Linux needs the network to install Claude
-Code; if Docker cannot connect, suspect the outbound firewall first.
+S§1.3 repeats the probe of 2026-11-28 on Linux, in the Docker setup CONTRIBUTING describes
+(`CONTRIBUTING.md:83-97`: `rust:1.100.1`, `--init`, a non-root user with a passwd entry, `HOME`
+outside `/tmp`). Nothing of the checkout is mounted or built. Everything is made new inside a
+`--rm` container, and the verdict is the container's exit status, so nothing can pass on an
+earlier run's output. The URL is never printed: only "one argument", "https" and "redirect to
+localhost", and on a failure which check failed. The child's output, which holds the URL with
+its `state` and `code_challenge`, stays in the container and goes with it. Installing Claude
+Code needs the network; if Docker cannot connect, suspect the outbound firewall first.
 
-- [ ] **Step 1, macOS:** with the real `claude` on `PATH`, `rm -rf target/compat && cargo xtask
-  compat --only auth-login-env; echo "exit $?"`. Expected: `exit 0` and the check passed in
-  `target/compat/report.md`.
-- [ ] **Step 2, Linux:** from the checkout. The old report is removed first, every step fails
-  the run, and the run's status is the compat command's, after its report is shown (each
-  `INNER`/`OUTER` terminator starts its line when pasted):
+- [ ] **Step 1:** run this as a Bash call of its own, `docker` first and alone (CLAUDE.md's
+  excluded commands); the call's exit status is the verdict. Each `INNER`, `REC` and `OUTER`
+  terminator starts its line when pasted:
   ```sh
-  docker run --rm -i --init -v "$PWD":/src:ro \
-    -v tagteam-target:/target -v tagteam-registry:/usr/local/cargo/registry \
-    -e CARGO_TARGET_DIR=/target -e RUSTUP_TOOLCHAIN=1.100.1 -w /src rust:1.100.1 bash -s <<'OUTER'
+  docker run --rm -i --init rust:1.100.1 bash -s <<'OUTER'
   set -euo pipefail
-  rm -rf /target/compat
   useradd -m -u 1000 tester
-  chown -R tester /target /usr/local/cargo
   setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/home/tester USER=tester bash -s <<'INNER'
   set -euo pipefail
   curl -fsSL https://claude.ai/install.sh | bash
   export PATH="$HOME/.local/bin:$PATH"
   claude --version
-  status=0
-  cargo xtask compat --only auth-login-env || status=$?
-  cat /target/compat/report.md
-  exit "$status"
+  probe=$(mktemp -d "$HOME/probe.XXXXXX")
+  mkdir -m 700 "$probe/home"
+  cat > "$probe/browser" <<'REC'
+  #!/bin/sh
+  printf '%s\0' "$@" > "$0.tmp" && mv "$0.tmp" "$0.args"
+  REC
+  chmod 700 "$probe/browser"
+  sleep infinity | CLAUDE_CONFIG_DIR="$probe/home" BROWSER="$probe/browser" \
+    script -qfec 'claude auth login --claudeai' /dev/null > "$probe/out" 2>&1 &
+  child=$!
+  for _ in $(seq 60); do
+    [ -e "$probe/browser.args" ] && break
+    kill -0 "$child" 2>/dev/null || break
+    sleep 1
+  done
+  running=no; kill -0 "$child" 2>/dev/null && running=yes
+  kill "$child" 2>/dev/null || true
+  pkill -u tester -f 'claude auth login' || true
+  fail() { echo "probe: FAIL: $1 (claude still running at the deadline: $running)"; exit 1; }
+  [ -e "$probe/browser.args" ] || fail "the recorder got nothing within 60 s"
+  n=$(tr -cd '\0' < "$probe/browser.args" | wc -c)
+  [ "$n" -eq 1 ] || fail "the recorder got $n arguments, not one"
+  url=$(tr -d '\0' < "$probe/browser.args")
+  case "$url" in https://*) echo "probe: one argument, https" ;; *) fail "not an https URL" ;; esac
+  ru=$(printf '%s' "$url" | sed -n 's/.*[?&]redirect_uri=\([^&]*\).*/\1/p')
+  ru=$(printf '%b' "$(printf '%s' "$ru" | sed 's/%/\\x/g')")
+  case "$ru" in
+    http://localhost:*/*|http://localhost/*) echo "probe: redirect to localhost" ;;
+    *) fail "redirect_uri is not on localhost" ;;
+  esac
+  echo "probe: PASS"
   INNER
   OUTER
-  echo "exit $?"
   ```
-- [ ] **Step 3:** Expected: `exit 0` on both, and `auth-login-env` passed in each report. If on
-  Linux the recorder got nothing before the deadline (Linux ignores `BROWSER`), **stop the line
-  and report it to Michael** with the report's text (S§1.3); do not finish the branch. Record
-  both outcomes and the Claude Code versions in the PR body.
+- [ ] **Step 2:** Expected: exit status 0, the last line `probe: PASS`, after `claude --version`'s
+  line. Any other status fails the task, whatever was printed before. If the recorder got nothing
+  while `claude` was still running (Linux ignores `BROWSER`), **stop the line and report it to
+  Michael** with the output (S§1.3); do not finish the branch. Record the outcome and the Claude
+  Code version in the PR body.
 
-### Task 14: Verification (controller, unsandboxed)
+### Task 13: Verification (controller, unsandboxed)
 
-**Depends on:** Tasks 1–13.
+**Depends on:** Tasks 1–12.
 
-- [ ] **Step 1:** The six commands of CONTRIBUTING.md lines 36–41, unsandboxed (pty, socket and
-  signal tests). Expected: no formatting diff, no clippy warning, every test passing; report
-  passed/total.
+- [ ] **Step 1:** The six commands of CONTRIBUTING.md lines 36–41, `cargo fmt --all --check`
+  among them, unsandboxed (pty, socket and signal tests). Expected: no formatting diff, no
+  clippy warning, every test passing; report passed/total.
 - [ ] **Step 2:** `git diff --stat main -- Cargo.lock` is empty.
 - [ ] **Step 3:** Walk the §4 coverage table against the tests as committed, and S§3.1–§3.9 rule
   by rule against the diff; list any gap in the PR body.
 
 ## Answers to the planning questions
 
-1. **A store-less compat run for standalone checks** (Task 11) is how `auth-login-env` runs on
-   Linux. It is test tooling and changes no check that needs the account.
-2. **Purge's refusal while a `login` runs** has its own kind, `login-running`.
-3. **Supersession for a new row stays with `login`.** `add-token --email` for an unmanaged live
+1. **Purge's refusal while a `login` runs** has its own kind, `login-running`.
+2. **Supersession for a new row stays with `login`.** `add-token --email` for an unmanaged live
    identity has the same gap; it is outside this spec and goes into the PR as a proposed
    follow-up.
-4. **Size.** This increment plans at about 1,800 lines of non-test code against S§7's 750
-   (about 1,500 before fix round 1, 1,700 before round 2).
-   Michael decides whether the estimate is raised or the increment is split, before execution
-   starts.
+3. **Size.** This increment plans at about 1,600 lines of non-test code, S§7's estimate since
+   the compat work became increment 2 (amended 2026-11-28, Michael's to overturn).
+
+## Carried to increment 2's plan
+
+From the round 4 review of this plan, not verified here:
+- A store-less run of standalone checks, and teardown, must forget a scratch home's items only
+  once both its OAuth and managed-key items were confirmed absent before `claude` ran: a scratch
+  spelling can share its eight-hex suffix with an existing home, whose items `Ctx::forget` would
+  delete. Test that a pre-existing item survives a refused probe.
+- The `compat login` test fakes must keep account rows apart from vault files, so that
+  `a_login_the_vault_does_not_hold_keeps_its_scratch_directory` (`vault: false`) still lists both
+  aliases with no vault entry and fails if the final vault check is removed.
