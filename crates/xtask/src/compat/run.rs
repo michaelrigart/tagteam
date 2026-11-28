@@ -862,7 +862,7 @@ mod tests {
         let credentials = ctx.paths(&ctx.live()).credentials_file;
         let held = fs::read(&credentials).unwrap();
         let mut report = Report::default();
-        let refused = teardown(&mut ctx, false, &mut report).unwrap_err().0;
+        let refused = teardown(&mut ctx, true, &mut report).unwrap_err().0;
         assert!(
             refused.contains("the vault does not hold the default home's generation"),
             "{refused}"
