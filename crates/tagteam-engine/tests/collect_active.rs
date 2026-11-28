@@ -4,6 +4,7 @@
 mod common;
 
 use std::fs;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
@@ -14,7 +15,10 @@ use serde_json::{Value, json};
 use tagteam_cc::ItemKind;
 use tagteam_engine::collect::{CollectMode, Collected};
 use tagteam_engine::vault::SERVICE;
-use tagteam_provider::{Clock, Method, MutationGuard, Provider};
+use tagteam_provider::{
+    Cancel, Clock, Http, HttpError, HttpRequest, HttpResponse, Method, MutationGuard, Provider,
+    ScriptedHttp,
+};
 
 /// The live access token as §7.2 counts it expired. Only `expiresAt` changes, so the live
 /// generation is still the vault's.
@@ -452,6 +456,67 @@ fn the_first_refusal_of_a_live_setup_token_is_a_401_and_never_refreshed() {
     );
 }
 
+/// Answers from `inner`, and sets `cancel` to SIGINT as the usage endpoint's 401 goes back, as a
+/// signal arriving while the response is read would.
+struct SignalsOnRefusal {
+    inner: Arc<ScriptedHttp>,
+    cancel: Cancel,
+}
+
+impl Http for SignalsOnRefusal {
+    fn send(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        let reply = self.inner.send(req);
+        let refused = matches!(&reply, Ok(r) if r.status == 401);
+        if refused && req.method == Method::Get && req.url == Fx::endpoints().usage {
+            self.cancel.request(libc::SIGINT);
+        }
+        reply
+    }
+}
+
+#[test]
+fn a_signal_as_the_live_token_is_refused_starts_no_refresh_and_records_no_failure() {
+    // §14.1: a setup token never refreshes, so without the cancellation point at the entry of
+    // the active refresh the refusal would be recorded as an `http-401` failure, with a backoff,
+    // for a signal that arrived while the response was being read.
+    let fx = Fx::new();
+    let s = live_setup_token(&fx);
+    fx.script_usage(401, refused());
+    let engine = fx.engine_with_http(Arc::new(SignalsOnRefusal {
+        inner: fx.http.clone(),
+        cancel: fx.env.cancel.clone(),
+    }));
+
+    let result = engine.collect_usage(CollectMode::OnDemand {
+        accounts: vec![s.clone()],
+    });
+
+    assert!(
+        matches!(
+            result,
+            Err(tagteam_engine::EngineError::Interrupted(libc::SIGINT))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(methods(&fx), [Method::Get], "the usage request only");
+    assert_eq!(
+        usage_requests(&fx),
+        1,
+        "the request was sent: the slot stays"
+    );
+    let live = fx.live_credential().unwrap().to_string().into_bytes();
+    let state = fx.usage_state(&s).unwrap();
+    assert_eq!(
+        state.rejected_fp.as_deref(),
+        Some(access_fp(&fx, &live).as_str()),
+        "the refused token is remembered"
+    );
+    assert_eq!(state.last_error, None, "no http-401 failure");
+    assert_eq!(state.backoff_until, None);
+    assert_eq!(state.consecutive_failures, 0);
+    assert_eq!(token_requests(&fx), 0);
+}
+
 #[test]
 fn an_unresolved_switch_journal_stops_the_active_collection_before_any_request() {
     // A switch from b to a died after writing a's credential (step 7) but before a's identity
@@ -838,49 +903,6 @@ mod hooks {
         assert_eq!(methods(&fx), [Method::Post], "no usage request");
         assert_eq!(fx.usage_state(&a), None);
         assert_eq!(usage_requests(&fx), 0);
-    }
-
-    #[test]
-    fn a_signal_before_active_token_refresh_records_nothing_for_an_expired_live_token() {
-        // §14.1: no §7.5 starts once the token is set. A live setup token cannot refresh, so
-        // without the cancellation point at §7.5's entry its expired token would be recorded as
-        // a `token-expired` failure, backing the account off for a fetch that never happened.
-        let fx = Fx::new();
-        let s = live_setup_token(&fx);
-        let mut live = fx.live_credential().unwrap();
-        live["claudeAiOauth"]["expiresAt"] = json!(fx.clock.now_ms());
-        fx.set_live_credential(live.to_string().as_bytes());
-        signal_at(&fx.engine, "usage-live-identity-read");
-
-        assert_interrupted(&fx.engine, &s);
-
-        assert_eq!(fx.usage_state(&s), None, "nothing is recorded");
-        assert!(fx.http.requests().is_empty());
-        assert_eq!(usage_requests(&fx), 0, "the slot went back");
-    }
-
-    #[test]
-    fn a_signal_before_active_token_refresh_asks_the_oracle_nothing() {
-        // §14.1: the live token was refused (`rejected_fp`) but is still valid locally, so §7.5
-        // asks the profile oracle about it before taking any lock (§7.6). Once the token is set
-        // that request must not leave.
-        let fx = Fx::new();
-        let a = fx.add("a@x.co", "rt-a");
-        refuse(&fx, &a, "rt-a");
-        let engine = fx.engine_with_oracle(Arc::new(tagteam_engine::oracle::HttpOracle::new(
-            fx.http.clone(),
-            fx.clock.clone(),
-        )));
-        signal_at(&engine, "usage-live-identity-read");
-
-        assert_interrupted(&engine, &a);
-
-        assert!(
-            fx.http.requests().is_empty(),
-            "no profile, token or usage request"
-        );
-        assert_eq!(fx.usage_state(&a).and_then(|s| s.last_error), None);
-        assert_eq!(usage_requests(&fx), 0, "the slot went back");
     }
 }
 
