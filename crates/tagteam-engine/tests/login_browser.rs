@@ -85,15 +85,15 @@ browser = ["sh", "default"]
 #[test]
 fn a_relative_program_is_made_absolute() {
     let t = on_path("/bin");
-    let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
-    let program = dir.path().join("br");
+    let dir = tempfile::tempdir().unwrap();
+    let program = fs::canonicalize(dir.path()).unwrap().join("br");
     executable(&program);
-    let relative = program
-        .strip_prefix(std::env::current_dir().unwrap())
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let cwd = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+    let up = "../".repeat(cwd.components().count() - 1);
+    let relative = format!(
+        "{up}{}",
+        program.strip_prefix("/").unwrap().to_str().unwrap()
+    );
     write_config(
         &t.fx,
         &format!("[provider.claude-code.login.browsers]\n\"work\" = [{relative:?}]\n"),
