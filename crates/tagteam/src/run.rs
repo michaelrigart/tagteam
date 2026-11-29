@@ -100,7 +100,7 @@ pub(crate) fn run_session(
     let pid = child.id();
     // The first look forwards anything, SIGINT included: what arrived while `claude` was being
     // spawned, the terminal could not deliver to it.
-    forward(pid, cancel.take(), true, &mut kill_child);
+    first_look(pid, cancel);
     let mut seen = LaunchPoll::default();
     // Token report spec §6.1: the child's exit, stamped as soon as the wait returns, bounds its
     // sighting: a check after it confirms nothing.
@@ -461,6 +461,12 @@ fn forward(
     let signal = signal.filter(|&s| forwarded(s, first))?;
     send(pid, signal);
     Some(signal)
+}
+
+/// The first look after the spawn: forwards what the token recorded meanwhile to the child
+/// `pid`, SIGINT included (`forwarded`). Returns the signal it forwarded.
+pub(crate) fn first_look(pid: u32, cancel: &Cancel) -> Option<i32> {
+    forward(pid, cancel.take(), true, &mut kill_child)
 }
 
 /// Sends `signal` to the child `pid`, with a warning when it cannot.

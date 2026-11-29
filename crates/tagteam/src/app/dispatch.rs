@@ -29,6 +29,13 @@ impl App<'_, '_> {
                 alias,
                 yes,
             } => self.add_token(token, position, email, alias, yes)?,
+            Command::Login {
+                account,
+                email,
+                alias,
+                position,
+                yes,
+            } => self.login(account, email, alias, position, yes)?,
             Command::Remove { account } => self.remove(&account)?,
             Command::Disable { account } => {
                 let row = self.resolve(&account)?;

@@ -103,7 +103,7 @@ impl App<'_, '_> {
     }
 
     /// Prints the warnings of a read `run` did not make (§6.4), less those `run` printed.
-    fn read_warnings(&mut self, warnings: &[String]) {
+    pub(in crate::app) fn read_warnings(&mut self, warnings: &[String]) {
         for w in warnings
             .iter()
             .filter(|w| !self.settings_warnings.contains(w))

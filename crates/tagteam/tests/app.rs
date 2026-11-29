@@ -140,7 +140,7 @@ impl H {
 
     /// Runs `tagteam <args>` in-process, its output not a terminal and no colour variable set,
     /// whatever the test process's own environment holds.
-    fn run(&self, args: &[&str], prompter: &mut Scripted) -> (i32, String, String) {
+    fn run(&self, args: &[&str], prompter: &mut dyn Prompter) -> (i32, String, String) {
         self.run_in(args, prompter, |_| {})
     }
 
@@ -148,7 +148,7 @@ impl H {
     fn run_with_cancel(
         &self,
         args: &[&str],
-        prompter: &mut Scripted,
+        prompter: &mut dyn Prompter,
         cancel: &Cancel,
     ) -> (i32, String, String) {
         self.run_in(args, prompter, |ctx| ctx.env.cancel = cancel.clone())
@@ -158,7 +158,7 @@ impl H {
     fn run_in(
         &self,
         args: &[&str],
-        prompter: &mut Scripted,
+        prompter: &mut dyn Prompter,
         adjust: impl FnOnce(&mut Context),
     ) -> (i32, String, String) {
         let argv = std::iter::once("tagteam").chain(args.iter().copied());
@@ -2001,4 +2001,79 @@ fn an_account_removed_elsewhere_is_not_found_rather_than_redirected() {
     assert_eq!(code, 1);
     assert_eq!(err, "tagteam: no account matches \"1\"\n");
     assert_eq!(snapshot(&h), before);
+}
+
+/// A person at a terminal who answers every confirmation `yes`, after swapping accounts 1 and 2
+/// first when `swap` is set, as another command could while the question is up.
+struct Swapping<'a> {
+    h: &'a H,
+    swap: bool,
+    yes: bool,
+    asked: Vec<String>,
+}
+
+impl Prompter for Swapping<'_> {
+    fn interactive(&self) -> bool {
+        true
+    }
+    fn confirm(&mut self, q: &str, _default_yes: bool) -> bool {
+        self.asked.push(q.to_owned());
+        if self.swap {
+            self.h.ok(&["move", "1", "2"]);
+        }
+        self.yes
+    }
+    fn choose(&mut self, q: &str, _o: &[String]) -> Option<usize> {
+        panic!("unexpected choice: {q}");
+    }
+    fn secret(&mut self, q: &str) -> Option<String> {
+        panic!("unexpected secret: {q}");
+    }
+}
+
+#[test]
+fn a_confirmation_at_the_prompt_is_for_the_account_it_named() {
+    let h = H::new();
+    h.login("a@x.co", "rt-a");
+    h.ok(&["add"]);
+    h.login("b@x.co", "rt-b");
+    h.ok(&["add"]);
+    let logins = h.env.data_dir().join("login");
+
+    let mut person = Swapping {
+        h: &h,
+        swap: true,
+        yes: true,
+        asked: Vec::new(),
+    };
+    let (code, out, err) = h.run(&["login", "--position", "1"], &mut person);
+    assert_eq!(person.asked, ["Position 1 holds a@x.co. Replace it?"]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (
+            1,
+            "",
+            "tagteam: position 1 holds b@x.co; confirm to replace it, or pass --yes\n"
+        ),
+        "the yes was for a, who is no longer at 1"
+    );
+    let listed = h.ok(&["list", "--json"]);
+    assert!(
+        listed.contains("a@x.co") && listed.contains("b@x.co"),
+        "{listed}"
+    );
+    assert!(!logins.exists() || std::fs::read_dir(&logins).unwrap().next().is_none());
+
+    let mut person = Swapping {
+        h: &h,
+        swap: false,
+        yes: false,
+        asked: Vec::new(),
+    };
+    let (code, out, err) = h.run(&["login", "--position", "1"], &mut person);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "tagteam: cancelled\n")
+    );
+    assert!(!logins.exists() || std::fs::read_dir(&logins).unwrap().next().is_none());
 }

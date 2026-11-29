@@ -2,6 +2,7 @@ mod accounts;
 mod config;
 mod daemon;
 mod launch;
+mod login;
 mod mappings;
 mod tokens;
 mod transfer;
