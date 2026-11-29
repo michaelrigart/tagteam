@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use common::pty::{Finished, Pty, Screen};
 use common::{
     FakeCall, Guarded, USAGE, cmd, fake_claude, fake_claude_calls, live_email, login, now_epoch_s,
-    path_with, record_reading, seed_home, sent_with, short_tempdir, std_cmd, turn, two_bearers,
-    two_fresh_accounts, usage_reply, usage_window, write_transcript,
+    path_with, profile_reply, record_reading, seed_home, sent_with, short_tempdir, std_cmd, turn,
+    two_bearers, two_fresh_accounts, usage_reply, usage_window, write_transcript,
 };
 use serde_json::json;
 use tagteam_core::{AccountId, WindowKind};
@@ -122,6 +122,37 @@ impl Home {
             .into_iter()
             .find(|c| c.mode == "session")
     }
+
+    /// The login the fake `claude` ran, if one started.
+    fn login_call(&self) -> Option<FakeCall> {
+        fake_claude_calls(&self.calls())
+            .into_iter()
+            .find(|c| c.mode == "login")
+    }
+
+    /// Where `tagteam login` keeps the homes of its logins in progress.
+    fn login_root(&self) -> PathBuf {
+        Env::for_test(self.root()).data_dir().join("login")
+    }
+
+    /// How many logins are left in progress.
+    fn login_dirs(&self) -> usize {
+        fs::read_dir(self.login_root()).map_or(0, Iterator::count)
+    }
+
+    /// The source of each `login` event in the store.
+    fn login_event_sources(&self) -> Vec<String> {
+        let db = Env::for_test(self.root()).data_dir().join("tagteam.db");
+        Store::open_existing(&db)
+            .unwrap()
+            .unwrap()
+            .events()
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind.as_str() == "login")
+            .map(|e| e.source.as_str().to_owned())
+            .collect()
+    }
 }
 
 /// What the TUI writes to ask the terminal its background (OSC 11, then DA1), and the answers.
@@ -222,6 +253,13 @@ fn stop(daemon: Guarded) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// Waits for the login `L` started to be running, with the browser step done.
+fn wait_for_login(home: &Home, tui: &mut Pty) {
+    tui.wait_until(LONG, "the login", || {
+        home.login_call().is_some_and(|c| c.ready)
+    });
 }
 
 /// Waits for the session `R` started to be running.
@@ -1083,6 +1121,149 @@ fn run_on_an_account_moved_elsewhere_is_refused_and_launches_nothing() {
     assert!(
         fake_claude_calls(&home.calls()).is_empty(),
         "nothing was launched, not even a login check"
+    );
+    tui.type_keys(b"\r");
+    tui.wait_for(LONG, "the accounts table again", accounts);
+    tui.type_keys(b"q");
+    assert_eq!(tui.finish(LONG).status.code(), Some(0));
+}
+
+/// `L` on the first row, and the answer to its question.
+fn start_login(tui: &mut Pty) {
+    tui.wait_for(LONG, "the accounts table", accounts);
+    // The selection starts on the live login, `b` (T3-23): `k` selects `a`.
+    tui.type_keys(b"kL");
+    tui.wait_for(LONG, "the login question", |s| {
+        s.on_alt() && s.contains("in this terminal?")
+    });
+    tui.type_keys(b"\r");
+}
+
+#[test]
+fn l_logs_the_selected_account_in_on_the_terminal_and_returns() {
+    let home = Home::new();
+    let server = MockServer::start();
+    profile_reply(&server, "a@x.co", "");
+    let mut c = home.command(&["tui"]);
+    c.env_remove("FAKE_CLAUDE_HOLD")
+        .env("TAGTEAM_TEST_API_BASE", server.base_url());
+    let mut tui = Pty::spawn(c, true);
+    start_login(&mut tui);
+    let shown = tui.wait_for(LONG, "the wait for Enter", returning);
+    assert!(
+        shown.contains("Logged in a@x.co at position 1."),
+        "{}",
+        shown.text()
+    );
+    let calls: Vec<FakeCall> = fake_claude_calls(&home.calls())
+        .into_iter()
+        .filter(|c| c.mode == "login")
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(
+        calls[0].args,
+        ["auth", "login", "--claudeai", "--email", "a@x.co"].map(std::ffi::OsString::from)
+    );
+    let login_root = fs::canonicalize(Env::for_test(home.root()).data_dir())
+        .unwrap()
+        .join("login");
+    let config = calls[0]
+        .env
+        .get("CLAUDE_CONFIG_DIR")
+        .expect("a config home");
+    assert!(
+        Path::new(config).starts_with(&login_root),
+        "{config} is under {}",
+        login_root.display()
+    );
+    tui.type_keys(b"\r");
+    tui.wait_for(LONG, "the accounts table again", |s| {
+        accounts(s) && s.contains("login finished")
+    });
+    tui.type_keys(b"q");
+    let f = tui.finish(LONG);
+    assert_eq!(f.status.code(), Some(0), "{}", f.screen.text());
+    assert_restored(&f);
+    assert_eq!(home.login_event_sources(), ["cli"]);
+    assert_eq!(live_email(home.root()), "b@x.co");
+    assert_eq!(home.login_dirs(), 0);
+}
+
+#[test]
+fn under_l_a_sigterm_to_the_tui_ends_the_login_and_both_exit() {
+    let home = Home::new();
+    let mut tui = home.tui(&["tui"]);
+    start_login(&mut tui);
+    wait_for_login(&home, &mut tui);
+    tui.signal(libc::SIGTERM);
+    let f = tui.finish(LONG);
+    assert_eq!(f.status.code(), Some(143), "{}", f.screen.text());
+    assert_restored(&f);
+    assert_eq!(
+        home.login_call().unwrap().signals,
+        [15],
+        "forwarded once, through `tagteam login`"
+    );
+    assert!(
+        !String::from_utf8_lossy(&f.output).contains(RETURN),
+        "a SIGTERM never waits for Enter"
+    );
+    assert!(home.login_event_sources().is_empty());
+    assert_eq!(home.login_dirs(), 0);
+}
+
+#[test]
+fn under_l_ctrl_c_cancels_the_login_and_the_tui_carries_on() {
+    let home = Home::new();
+    let mut tui = home.tui(&["tui"]);
+    start_login(&mut tui);
+    wait_for_login(&home, &mut tui);
+    tui.type_keys(b"\x03");
+    tui.wait_for(LONG, "the wait for Enter", returning);
+    let call = home.login_call().unwrap();
+    assert_eq!(
+        (call.signals, call.exit),
+        (vec![2], Some(130)),
+        "the terminal's Ctrl-C, once"
+    );
+    assert!(home.login_event_sources().is_empty());
+    assert_eq!(home.login_dirs(), 0);
+    tui.type_keys(b"\r");
+    tui.wait_for(LONG, "the accounts table again", |s| {
+        accounts(s)
+            && s.contains("login failed \u{b7} its output is above in your terminal's scrollback")
+    });
+    tui.type_keys(b"q");
+    let f = tui.finish(LONG);
+    assert_eq!(f.status.code(), Some(0), "{}", f.screen.text());
+    assert_restored(&f);
+}
+
+#[test]
+fn login_on_an_account_moved_elsewhere_is_refused_and_starts_no_login() {
+    // Spec §4.5, §11: another process moves `a` after the TUI read it, so position 1 holds `b`.
+    let home = Home::new();
+    let mut tui = home.tui(&["tui"]);
+    tui.wait_for(LONG, "the accounts table", accounts);
+    tui.wait_for(LONG, "the start-up re-read", |s| {
+        s.on_alt() && s.contains("pre-send")
+    });
+    cmd(home.root()).args(["move", "1", "2"]).assert().success();
+    tui.type_keys(b"kL");
+    tui.wait_for(LONG, "the login question", |s| {
+        s.on_alt() && s.contains("in this terminal?")
+    });
+    tui.type_keys(b"\r");
+    let shown = tui.wait_for(LONG, "the wait for Enter", returning);
+    assert!(
+        shown.contains("tagteam: the selected account changed; nothing was done"),
+        "{}",
+        shown.text()
+    );
+    assert!(
+        home.login_call().is_none(),
+        "no login was started: {:?}",
+        fake_claude_calls(&home.calls())
     );
     tui.type_keys(b"\r");
     tui.wait_for(LONG, "the accounts table again", accounts);

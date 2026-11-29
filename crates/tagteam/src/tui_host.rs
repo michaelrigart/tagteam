@@ -1,8 +1,9 @@
 //! TUI spec §4.5: the TUI's `Host`, over the CLI's own command path. An action runs as
 //! `tagteam <args>` runs: parsed by the CLI's `clap` definition and run by `app::run`. Inside
 //! the TUI (`act`) its output is captured and its prompts go to the TUI's dialogs. Once the TUI
-//! has handed the terminal back (`act_foreground`), it runs on the terminal itself, and `Run` is
-//! a `tagteam run` process of its own (§7.3).
+//! has handed the terminal back (`act_foreground`), it runs on the terminal itself, and `Run`
+//! and `Login` are each a `tagteam` process of their own (§7.3): a login run in-process would
+//! take the signals meant for the TUI out of the signal token.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -28,14 +29,14 @@ pub struct CliHost {
     inside: Context,
     /// The foreground actions' context. `env.cancel` is the signal token.
     foreground: Context,
-    /// The binary `Run` spawns (§7.3 step 3).
+    /// The binary `Run` and `Login` spawn (§7.3 step 3).
     exe: PathBuf,
 }
 
 impl CliHost {
     /// `ctx` is the process's context, whose token is the signal token. `exe` is the binary
-    /// that `Run` spawns as `<exe> --provider P --expect-account ID run N`:
-    /// `std::env::current_exe()` in production. `shown` are the settings warnings the TUI
+    /// that `Run` and `Login` spawn as `<exe> --provider P --expect-account ID run N` and
+    /// `… login N`: `std::env::current_exe()` in production. `shown` are the settings warnings the TUI
     /// printed at start-up: each in-TUI action reads the settings afresh and leaves these out
     /// (redesign §13), so only a warning that is new or changed since then opens the result
     /// panel. A foreground action's terminal shows its warnings as the CLI does.
@@ -57,12 +58,14 @@ impl CliHost {
         &self.foreground.env.cancel
     }
 
-    /// §7.3 step 3 for `Run`: `tagteam run` as a child of the TUI, in its process group, which
-    /// is the terminal's foreground group, so Ctrl-C and Ctrl-\ reach the session from the
-    /// terminal itself (core §14.1). It is waited for as `run` waits for `claude` (core §12.5):
-    /// SIGTERM and SIGHUP are forwarded as they arrive, and a SIGINT is the session's. A
-    /// forwarded signal is recorded again once the child is reaped, so the TUI shuts down after
-    /// it (§7.3, §10.2).
+    /// §7.3 step 3 for `Run` and `Login`: `tagteam run` or `tagteam login` as a child of the
+    /// TUI, in its process group, which is the terminal's foreground group, so Ctrl-C and Ctrl-\
+    /// reach the session from the terminal itself (core §14.1). `Login` is a child too because
+    /// the login command's own wait takes signals out of the signal token: run in-process, a
+    /// SIGTERM meant for the TUI would end the login and then be forgotten. It is waited for as
+    /// `run` waits for `claude` (core §12.5): SIGTERM and SIGHUP are forwarded as they arrive,
+    /// and a SIGINT is the child's. A forwarded signal is recorded again once the child is
+    /// reaped, so the TUI shuts down after it (§7.3, §10.2).
     fn run_session(&self, action: &Action) -> ActionOutcome {
         let spec = SpawnSpec {
             program: self.exe.clone(),
@@ -88,9 +91,13 @@ impl CliHost {
         let exit = match status {
             Ok(status) => exit_code(status),
             Err(e) => {
+                let what = match action {
+                    Action::Login(_) => "the login's",
+                    _ => "the session's",
+                };
                 let _ = writeln!(
                     io::stderr(),
-                    "tagteam: lost track of the session's exit status: {e}"
+                    "tagteam: lost track of {what} exit status: {e}"
                 );
                 app::EXIT_ERROR
             }
@@ -137,7 +144,8 @@ impl CliHost {
 
 impl Host for CliHost {
     fn act(&self, action: &Action, ask: &mut dyn Ask) -> ActionOutcome {
-        // In-process, `run` would exec the agent in the TUI's place: it always runs suspended.
+        // In-process, `run` would exec the agent in the TUI's place, and a login would need the
+        // terminal: both always run suspended.
         if action.needs_terminal() {
             return ActionOutcome::NeedsTerminal;
         }
@@ -188,7 +196,7 @@ impl Host for CliHost {
             };
         }
         let outcome = match action {
-            Action::Run(_) => self.run_session(action),
+            Action::Run(_) | Action::Login(_) => self.run_session(action),
             _ => self.run_here(action),
         };
         wait_for_enter(self.signal());
