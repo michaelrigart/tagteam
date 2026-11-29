@@ -3537,11 +3537,12 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
   own, since `security` finds no keychain under another. tagteam's vault uses a keychain file of
   its own, kept in the compat store, through a `test-support` hook. What a run creates in the
   scratch homes is deleted when it ends; `--keep` leaves it for inspection.
-- **The test account** is dedicated to compat. `cargo xtask compat login` runs `claude` in a
-  scratch home for the user to log in once, and keeps the login in a compat store under
+- **The test account** is dedicated to compat. `cargo xtask compat login` runs `tagteam login`
+  for the user to log the account in, and keeps the login in a compat store under
   `$XDG_STATE_HOME/tagteam-compat/`. Later runs take the account from there, and tagteam's own
   capture keeps that copy current. It is never an export of an account in daily use: compat
   refreshes it, which would consume the user's copy (§13.3).
+  *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
 - **Checks:**
   - `claude auth status --json` against seeded profiles: every §12.3 outcome, `configDirectory`
     equal to the exported spelling, and the `authMethod` a setup-token account yields
@@ -3574,6 +3575,10 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
   - `claude auth status` writes nothing in a home whose global config CC has initialized, and
     what CC's start-up writes in one whose config is absent or not yet initialized by CC, such
     as one tagteam seeded (§13.6 relies on both)
+  - `claude auth login` in a scratch home runs the `BROWSER` command with exactly one argument,
+    an `https` URL whose `redirect_uri` is on `localhost`, and writes no credential. It needs no
+    account, and a run of only such checks opens no compat store.
+    *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
   - opt-in, since they need the user's own session: the lock check on a locked login keychain
     in a GUI session (§17 O3), and CC reading tagteam-written items over SSH (`--ssh`)
 - Checks that need CC to refresh expire the scratch profile's access token and run one minimal

@@ -498,7 +498,9 @@ No test touches a real account, the login keychain or the real Claude Code home.
   - §10: the command, and §10.5: a full purge cleans up `login/` and refuses while a `login`
     runs;
   - §12.5: `login` is an explicit replacement. It shares `import`'s session-owner warning;
-    what it says about switching is §3.6's rule, which follows the live identity.
+    what it says about switching is §3.6's rule, which follows the live identity;
+  - §15.4: `compat login` goes through `tagteam login`, and the `auth-login-env` check.
+    *(Added with increment 2.)*
 - **README:** Quick start, the Commands table, a "Logging in" passage with the browser
   examples for Chrome and Firefox, the two-machines sentence (§1.4), "Where data lives"
   (`login/`).

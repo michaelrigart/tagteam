@@ -111,10 +111,14 @@ and a **dedicated test account**. Do not use an account you rely on: the checks 
 account's tokens and spend a few requests of its usage.
 
 ```sh
-cargo xtask compat login     # log the test account in once
+cargo xtask compat login     # log the test account in, through `tagteam login`
 cargo xtask compat           # run every check; reports go to target/compat/
 cargo xtask compat --bless   # after a full pass, record claude's version as tested
 ```
+
+Run `compat login` again when the test account's login expires. A run of only the checks that
+need no account, such as `cargo xtask compat --only auth-login-env`, needs no test account and
+no `compat login`.
 
 Every Claude Code home it touches is a scratch directory, and it refuses to start if a
 Keychain service name it would touch is not one of those. `cargo xtask compat --help` lists
