@@ -94,6 +94,12 @@ references are as of `d5b0f818` and will drift.
   store-less teardown deletes no Keychain item. The existing `Ctx::forget`, the homes existing
   checks make with `new_home`, and what a full run's teardown forgets keep their behaviour: a
   proposed follow-up.
+- **A command that ignores both Ctrl-C and its terminal's hangup is not ended.** `script`
+  runs the command in a session of its own, so `Pty`'s group ending and `quiesce` cover
+  `script`, not such a command. That holds for every pty check compat has, and is left as it
+  is (a proposed follow-up): Claude Code ends on either, and a survivor could not write a
+  credential here, since no login completes without a person in a browser and the browser is
+  the recorder. The check judges and cleans the homes after `quiesce` all the same.
 - **One authority parser judges both URLs** (the login URL's and the redirect's): a host that
   is not empty, and a port, when there is one, from 1 to 65535. Bracketed IPv6 hosts are not
   read and count as wrong; Claude Code uses neither.
@@ -188,7 +194,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   struct Opened { arguments: usize, https: bool, redirect_uris: usize, on_localhost: bool }
   fn judge(recorded: &[u8]) -> Option<Opened>;
   /// The host and port of `authority` (`[userinfo@]host[:port]`): `None` for a host that is
-  /// empty or holds a `:`, `[` or `]`, or a port that is not a decimal number from 1 to 65535.
+  /// empty or holds anything but ASCII letters, digits, `-` and `.`, or a port that is not a
+  /// decimal number from 1 to 65535.
   fn host_port(authority: &str) -> Option<(&str, Option<u16>)>;
   /// Whether `recorded` is whole: its count, then that many arguments, each ended by a NUL.
   fn whole(recorded: &[u8]) -> bool;
@@ -271,6 +278,7 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   | `1\0https://claude.ai:bad/?redirect_uri=http%3A%2F%2Flocalhost%2F\0`, and `:0/`, `:65536/`, `:/` | `https: false` |
   | `1\0https://claude.ai:443/?redirect_uri=http%3A%2F%2Flocalhost%2F\0` | `https: true` |
   | `1\0https://claude.ai:bad:443/?redirect_uri=http%3A%2F%2Flocalhost%2F\0`, and `https://[::1]:443/?…` | `https: false` |
+  | `1\0https://bad host/?redirect_uri=http%3A%2F%2Flocalhost%2F\0`, and hosts `a_b`, `a%20b` | `https: false` |
   | U + `http%3A%2F%2F%5B%3A%3A1%5D%3A80%2F` (`http://[::1]:80/`), and `http%3A%2F%2Flocalhost%3Ax%3A80%2F` | `on_localhost: false` |
   | `2\0a\0b\0` | `Some(Opened { 2, false, 0, false })` |
   | `0\0` | `Some(Opened { 0, false, 0, false })` |
@@ -281,8 +289,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
 - [ ] **Step 8: Run them and see them fail; implement `judge`.** The fragment, from the first
   `#`, is dropped before anything else is read. A URL's authority is what follows its scheme
   and `://`, up to the first `/` or `?` or the end. `host_port` reads an authority: the part
-  after its last `@`, split at its last `:` into a host, which must not be empty and must hold
-  no `:`, `[` or `]`, and a port, which when there is a `:` must be a decimal number from 1 to
+  after its last `@`, split at its last `:` into a host, which must not be empty and may hold
+  only ASCII letters, digits, `-` and `.`, and a port, which when there is a `:` must be a decimal number from 1 to
   65535. One argument is `https`
   when it starts with `https://` and `host_port` of its authority is `Some`. The query is what
   follows the first `?`. A parameter counts when its name, percent-decoded as values are,
@@ -298,7 +306,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   `Ok(None)`, returned at about 300 ms. Only `1\0` written: `Ok(None)` at the cutoff. `gone`
   answering true with nothing written: `Ok(None)` at once. `gone` answering true with
   `1\0abc\0` already written before the call: `Ok(Some(…))`, since what is readable is read
-  before the child's exit ends the wait. A token already requested: the
+  before the child's exit ends the wait. A `gone` that itself writes `1\0abc\0` just before it
+  first answers true (the recorder wrote between the read and the exit): `Ok(Some(…))` too. A token already requested: the
   interruption error.
 
   Then the check's own. Each builds a `Ctx::offline` over `make_scratch()`, claims its
@@ -360,7 +369,9 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
      waits in slices of at most 100 ms (`term::wait_readable` on the descriptor). Each turn,
      in this order: the token; the clock (past the cutoff: `Ok(None)`); a read of what is
      readable now, returning the bytes once `whole` holds; and only when nothing was readable,
-     `gone()` (true: `Ok(None)`). So a recording a child left before it exited is still read,
+     `gone()`; when that is true, the clock and one more read of what is readable now, as
+     above, before `Ok(None)`: the recorder may have written between the read and the exit. So
+     a recording a child left before it exited is still read,
      and what arrives after the cutoff never is.
   6. Stop it. When the pty had already finished, the code is null. Otherwise `interrupt()`,
      whose error is ignored (the child may exit under the write), then
@@ -378,7 +389,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   Steps 2 to 7 run in one inner function that owns the pty and the FIFO's descriptor, so both
   are dropped when that function returns, however it returns; the URL was only ever in the
   FIFO and in memory. **Then, on every path, in this order:**
-  - `quiesce()`: nothing the child left may still be running. If it fails, that is the check's
+  - `quiesce()`: nothing in a process group of the harness may still be running (see Rulings
+    for what that does not cover). If it fails, that is the check's
     error (after the inner function's own, if it had one), and nothing below runs: a process
     that is still alive could write after the cleanup.
   - When the inner function passed, the final state is judged:
@@ -615,12 +627,12 @@ No login completes in Steps 1 and 2: the browser command is a recorder. Neither 
   published): once the outer script has given `/usr/local/rustup` and `/usr/local/cargo` to the
   user, that user's first `cargo` installs the pinned 1.100.1 from `rust-toolchain.toml`. The
   call is `docker run --rm --init -v <checkout>:/src:ro -v <checkout>/.superpowers/probe:/probe:ro
-  -v tagteam-compat-target:/target -v tagteam-compat-registry:/usr/local/cargo/registry rust:1
-  bash /probe/outer.sh`. Two scripts under `.superpowers/probe/` (untracked):
-  the outer one, as root, installs `curl ca-certificates procps`, makes the user, hands it the
+  -v tagteam-compat-target:/target -v tagteam-compat-registry:/usr/local/cargo/registry
+  -w /src -e CARGO_TARGET_DIR=/target rust:1 bash /probe/outer.sh`. Two scripts under `.superpowers/probe/` (untracked):
+  the outer one, as root, installs `curl ca-certificates procps`, makes the user, hands it `/target` and the
   toolchain directories and drops to it; the inner one installs Claude Code
   (`curl -fsSL https://claude.ai/install.sh | bash`), puts it on `PATH`, runs
-  `cargo xtask compat --only auth-login-env`, saves its exit status, prints `report.md`, and
+  `cargo xtask compat --only auth-login-env`, saves its exit status, prints `/target/compat/report.md`, and
   exits with the saved status; the outer one `exec`s the inner, so that status is the
   container's. `docker` is the first word of its own Bash call, with no pipe and no redirect;
   the call's exit status is the verdict. Expected: exit 0 and the check passed. Record the
@@ -650,6 +662,8 @@ No login completes in Steps 1 and 2: the browser command is a recorder. Neither 
 
 ## Proposed follow-ups (outside this increment)
 
+- `Pty` ends and verifies `script`'s process group, not the session `script` gives its
+  command; a command that ignores Ctrl-C and the hangup outlives a check (plan review, round 6).
 - The homes existing checks make with `Ctx::new_home`, and a run's scratch default home, are
   forgotten at teardown through `Ctx::forget` without having been claimed (carried finding 1,
   for the code this increment does not add). Moving them to `claim` and `forget_claimed` would
