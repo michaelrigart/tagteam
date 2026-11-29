@@ -310,17 +310,28 @@ impl Ctx {
 
     /// Deletes the credential CC keeps for the home `spelling`: its OAuth and managed-key items
     /// (macOS), and its `.credentials.json` (the only store elsewhere), once the guard has
-    /// accepted the spelling.
+    /// accepted the spelling. Each of the three is attempted whatever the others did, and every
+    /// failure is reported.
     pub fn forget(&self, spelling: &str) -> Result<(), HarnessError> {
         self.roots.services(spelling)?;
+        let mut failed = Vec::new();
         if self.macos {
             for kind in [ItemKind::OAuth, ItemKind::ManagedKey] {
-                self.item(spelling, kind)?.delete()?;
+                if let Err(e) = self.item(spelling, kind).and_then(|item| item.delete()) {
+                    failed.push(e.0);
+                }
             }
         }
         match fs::remove_file(self.paths(spelling).credentials_file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                failed.push(HarnessError::from(e).0);
+            }
+            _ => {}
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(harness(failed.join("; ")))
         }
     }
 

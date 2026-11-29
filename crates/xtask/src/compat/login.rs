@@ -259,7 +259,7 @@ mod tests {
 
     use super::*;
     use crate::compat::keychain::random_hex;
-    use crate::compat::sys::wait_until;
+    use crate::compat::sys::{shell_quote, wait_until};
 
     /// A new directory under the temporary directory, by its canonical path.
     fn temp(tag: &str) -> PathBuf {
@@ -296,15 +296,15 @@ mod tests {
                 ":".into()
             }
         };
-        let at = |name: &str| bin.join(name).display().to_string();
+        let at = |name: &str| shell_quote(&bin.join(name).to_string_lossy());
         let claude = script(
             bin,
             "claude",
-            &r#"printf '%s\n' "claude $*" >> '@calls@'
-if [ "$1" = setup-token ] && [ -e '@stuck@' ]; then
+            &r#"printf '%s\n' "claude $*" >> @calls@
+if [ "$1" = setup-token ] && [ -e @stuck@ ]; then
     mkdir -p "$CLAUDE_CONFIG_DIR/kept" && : > "$CLAUDE_CONFIG_DIR/kept/file" && chmod 0500 "$CLAUDE_CONFIG_DIR/kept"
 fi
-if [ "$1" = setup-token ] && [ -e '@no_token@' ]; then
+if [ "$1" = setup-token ] && [ -e @no_token@ ]; then
     exit 1
 fi
 exit 0
@@ -316,23 +316,23 @@ exit 0
         let tagteam = script(
             bin,
             "tagteam",
-            &r#"printf '%s\n' "$*" >> '@calls@'
+            &r#"printf '%s\n' "$*" >> @calls@
 case "$1" in
 login)
-    if [ -e '@wait@' ]; then
-        : > '@ready@'
-        i=0; while [ ! -e '@go@' ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    if [ -e @wait@ ]; then
+        : > @ready@
+        i=0; while [ ! -e @go@ ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
     fi
     if [ @login_exit@ -eq 0 ]; then
-        mkdir -p "$XDG_DATA_HOME/tagteam" && : > "$XDG_DATA_HOME/tagteam/tagteam.db" && : > '@row_oauth@' && @store1@
+        mkdir -p "$XDG_DATA_HOME/tagteam" && : > "$XDG_DATA_HOME/tagteam/tagteam.db" && : > @row_oauth@ && @store1@
     fi
     exit @login_exit@ ;;
-add-token) : > '@row_setup@'; @store2@; exit 0 ;;
-remove) rm -f '@row_setup@'; exit 0 ;;
+add-token) : > @row_setup@; @store2@; exit 0 ;;
+remove) rm -f @row_setup@; exit 0 ;;
 list)
     rows=''
-    [ -e '@row_oauth@' ] && rows='{"alias":"compat-oauth","id":"1","position":1}'
-    if [ -e '@row_setup@' ]; then
+    [ -e @row_oauth@ ] && rows='{"alias":"compat-oauth","id":"1","position":1}'
+    if [ -e @row_setup@ ]; then
         [ -n "$rows" ] && rows="$rows,"
         rows="$rows"'{"alias":"compat-setup-token","id":"2","position":2}'
     fi
