@@ -166,6 +166,12 @@ impl Engine {
         if let Some(id) = &req.account {
             self.managed_row(id)?;
         }
+        for live in self.registry.all() {
+            self.walk_live_files(live.as_ref(), |_| false)
+                .map_err(|_| EngineError::DeletionRefused {
+                    why: DeletionRefusal::LiveLoginUnresolvedForLogin,
+                })?;
+        }
         self.settle_or_refuse(&GuardRequest::refusing_one(&req.provider))?;
 
         let target = match (&req.account, &req.email) {
@@ -210,13 +216,6 @@ impl Engine {
         let args = p
             .login_args(email)
             .expect("a provider whose login_args(None) is Some takes an email too");
-
-        for live in self.registry.all() {
-            self.walk_live_files(live.as_ref(), |_| false)
-                .map_err(|_| EngineError::DeletionRefused {
-                    why: DeletionRefusal::LiveLoginUnresolvedForLogin,
-                })?;
-        }
 
         let SetUp { dir, launcher } =
             self.set_up_login_dir(&*p, browser.command.as_ref(), warnings)?;

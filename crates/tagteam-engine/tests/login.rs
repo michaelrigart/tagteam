@@ -222,22 +222,39 @@ fn start_login_refuses_before_anything_exists() {
 
     for var in [CONFIG_DIR, SECURE_STORAGE_DIR] {
         let fx = Fx::login_ready();
+        let a = fx.add("a@x.co", "rt-a");
+        let locks = fx.env.data_dir().join("locks");
+        let _ = fs::remove_file(locks.join(format!("{a}.lock")));
         let mut env = fx.env.clone();
         env.homes.insert(var.into(), "relative/live".into());
         let engine = fx.engine_with_env(env);
-        let before = stored(&fx);
-        let err = match engine.start_login(&fx.login_request(), &mut Vec::new()) {
-            Err(e) => e,
-            Ok(_) => panic!("{var}: the login started"),
-        };
-        assert_eq!(err.kind(), "deletion-refused", "{var}: {err}");
-        assert!(
-            err.to_string().contains("nothing was started"),
-            "{var}: {err}"
-        );
-        assert!(!login_root(&fx.env).exists(), "{var}");
-        assert_eq!(stored(&fx), before, "{var}");
+        let (rows, names) = (stored(&fx), lock_names(&locks));
+        for req in [fx.login_request(), for_account(&fx, &a)] {
+            let err = match engine.start_login(&req, &mut Vec::new()) {
+                Err(e) => e,
+                Ok(_) => panic!("{var}: the login started"),
+            };
+            assert_eq!(err.kind(), "deletion-refused", "{var}: {err}");
+            assert!(
+                err.to_string().contains("nothing was started"),
+                "{var}: {err}"
+            );
+            assert!(!login_root(&fx.env).exists(), "{var}");
+            assert_eq!(stored(&fx), rows, "{var}");
+            assert_eq!(lock_names(&locks), names, "{var}: a lock file was made");
+        }
     }
+}
+
+/// The names in `locks/`, sorted; none when it is absent.
+fn lock_names(locks: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(locks)
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]
