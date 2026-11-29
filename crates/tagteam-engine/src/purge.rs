@@ -111,8 +111,7 @@ struct Spared {
 enum LoginDirs {
     /// There is none, or the purge leaves it alone (`--provider`).
     Absent,
-    /// `login/` is no real directory or cannot be listed: what it is, and why nothing in it was
-    /// read.
+    /// `login/` is no real directory: what it is, and why nothing in it was read.
     Unusable { what: String, message: String },
     /// `login/` itself and every entry of it.
     Listed {
@@ -420,31 +419,26 @@ impl Engine {
 
     /// §10.5 step 6, login spec §3.7: `login/` as it is, listed through `real_login_root` and
     /// `inspect_entry` alone, so nothing under it is followed or opened but a regular file. An
-    /// entry whose `lock` is held is a running `tagteam login`, and refuses the purge.
+    /// entry whose `lock` is held is a running `tagteam login`, and refuses the purge; so does a
+    /// `login/` or an entry that cannot be read, since a purge deletes nothing until it knows no
+    /// login runs.
     fn login_dirs(&self) -> Result<LoginDirs, EngineError> {
-        let unusable = |what: PathBuf, why: String| LoginDirs::Unusable {
-            what: what.display().to_string(),
-            message: format!("{why}, so no directory `tagteam login` left was cleaned up"),
-        };
         let root = match real_login_root(&self.env) {
             Ok(Some(root)) => root,
             Ok(None) => return Ok(LoginDirs::Absent),
-            Err(e) => return Ok(unusable(login_root(&self.env), e.to_string())),
-        };
-        let entries = match login_entries(&root) {
-            Ok(entries) => entries,
             Err(e) => {
-                let why = format!("it could not be listed ({e})");
-                return Ok(unusable(root, why));
+                return Ok(LoginDirs::Unusable {
+                    what: login_root(&self.env).display().to_string(),
+                    message: format!("{e}, so no directory `tagteam login` left was cleaned up"),
+                });
             }
         };
-        if let Some(running) = entries
-            .iter()
-            .find(|entry| matches!(inspect_entry(entry), Ok(EntryState::Held)))
-        {
-            return Err(EngineError::LoginRunning {
-                dir: running.clone(),
-            });
+        let entries = login_entries(&root).map_err(|e| EngineError::from(e).at_path(&root))?;
+        for entry in &entries {
+            let state = inspect_entry(entry).map_err(|e| EngineError::from(e).at_path(entry))?;
+            if state == EntryState::Held {
+                return Err(EngineError::LoginRunning { dir: entry.clone() });
+            }
         }
         Ok(LoginDirs::Listed { root, entries })
     }

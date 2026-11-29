@@ -2722,3 +2722,61 @@ fn a_login_started_between_the_plan_and_the_purge_refuses_it() {
             .all(|i| fx.kc.get(&i.service, &i.account).is_none())
     );
 }
+
+/// Runs a full purge with a login running and `shut` closing something the purge must read to
+/// tell so (returning what reopens it): the purge is refused and nothing is deleted.
+fn a_purge_that_cannot_tell_if_a_login_runs_deletes_nothing(
+    shut: impl Fn(&Fx, &Path) -> Box<dyn Fn()>,
+) {
+    let fx = Fx::new();
+    let a = fx.add("a@x.co", "rt-a");
+    let b = fx.add("b@x.co", "rt-b");
+    let running = set_up(&fx);
+    let dir = running.dir.path().to_path_buf();
+    let items = log_in(&fx, &running);
+    let plan = full_plan(&fx);
+
+    let reopen = shut(&fx, &dir);
+    let err = fx.engine.purge(&plan).unwrap_err();
+    reopen();
+
+    assert_eq!(err.kind(), "io", "{err:?}");
+    for id in [&a, &b] {
+        assert!(fx.vault_bytes(id).is_some(), "a vault entry is gone");
+        assert!(
+            fx.engine.store().unwrap().account(id).unwrap().is_some(),
+            "an account row is gone"
+        );
+    }
+    assert!(dir.is_dir(), "the login directory is gone");
+    assert!(
+        items
+            .iter()
+            .all(|i| fx.kc.get(&i.service, &i.account).is_some()),
+        "a Keychain item is gone"
+    );
+}
+
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn a_full_purge_deletes_nothing_when_a_login_s_lock_cannot_be_opened() {
+    a_purge_that_cannot_tell_if_a_login_runs_deletes_nothing(|_, dir| {
+        let lock = dir.join("lock");
+        chmod(&lock, 0o000);
+        Box::new(move || chmod(&lock, 0o600))
+    });
+}
+
+#[test]
+fn a_full_purge_deletes_nothing_when_login_cannot_be_listed() {
+    a_purge_that_cannot_tell_if_a_login_runs_deletes_nothing(|fx, _| {
+        let root = login_root(&fx.env);
+        chmod(&root, 0o000);
+        Box::new(move || chmod(&root, 0o700))
+    });
+}
