@@ -7,8 +7,9 @@
 //! locked again, the run lock is let go of last, and the run exits 128 + the signal's number.
 //!
 //! A run of only the checks that need no account (`store_less`) opens neither the compat store's
-//! database nor its vault (it still takes the run lock in the store's directory): its setup stops before the account is looked up, and its teardown
-//! (`teardown_store_less`) only removes the scratch directory.
+//! database nor its vault (it still takes the run lock in the store's directory): its setup
+//! stops before the account is looked up, and its teardown (`teardown_store_less`) only removes
+//! the scratch directory.
 
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
