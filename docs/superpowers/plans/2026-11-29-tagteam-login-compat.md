@@ -262,6 +262,7 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   | `http%3A%2F%2Flocalhost%3A999999%2F`, `%3A99999%2F`, `%3A0%2F` (ports out of range) | `on_localhost: false` |
   | `http%3A%2F%2Flocalhost%3A1%2F%ZZ` (a bad escape) | `on_localhost: false` |
   | two `redirect_uri` parameters, both local | `redirect_uris: 2, on_localhost: false` |
+  | U + `http%3A%2F%2Flocalhost%2F&redirect%5Furi=https%3A%2F%2Fexample.org%2F` (a second one, its name escaped) | `redirect_uris: 2, on_localhost: false` |
   | `1\0https://claude.ai/#?redirect_uri=http%3A%2F%2Flocalhost%2F\0` (only in the fragment) | `redirect_uris: 0, on_localhost: false` |
   | `1\0http://claude.ai/?redirect_uri=http%3A%2F%2Flocalhost%2F\0` | `https: false`, `on_localhost: true` |
   | `1\0https://?redirect_uri=http%3A%2F%2Flocalhost%2F\0` (no authority) | `https: false` |
@@ -284,8 +285,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   no `:`, `[` or `]`, and a port, which when there is a `:` must be a decimal number from 1 to
   65535. One argument is `https`
   when it starts with `https://` and `host_port` of its authority is `Some`. The query is what
-  follows the first `?`. A parameter counts when its name is exactly `redirect_uri`. With
-  exactly one, its value is percent-decoded (`+` is left alone; a bad escape decodes to
+  follows the first `?`. A parameter counts when its name, percent-decoded as values are,
+  is exactly `redirect_uri`. With exactly one, its value is percent-decoded (`+` is left alone; a bad escape decodes to
   nothing) and is on localhost when it starts with `http://`, its authority holds no `@`, and
   `host_port` of that authority is `Some(("localhost", _))`. `whole` is what `judge` needs to
   answer `Some`. See them pass. Add to the table's test: `whole` is false for empty, `1\0`
@@ -322,8 +323,9 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
     3 s deadline and not 30 s. A stand-in that exits 1 at once: `Fail` too (not an error
     outcome), in under 2 s. A stand-in that runs the browser command only from its `INT` trap,
     so after the deadline: `Fail` too, and no file holds the URL.
-  - `an_exit_the_harness_forced_is_not_noted_as_ctrl_c_s`: a stand-in that opens the browser,
-    then ignores `INT` (`trap '' INT`), exits 0 on `TERM` and waits on a sleep: the outcome is
+  - `an_exit_the_harness_forced_is_not_noted_as_ctrl_c_s`: a stand-in that first sets both
+    handlers (`trap '' INT`, and exit 0 on `TERM`), only then opens the browser, and waits on a
+    sleep: the outcome is
     `Pass`, and the note "claude's exit after Ctrl-C" is null, not 0.
   - `the_check_fails_when_a_credential_or_the_default_home_changed`: a stand-in that writes
     `{}` to `$CLAUDE_CONFIG_DIR/.credentials.json` before it opens the browser: `Fail` naming
@@ -362,7 +364,9 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
      and what arrives after the cutoff never is.
   6. Stop it. When the pty had already finished, the code is null. Otherwise `interrupt()`,
      whose error is ignored (the child may exit under the write), then
-     `wait_until(patience, || pty.finished())`: only when the child ended by itself within
+     `wait_until(patience, || pty.finished())`. A signal cuts that wait short, so the token is
+     looked at next: a signal recorded in `ctx.cancel` is the interruption error, which leaves
+     through the cleanup below like any other. Only when the child ended by itself within
      `patience` is the code the one `finish(Duration::ZERO)` returns; when it did not, the
      code is null, and dropping the pty ends it. Note "claude's exit after Ctrl-C" with the
      code, and "claude was still running" with whether it was when step 5 returned.
@@ -606,7 +610,13 @@ No login completes in Steps 1 and 2: the browser command is a recorder. Neither 
   Ctrl-C.
 - [ ] **Step 2: Linux**, in Docker as CONTRIBUTING describes (`--init`, a non-root user with a
   passwd entry, `HOME` outside `/tmp`), the checkout mounted read-only, named volumes for the
-  target directory and the cargo registry. Two scripts under `.superpowers/probe/` (untracked):
+  target directory and the cargo registry. The image is `rust:1` (Docker Hub's current stable
+  Rust, with rustup and a C toolchain; `rust:1.100.1`, which CONTRIBUTING names, is not
+  published): once the outer script has given `/usr/local/rustup` and `/usr/local/cargo` to the
+  user, that user's first `cargo` installs the pinned 1.100.1 from `rust-toolchain.toml`. The
+  call is `docker run --rm --init -v <checkout>:/src:ro -v <checkout>/.superpowers/probe:/probe:ro
+  -v tagteam-compat-target:/target -v tagteam-compat-registry:/usr/local/cargo/registry rust:1
+  bash /probe/outer.sh`. Two scripts under `.superpowers/probe/` (untracked):
   the outer one, as root, installs `curl ca-certificates procps`, makes the user, hands it the
   toolchain directories and drops to it; the inner one installs Claude Code
   (`curl -fsSL https://claude.ai/install.sh | bash`), puts it on `PATH`, runs
