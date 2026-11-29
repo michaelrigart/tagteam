@@ -491,12 +491,18 @@ impl Engine {
         }
         // The path itself and each ancestor: one of them being the deleted entry puts the path
         // at it or under it. A missing ancestor ends that walk.
-        refuse_inside(
-            &live_files(p, &self.env),
-            GuardScope::ProfileEntry,
-            |chain| chain.iter().any(|id| doomed.contains(id)),
-        )
-        .map_err(|e| {
+        self.walk_live_files(p, |chain| chain.iter().any(|id| doomed.contains(id)))
+    }
+
+    /// The walk `refuse_live_files_at` makes of `p`'s live files, `inside` judging each path's
+    /// chain. `login` runs it with `|_| false` before its browser opens: what it refuses to
+    /// resolve is what the login's cleanup would refuse.
+    pub(crate) fn walk_live_files(
+        &self,
+        p: &dyn Provider,
+        inside: impl Fn(&[FileId]) -> bool,
+    ) -> Result<(), EngineError> {
+        refuse_inside(&live_files(p, &self.env), GuardScope::ProfileEntry, inside).map_err(|e| {
             if matches!(e, LiveGuardError::Inside(_)) {
                 tracing::warn!(
                     "the live login's files are inside a profile directory; nothing was deleted"

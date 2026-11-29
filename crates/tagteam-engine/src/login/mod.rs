@@ -211,6 +211,10 @@ impl Engine {
             .login_args(email)
             .expect("a provider whose login_args(None) is Some takes an email too");
 
+        for live in self.registry.all() {
+            self.walk_live_files(live.as_ref(), |_| false)?;
+        }
+
         let SetUp { dir, launcher } =
             self.set_up_login_dir(&*p, browser.command.as_ref(), warnings)?;
         let spelling = &dir

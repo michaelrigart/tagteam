@@ -13,6 +13,7 @@ use common::{
     mutation_lock_free, owner, vault_fp,
 };
 use serde_json::json;
+use tagteam_cc::env::{CONFIG_DIR, SECURE_STORAGE_DIR};
 use tagteam_cc::live::Platform;
 use tagteam_core::AccountId;
 use tagteam_engine::lifecycle::AddTokenOptions;
@@ -218,6 +219,21 @@ fn start_login_refuses_before_anything_exists() {
     let fx = Fx::new();
     let a = fx.add("a@x.co", "rt-a");
     assert_eq!(kind(&fx, &for_account(&fx, &a)), "launch-command-missing");
+
+    for var in [CONFIG_DIR, SECURE_STORAGE_DIR] {
+        let fx = Fx::login_ready();
+        let mut env = fx.env.clone();
+        env.homes.insert(var.into(), "relative/live".into());
+        let engine = fx.engine_with_env(env);
+        let before = stored(&fx);
+        let err = match engine.start_login(&fx.login_request(), &mut Vec::new()) {
+            Err(e) => e,
+            Ok(_) => panic!("{var}: the login started"),
+        };
+        assert_eq!(err.kind(), "deletion-refused", "{var}: {err}");
+        assert!(!login_root(&fx.env).exists(), "{var}");
+        assert_eq!(stored(&fx), before, "{var}");
+    }
 }
 
 #[test]
