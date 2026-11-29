@@ -149,7 +149,7 @@ terminal, and runs `list` anywhere else (in a pipe, or with `--json`).
 | Command | What it does |
 |---|---|
 | `list` (`ls`), `status` | Show the stored accounts with usage, or only the live account |
-| `tui` | A terminal UI: the accounts with their usage and pace, the token report, usage history, and keys for switching, enabling, aliasing, moving, removing, adding, running a session and `doctor` |
+| `tui` | A terminal UI: the accounts with their usage and pace, the token report, usage history, and keys for switching, enabling, aliasing, moving, removing, adding, logging in again, running a session and `doctor` |
 | `login` | Log an account in through Claude Code's browser login and store it, without touching the live login (see [Logging in](#logging-in)) |
 | `add`, `add-token` | Store the current Claude Code login, or an API key or setup token |
 | `remove` (`rm`), `disable`, `enable` | Delete an account (never the live login), or hold it out of automatic selection |

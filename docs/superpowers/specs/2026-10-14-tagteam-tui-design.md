@@ -546,6 +546,7 @@ timer mode, since nothing else collects for it.
 | `x` | Remove | `remove <ref>` | Confirm dialog, default no (§7.2) |
 | `A` | Add the current login | `add` | — |
 | `R` | Run a session on the account | `tagteam run <ref>`, as a child process | Always suspended (§7.3) |
+| `L` | Log the account in again | `tagteam login <ref>`, as a child process | Confirm dialog; always suspended (§7.3) *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.10.)* |
 | `D` | Doctor | `doctor`, `doctor --online` | Panel (§5.5) |
 | `P` | Pause or resume auto-switch | `config set provider.<id>.daemon.autoswitch false\|true` | Confirm dialog; live mode, or while the TUI's own auto lane runs (§7.4) |
 | `r` | Refresh | `collect_due` (§6.2), or `refresh_tokens` on Tokens | — |
@@ -600,10 +601,9 @@ runs (core §12.5):
   nothing else. A SIGINT recorded in the signal token when the action returns is the action's:
   the TUI takes it (`Cancel::take`) and carries on.
 - **SIGTERM and SIGHUP** sent to the TUI are forwarded to a `run` or `login` child as they
-  arrive. An
-  in-process foreground action sees them in the signal token, at its own cancellation points.
-  Either way, once the action has returned they stay recorded, and the TUI shuts down (§10.2)
-  without waiting for Enter.
+  arrive. An in-process foreground action sees them in the signal token, at its own
+  cancellation points. Either way, once the action has returned they stay recorded, and the
+  TUI shuts down (§10.2) without waiting for Enter.
 - **Lanes and the live thread are untouched.** The four older lanes watch only the shutdown
   token (§4.3), and the live thread watches no token, so background work and the daemon
   connection carry on across a suspension. The auto lane carries on too, under its own cancel

@@ -66,7 +66,7 @@ impl CliHost {
     /// `run` waits for `claude` (core §12.5): SIGTERM and SIGHUP are forwarded as they arrive,
     /// and a SIGINT is the child's. A forwarded signal is recorded again once the child is
     /// reaped, so the TUI shuts down after it (§7.3, §10.2).
-    fn run_session(&self, action: &Action) -> ActionOutcome {
+    fn run_child(&self, action: &Action) -> ActionOutcome {
         let spec = SpawnSpec {
             program: self.exe.clone(),
             args: action.args().into_iter().map(OsString::from).collect(),
@@ -196,7 +196,7 @@ impl Host for CliHost {
             };
         }
         let outcome = match action {
-            Action::Run(_) | Action::Login(_) => self.run_session(action),
+            Action::Run(_) | Action::Login(_) => self.run_child(action),
             _ => self.run_here(action),
         };
         wait_for_enter(self.signal());
