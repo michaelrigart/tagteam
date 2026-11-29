@@ -10,8 +10,8 @@ use tagteam_provider::atomic::{
     ensure_private_dir, remove_target, write_atomic_private_with, write_atomic_with,
 };
 use tagteam_provider::{
-    BeforeFallback, Cancel, Credential, DoomedEntry, Env, Fallback, Keychain, LiveLockSet,
-    ProviderError, Read, ReadError, SecretStore, cancel, poison::lock_unpoisoned,
+    BeforeFallback, Cancel, Credential, DoomedEntry, Env, Fallback, ItemName, Keychain,
+    LiveLockSet, ProviderError, Read, ReadError, SecretStore, cancel, poison::lock_unpoisoned,
 };
 
 use crate::config::{self, read_bytes};
@@ -1093,6 +1093,45 @@ impl LiveStore {
             }
         }
         Ok(())
+    }
+
+    /// Whether any of `items` exists in the Keychain, by attributes alone, whatever platform:
+    /// the caller names the items. One that is there answers `Present(true)` whatever the others
+    /// say; failing that, one that cannot be looked at makes the answer `Unreadable`. Nothing is
+    /// retried and no lock is taken.
+    pub(crate) fn named_items_exist(&self, items: &[ItemName]) -> Read<bool> {
+        let mut unreadable = None;
+        for item in items {
+            match self.keychain.exists(&item.service, &item.account) {
+                Read::Present(()) => return Read::Present(true),
+                Read::Absent => {}
+                Read::Unreadable(e) => unreadable = unreadable.or(Some(e)),
+            }
+        }
+        match unreadable {
+            Some(e) => Read::Unreadable(e),
+            None => Read::Present(false),
+        }
+    }
+
+    /// Deletes exactly `items`, each verified `Absent` with the existence probe, whatever
+    /// platform and whoever runs it: the caller names the items, so nothing is derived from an
+    /// environment. Every item is tried, and the first that stays is `ShadowingItem`. It takes
+    /// no lock and touches no ledger.
+    pub(crate) fn delete_named_items(&self, items: &[ItemName]) -> Result<(), ProviderError> {
+        let mut stayed = None;
+        for item in items {
+            if !self.delete_verified(&item.service, &item.account, &|| Ok(()))? {
+                stayed = stayed.or(Some(item.service.clone()));
+            }
+        }
+        match stayed {
+            Some(item) => Err(ProviderError::ShadowingItem {
+                item,
+                agent: crate::provider::DISPLAY_NAME,
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Refuses when any entry a switch may overwrite cannot be read.

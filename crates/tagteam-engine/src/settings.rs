@@ -911,6 +911,24 @@ pub struct MappingEntry {
     pub value: String,
 }
 
+/// One browser command of `[provider.<id>.login]` (login spec §3.2), as read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserEntry {
+    /// `provider.<id>.login.browser` or `provider.<id>.login.browsers."<key>"`.
+    pub dotted: String,
+    /// A `browsers` entry's key as written; `None` for `browser`.
+    pub key: Option<String>,
+    /// The words as written, or why the entry is not a command.
+    pub command: Result<Vec<String>, String>,
+}
+
+/// `[provider.<id>.login]` (login spec §3.2): the browser a login opens its URL with.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LoginSettings {
+    pub browser: Option<BrowserEntry>,
+    pub browsers: Vec<BrowserEntry>,
+}
+
 /// A mapping key's directory (config-mappings spec §3.1): `~` is `home`, `~/rest` is
 /// `home.join(rest)` however many `/` lead `rest` (as a shell reads `~//x`), and any other
 /// absolute key is kept as given. Each is rebuilt from its components, so a trailing `/` or a
@@ -981,6 +999,9 @@ pub struct Settings {
     /// mappings, in file order, one that is not valid dropped with a warning. Not a registry
     /// key: `config` neither lists nor writes it.
     pub mappings: Vec<MappingEntry>,
+    /// `[provider.<id>.login]` (login spec §3.2): the loaded provider's browser commands, a
+    /// malformed one kept with why. Not a registry key: `config` neither lists nor writes it.
+    pub login: LoginSettings,
     /// `daemon.autoswitch` (D7): whether the daemon switches this provider's accounts; false
     /// pauses it (D4.3). `tagteam auto` ignores it. The provider's own table first.
     pub daemon_autoswitch: bool,
@@ -1015,6 +1036,7 @@ impl Default for Settings {
             share_extra: Vec::new(),
             prices: BTreeMap::new(),
             mappings: Vec::new(),
+            login: LoginSettings::default(),
             daemon_autoswitch: true,
             notify_enabled: true,
             notify_events: NotifyEvent::ALL.to_vec(),
@@ -1287,6 +1309,7 @@ fn read_file(env: &Env, provider: &ProviderId) -> FileRead {
     }
     read.settings.prices = reader.read_prices();
     read.settings.mappings = reader.read_mappings(provider, &env.home);
+    read.settings.login = reader.read_login(provider);
     read.warnings = reader.warnings;
     read.invalid = reader.invalid;
     unknown_keys(doc.as_table(), &mut Vec::new(), &mut read.unknown);
@@ -1458,6 +1481,65 @@ impl<'a> Reader<'a> {
         entries
     }
 
+    /// `[provider.<id>.login]` for `provider` (login spec §3.2). `browser` and each `browsers`
+    /// value must be a non-empty array of strings without a NUL or a newline; one that is not is
+    /// kept with why and warns. A `browsers` that is no table warns and is ignored.
+    fn read_login(&mut self, provider: &ProviderId) -> LoginSettings {
+        let mut login = LoginSettings::default();
+        let Some(table) = self.table(&["provider", provider.as_str(), "login"]) else {
+            return login;
+        };
+        if let Some(item) = table.get("browser") {
+            let dotted = format!("provider.{provider}.login.browser");
+            login.browser = Some(self.browser_entry(dotted, None, item));
+        }
+        if let Some(item) = table.get("browsers") {
+            match item.as_table_like() {
+                Some(browsers) => {
+                    for (key, item) in browsers.iter() {
+                        let dotted = format!("provider.{provider}.login.browsers.\"{key}\"");
+                        let entry = self.browser_entry(dotted, Some(key.to_owned()), item);
+                        login.browsers.push(entry);
+                    }
+                }
+                None => self.warn(format!(
+                    "{}: `provider.{provider}.login.browsers` must be a table (ignored)",
+                    self.path
+                )),
+            }
+        }
+        login
+    }
+
+    fn browser_entry(&mut self, dotted: String, key: Option<String>, item: &Item) -> BrowserEntry {
+        let words: Option<Vec<String>> = item.as_array().and_then(|array| {
+            array
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .filter(|w| !w.contains(['\0', '\n']))
+                        .map(str::to_owned)
+                })
+                .collect()
+        });
+        let command = match words {
+            Some(words) if !words.is_empty() => Ok(words),
+            _ => {
+                let why = "must be a non-empty array of strings without a NUL or a newline";
+                self.warn(format!(
+                    "{}: `{dotted}` {why}; a login it applies to is refused",
+                    self.path
+                ));
+                Err(why.to_owned())
+            }
+        };
+        BrowserEntry {
+            dotted,
+            key,
+            command,
+        }
+    }
+
     /// Every `[provider.<id>.prices]` table (token report spec §8.2), by provider: one table
     /// per model. A field that is not valid, or a table that is not one, warns and is dropped;
     /// the rest stand. A model whose table holds no valid field is left out, and so is a
@@ -1597,12 +1679,14 @@ enum Place {
 
 /// `path`, from the top of the file. `provider` and `provider.<id>` are tables for any id, and
 /// under them only a per-provider key, and its table, are known, and the price tables and the
-/// mappings (config-mappings spec §3.1), whose every key is known.
+/// mappings (config-mappings spec §3.1) and the login tables (login spec §3.2), whose every key
+/// is known.
 fn place(path: &[&str]) -> Place {
     match path {
         ["provider"] | ["provider", _] => Place::Table,
         ["provider", _, "mappings"] => Place::Table,
         ["provider", _, "mappings", _, ..] => Place::Key,
+        ["provider", _, "login", ..] => Place::Key,
         ["provider", _, "prices", rest @ ..] => place_in_prices(rest),
         ["provider", _, rest @ ..] => place_in(rest, true),
         rest => place_in(rest, false),

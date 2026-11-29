@@ -326,8 +326,8 @@ impl Evidence {
 }
 
 /// An `events` row as the default home's timeline reads it (spec §7.3): `switch` and
-/// `switch-recovered` move the login to `to_id`, `add` and `import` start an account, and
-/// `remove`, which records the account as `from_id`, ends it.
+/// `switch-recovered` move the login to `to_id`, `add`, `import` and `login` start an account,
+/// and `remove`, which records the account as `from_id`, ends it.
 fn timeline_event(e: EventRow) -> Option<TimelineEvent> {
     match e.kind {
         EventKind::Switch | EventKind::SwitchRecovered => Some(TimelineEvent::Switch {
@@ -335,7 +335,7 @@ fn timeline_event(e: EventRow) -> Option<TimelineEvent> {
             from: e.from_id,
             to: e.to_id?,
         }),
-        EventKind::Add | EventKind::Import => Some(TimelineEvent::Add {
+        EventKind::Add | EventKind::Import | EventKind::Login => Some(TimelineEvent::Add {
             at_ms: e.at,
             account: e.to_id?,
         }),

@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,11 +22,11 @@ use tagteam_provider::provider::{DeadReason, RefreshResult, TransientKind, Valid
 use tagteam_provider::splice::{self, render_nested};
 use tagteam_provider::{
     Cancel, Capabilities, CredLocks, Credential, DoomedEntry, EntryKind, Env, Fallback,
-    FreshCredential, Identity, IdentitySurface, KindTraits, LineError, LiveAuth, LiveChange,
-    LiveLockSet, LiveLocks, LockError, MergeReport, MkdirLock, MkdirLockSpec, MustShare,
-    MutationGuard, Pace, PollBudget, Provider, ProviderError, ProviderVars, ProviderWords, Read,
-    ReadError, SecretStore, SessionEnv, SessionRecord, SharePolicy, StoredLogin, Undo, UsageLine,
-    UsageResult, Validity, Window, Written,
+    FreshCredential, Identity, IdentitySurface, ItemName, KindTraits, LineError, LiveAuth,
+    LiveChange, LiveLockSet, LiveLocks, LockError, MergeReport, MkdirLock, MkdirLockSpec,
+    MustShare, MutationGuard, Pace, PollBudget, Provider, ProviderError, ProviderVars,
+    ProviderWords, Read, ReadError, SecretStore, SessionEnv, SessionRecord, SharePolicy,
+    StoredLogin, Undo, UsageLine, UsageResult, Validity, Window, Written,
 };
 
 use crate::FAKE_AGENT;
@@ -55,6 +56,8 @@ pub struct FakeAgent {
     lock_budget: Duration,
     /// The `transcripts` capability; on unless a test turns it off.
     transcripts: bool,
+    /// Whether the agent has a browser login; on unless a test turns it off.
+    login: bool,
 }
 
 impl Default for FakeAgent {
@@ -69,6 +72,7 @@ impl FakeAgent {
             base: DEFAULT_BASE.to_owned(),
             lock_budget: DEFAULT_LOCK_BUDGET,
             transcripts: true,
+            login: true,
         }
     }
 
@@ -86,6 +90,12 @@ impl FakeAgent {
     /// spec §11.1).
     pub fn without_transcripts(mut self) -> Self {
         self.transcripts = false;
+        self
+    }
+
+    /// A FakeAgent with no login of its own, for the engine's `login-unsupported` refusal.
+    pub fn without_login(mut self) -> Self {
+        self.login = false;
         self
     }
 
@@ -870,6 +880,28 @@ impl Provider for FakeAgent {
         _dir: &Path,
         _spelling: &str,
     ) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
+    /// `login`, then `--email <email>`.
+    fn login_args(&self, email: Option<&str>) -> Option<Vec<OsString>> {
+        let mut args = vec![OsString::from("login")];
+        if let Some(email) = email {
+            args.extend(["--email".into(), email.into()]);
+        }
+        self.login.then_some(args)
+    }
+
+    /// FakeAgent keeps no Keychain item.
+    fn home_items(&self, _env: &Env, _spelling: &str) -> Vec<ItemName> {
+        Vec::new()
+    }
+
+    fn items_exist(&self, _items: &[ItemName]) -> Read<bool> {
+        Read::Present(false)
+    }
+
+    fn delete_items(&self, _items: &[ItemName]) -> Result<(), ProviderError> {
         Ok(())
     }
 

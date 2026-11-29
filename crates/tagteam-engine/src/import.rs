@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use tagteam_core::validate::normalize_alias;
 use tagteam_core::{AccountId, IdentityKey, ProviderId};
-use tagteam_provider::{Provider, Read, StoredLogin};
+use tagteam_provider::{Provider, StoredLogin};
 
 use crate::engine::{Engine, GuardRequest};
 use crate::error::{EngineError, SessionOwner};
@@ -92,6 +92,15 @@ fn imported(row: &AccountRow, outcome: Outcome, message: impl Into<String>) -> I
 /// A pass-1 refusal, naming the account by its place in the file.
 fn refused(n: usize, why: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidInput(format!("account {n} of the file: {why}"))
+}
+
+/// The warning for a replaced login that a session profile `owner` holds: whatever runs there
+/// keeps its login, and the next `run` starts with `newer`.
+pub(crate) fn session_keeps_login(position: u32, owner: &SessionOwner, newer: &str) -> String {
+    format!(
+        "position {position} {}; whatever runs there keeps its login until it exits, and the next `run` starts with {newer}",
+        owner.who()
+    )
 }
 
 impl Engine {
@@ -238,13 +247,7 @@ impl Engine {
             identity.account_uuid.as_deref(),
             &identity.label,
         )?;
-        // §12.5: whether the live identity names the account, read under its lock. One that
-        // cannot be read leaves the evidence undecidable, so nothing is written (B.1).
-        let live_names_account = match p.live_identity(&self.env) {
-            Read::Present(live) => p.identity_key(&live) == v.key,
-            Read::Absent => false,
-            Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
-        };
+        let live_names_account = self.live_names(p, &v.key)?;
         let prep = Prepared {
             existing: Some(row.clone()),
             occupant: None,
@@ -267,23 +270,19 @@ impl Engine {
                     live_names_account,
                     event: EventKind::Import,
                     added_at: None,
+                    supersede_new: false,
                 },
             },
         )?;
         if store.live_store_stale(&account)? {
-            warnings.push(format!(
-                "position {n} is {app}'s live login, which keeps its old login until you run `tagteam switch {n} --force{flag}`",
-                n = account.position,
-                app = p.display_name(),
-                flag = self.provider_flag(&account.provider),
-            ));
+            warnings.push(self.live_keeps_old_login(p, &account));
         }
         let state = self.session_state(p, &account)?;
         if state.owned() {
-            warnings.push(format!(
-                "position {} {}; whatever runs there keeps its login until it exits, and the next `run` starts with the imported one",
+            warnings.push(session_keeps_login(
                 account.position,
-                SessionOwner::of(&state, p).who()
+                &SessionOwner::of(&state, p),
+                "the imported one",
             ));
         }
         let message = if quarantined {
@@ -342,6 +341,7 @@ impl Engine {
                     live_names_account: false,
                     event: EventKind::Import,
                     added_at: v.record.added_at,
+                    supersede_new: false,
                 },
             },
         )?;
@@ -362,8 +362,18 @@ impl Engine {
         Ok(imported(&account, Outcome::Created, message))
     }
 
+    /// The warning for a replaced login the live store still holds the old one of (§12.5).
+    pub(crate) fn live_keeps_old_login(&self, p: &dyn Provider, account: &AccountRow) -> String {
+        format!(
+            "position {n} is {app}'s live login, which keeps its old login until you run `tagteam switch {n} --force{flag}`",
+            n = account.position,
+            app = p.display_name(),
+            flag = self.provider_flag(&account.provider),
+        )
+    }
+
     /// ` --provider <id>` for a provider other than the default, for a command a notice names.
-    fn provider_flag(&self, provider: &ProviderId) -> String {
+    pub(crate) fn provider_flag(&self, provider: &ProviderId) -> String {
         if provider == &self.default_provider {
             String::new()
         } else {

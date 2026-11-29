@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tagteam_cc::endpoints::Endpoints;
+use tagteam_cc::env::{set_config_dir, set_securestorage_dir};
 use tagteam_cc::live::{LiveStore, Platform};
 use tagteam_cc::provider::ClaudeCode;
 use tagteam_cc::usage;
@@ -15,9 +16,9 @@ use tagteam_core::usage::WindowKind;
 use tagteam_provider::http::{HttpResponse, Method, ScriptedHttp};
 use tagteam_provider::provider::TransientKind;
 use tagteam_provider::{
-    Capabilities, Credential, Env, FakeKeychain, Fallback, Keychain, KeychainError, KindTraits,
-    LiveLocks, LockError, LockState, MutationGuard, Pace, PollBudget, Provider, ProviderError,
-    Read, SecretStore, StoredLogin, UsageResult, Window,
+    Capabilities, Credential, Env, FakeKeychain, Fallback, ItemName, Keychain, KeychainError,
+    KindTraits, LiveLocks, LockError, LockState, MutationGuard, Pace, PollBudget, Provider,
+    ProviderError, Read, SecretStore, StoredLogin, UsageResult, Window,
 };
 
 /// A fallback hook for a test that saves nothing: every entry a fallback reports goes.
@@ -1497,4 +1498,108 @@ fn the_keychain_lock_state_is_the_one_cc_reads_its_stores_from_and_none_off_maco
         None,
         "CC uses no Keychain off macOS"
     );
+}
+
+#[test]
+fn login_args_ask_for_a_claude_ai_login_for_the_email() {
+    let f = fx();
+    let args = |email| -> Vec<String> {
+        f.cc.login_args(email)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        args(Some("a@x.co")),
+        ["auth", "login", "--claudeai", "--email", "a@x.co"]
+    );
+    assert_eq!(args(None), ["auth", "login", "--claudeai"]);
+}
+
+#[test]
+fn home_items_name_both_axes_from_the_spelling_with_this_user() {
+    let f = fx();
+    let spelling = "/d/login/n/home";
+    let mut at = f.env.clone();
+    set_config_dir(&mut at, Some(spelling.into()));
+    let mut surprise = f.env.clone();
+    set_securestorage_dir(&mut surprise, Some("/elsewhere".into()));
+    for env in [&f.env, &surprise] {
+        assert_eq!(
+            f.cc.home_items(env, spelling),
+            vec![
+                ItemName {
+                    service: keychain_service(&at, ItemKind::OAuth),
+                    account: "tester".into(),
+                },
+                ItemName {
+                    service: keychain_service(&at, ItemKind::ManagedKey),
+                    account: "tester".into(),
+                },
+            ]
+        );
+    }
+    let linux = ClaudeCode::new(Arc::new(FakeKeychain::new()), Platform::Linux);
+    assert!(linux.home_items(&f.env, spelling).is_empty());
+}
+
+#[test]
+fn delete_items_deletes_exactly_the_named_items_whoever_runs_it() {
+    let mut f = fx();
+    f.env.user = Some("other".into());
+    f.kc.put("svc", "tester", b"s");
+    f.kc.put("svc", "other", b"s");
+    f.cc.delete_items(&[ItemName {
+        service: "svc".into(),
+        account: "tester".into(),
+    }])
+    .unwrap();
+    assert_eq!(f.kc.get("svc", "tester"), None);
+    assert!(f.kc.get("svc", "other").is_some());
+
+    f.kc.put("svc", "tester", b"s");
+    f.kc.put("svc-2", "tester", b"s");
+    f.kc.set_fail_delete("svc", true);
+    let named = |service: &str| ItemName {
+        service: service.into(),
+        account: "tester".into(),
+    };
+    match f.cc.delete_items(&[named("svc"), named("svc-2")]) {
+        Err(ProviderError::ShadowingItem { item, .. }) => assert_eq!(item, "svc"),
+        other => panic!("{other:?}"),
+    }
+    assert!(f.kc.get("svc", "tester").is_some());
+    assert_eq!(
+        f.kc.get("svc-2", "tester"),
+        None,
+        "an item that stays never spares the ones after it"
+    );
+}
+
+#[test]
+fn items_exist_answers_from_attributes_only() {
+    let f = fx();
+    let one = ItemName {
+        service: "svc-a".into(),
+        account: "tester".into(),
+    };
+    let two = ItemName {
+        service: "svc-b".into(),
+        account: "tester".into(),
+    };
+    let both = [one.clone(), two.clone()];
+    assert!(matches!(f.cc.items_exist(&both), Read::Present(false)));
+    f.kc.put("svc-b", "tester", b"s");
+    assert!(matches!(f.cc.items_exist(&both), Read::Present(true)));
+    f.kc.set_locked(true);
+    assert!(matches!(f.cc.items_exist(&both), Read::Present(true)));
+    f.kc.set_locked(false);
+    f.kc.set_unreadable("svc-a", "tester", true);
+    assert!(
+        matches!(f.cc.items_exist(&both), Read::Present(true)),
+        "an item that is there settles it"
+    );
+    f.kc.delete("svc-b", "tester").unwrap();
+    assert!(matches!(f.cc.items_exist(&both), Read::Unreadable(_)));
 }

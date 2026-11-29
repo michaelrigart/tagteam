@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use tagteam_core::validate::{is_valid_email, normalize_alias};
-use tagteam_core::{AccountId, ProviderId};
+use tagteam_core::{AccountId, IdentityKey, ProviderId};
 use tagteam_provider::profile::{ProfileMarker, canonical_profile_path, profile_path};
 use tagteam_provider::{Credential, Identity, Provenance, Provider, Read};
 
@@ -74,7 +74,7 @@ pub(crate) fn same_owner(a: &Identity, b: &Identity) -> bool {
 /// §7.6: an oracle answer counts as resolved only when its own `account_uuid` is a
 /// non-empty string; without one it carries no attribution signal and is treated exactly
 /// like no answer at all (the "could not verify" notice path), never compared by email.
-fn oracle_resolved(owner: Option<Identity>) -> Option<Identity> {
+pub(crate) fn oracle_resolved(owner: Option<Identity>) -> Option<Identity> {
     owner.filter(|o| o.account_uuid.as_deref().is_some_and(|u| !u.is_empty()))
 }
 
@@ -142,6 +142,10 @@ pub(crate) fn check_identity_conflict(
     Ok(())
 }
 
+/// The domain of the email `add-token` makes up for an account added without one (§10.2): no
+/// login page can be filled in with it.
+pub(crate) const PLACEHOLDER_DOMAIN: &str = "@token.local";
+
 /// §10.2's default email, `<prefix>-<N>@token.local`, with N the position the token goes to,
 /// or the next N no account holds when that identity is taken. A defaulted identity never
 /// names an existing account, so a plain `add-token` never replaces one: only an explicit
@@ -155,7 +159,7 @@ fn unused_token_identity(
 ) -> Result<Identity, EngineError> {
     let mut n = position;
     loop {
-        let identity = p.token_identity(&format!("{prefix}-{n}@token.local"));
+        let identity = p.token_identity(&format!("{prefix}-{n}{PLACEHOLDER_DOMAIN}"));
         let key = p.identity_key(&identity);
         if store
             .find_by_identity_key(provider, key.as_str())?
@@ -183,19 +187,22 @@ pub(crate) struct LoginSource {
     pub(crate) from_live: bool,
     /// The live identity names the account (§12.5 "A replacement records its own evidence").
     pub(crate) live_names_account: bool,
-    /// The `events` row's kind: `add`, or `import` (§13.3).
+    /// The `events` row's kind: `add`, `import` (§13.3) or `login`.
     pub(crate) event: EventKind,
     /// A new account's `added_at`, epoch ms: an import keeps the file's (§13.3); `None` is now.
     pub(crate) added_at: Option<i64>,
+    /// A new account the live identity names is recorded as superseding the live login, as a
+    /// replacement records it (login spec §3.4); only `login` sets it.
+    pub(crate) supersede_new: bool,
 }
 
 /// What `prepare` validates: the identity being added and where it should land.
-struct AddRequest<'a> {
-    identity: &'a Identity,
-    claimed_uuid: Option<&'a str>,
-    position: Option<u32>,
-    alias: Option<&'a str>,
-    yes: bool,
+pub(crate) struct AddRequest<'a> {
+    pub(crate) identity: &'a Identity,
+    pub(crate) claimed_uuid: Option<&'a str>,
+    pub(crate) position: Option<u32>,
+    pub(crate) alias: Option<&'a str>,
+    pub(crate) yes: bool,
 }
 
 /// What `commit_login` writes: the login and where it should land.
@@ -358,7 +365,11 @@ impl Engine {
     /// §10.3 Guard, before `remove_locked` deletes anything of `row`: it is not session-owned
     /// (§12.5), and its profile holds no history that deleting it would delete or leave split
     /// (§12.2, `refuse_profile_split`). Either refusal leaves everything as it was.
-    fn refuse_destroying(&self, p: &dyn Provider, row: &AccountRow) -> Result<(), EngineError> {
+    pub(crate) fn refuse_destroying(
+        &self,
+        p: &dyn Provider,
+        row: &AccountRow,
+    ) -> Result<(), EngineError> {
         self.refuse_session_owned(p, row)?;
         self.refuse_profile_split(p, row)?;
         self.refuse_live_profile_item(p, row)?;
@@ -601,7 +612,7 @@ impl Engine {
     /// lock is taken, and each re-checks the authoritative value under the lock via
     /// `prepare`. `move_to` calls this after the lock is already held, where this call's own
     /// check is the authoritative one.
-    fn next_position_precheck(
+    pub(crate) fn next_position_precheck(
         &self,
         provider: &ProviderId,
         position: Option<u32>,
@@ -618,7 +629,7 @@ impl Engine {
 
     /// Pure validation, no mutation: which account is written, which occupant it would
     /// replace, and whether that is allowed.
-    fn prepare(
+    pub(crate) fn prepare(
         &self,
         store: &Store,
         p: &dyn Provider,
@@ -644,6 +655,7 @@ impl Engine {
                 return Err(EngineError::NeedsConfirmation {
                     position: pos,
                     occupant: o.label.clone(),
+                    id: o.id.clone(),
                 });
             }
         }
@@ -669,7 +681,7 @@ impl Engine {
         })
     }
 
-    fn lock_prepared(&self, prep: &Prepared) -> Result<Vec<AccountLock>, EngineError> {
+    pub(crate) fn lock_prepared(&self, prep: &Prepared) -> Result<Vec<AccountLock>, EngineError> {
         let mut ids = vec![&prep.id];
         if let Some(o) = &prep.occupant {
             ids.push(&o.id);
@@ -727,6 +739,7 @@ impl Engine {
                     login_expires_at: p.login_expires_at(secret),
                     from_live: source.from_live,
                 };
+                crate::hooks::point(self, "commit-before-write")?;
                 // §12.5 step 1, with the default home's evidence in the same transaction.
                 store.begin_replacement(
                     lock_for(&row.id),
@@ -752,10 +765,12 @@ impl Engine {
                     return Err(e.into());
                 }
                 store.finish_replacement(lock_for(&row.id), self.source(), self.now_ms())?;
+                crate::hooks::point(self, "commit-after-vault")?;
             }
             None => {
+                crate::hooks::point(self, "commit-before-write")?;
                 // At a free position first; it moves once any occupant is gone.
-                store.insert_account(&NewAccount {
+                let new = NewAccount {
                     id: &prep.id,
                     provider,
                     position: store.next_position(provider)?,
@@ -765,7 +780,14 @@ impl Engine {
                     alias: None,
                     login_expires_at: p.login_expires_at(secret),
                     added_at: source.added_at.unwrap_or_else(|| self.now_ms()),
-                })?;
+                };
+                // Login spec §3.4: the activation it replaced, when it supersedes the live login.
+                let superseded = if source.supersede_new && source.live_names_account {
+                    Some(store.insert_account_superseding(&new)?)
+                } else {
+                    store.insert_account(&new)?;
+                    None
+                };
                 if let Err(e) = self.vault.store(lock_for(&prep.id), secret, p) {
                     // The write may have landed and failed only its read-back. A new account
                     // has no earlier generation to keep, so whatever it left goes with the row:
@@ -777,9 +799,15 @@ impl Engine {
                             "could not remove the vault entry of an account that was never added"
                         );
                     }
-                    store.delete_account(&prep.id)?;
+                    match &superseded {
+                        Some(prev) => {
+                            store.delete_account_restoring(&prep.id, provider, prev.as_ref())?
+                        }
+                        None => store.delete_account(&prep.id)?,
+                    }
                     return Err(e.into());
                 }
+                crate::hooks::point(self, "commit-after-vault")?;
             }
         }
         if let Some(occupant) = &prep.occupant {
@@ -930,6 +958,7 @@ impl Engine {
                     live_names_account: true,
                     event: EventKind::Add,
                     added_at: None,
+                    supersede_new: false,
                 },
             },
         )?;
@@ -1014,15 +1043,7 @@ impl Engine {
                 identity.label, existing.kind
             )));
         }
-        // §12.5: whether the live identity names this account, read now that its lock is
-        // held: a file read, with no Keychain. One that cannot be read leaves the evidence
-        // undecidable, and either guess can cost a replacement its protection, so nothing is
-        // written (B.1).
-        let live_names_account = match p.live_identity(&self.env) {
-            Read::Present(live) => p.identity_key(&live) == p.identity_key(&identity),
-            Read::Absent => false,
-            Read::Unreadable(e) => return Err(EngineError::Unreadable(e)),
-        };
+        let live_names_account = self.live_names(p.as_ref(), &p.identity_key(&identity))?;
         let (account, created) = self.commit_login(
             &store,
             p.as_ref(),
@@ -1040,6 +1061,7 @@ impl Engine {
                     live_names_account,
                     event: EventKind::Add,
                     added_at: None,
+                    supersede_new: false,
                 },
             },
         )?;
@@ -1050,9 +1072,25 @@ impl Engine {
         })
     }
 
+    /// §12.5: whether the live identity names the login whose identity key is `key`, read under
+    /// that account's lock: a file read, with no Keychain. One that cannot be read leaves the
+    /// evidence undecidable, and either guess can cost a replacement its protection, so nothing
+    /// is written (B.1).
+    pub(crate) fn live_names(
+        &self,
+        p: &dyn Provider,
+        key: &IdentityKey,
+    ) -> Result<bool, EngineError> {
+        match p.live_identity(&self.env) {
+            Read::Present(live) => Ok(p.identity_key(&live) == *key),
+            Read::Absent => Ok(false),
+            Read::Unreadable(e) => Err(EngineError::Unreadable(e)),
+        }
+    }
+
     /// Never creates the store (§5): a missing store means a missing account, not an empty
     /// one to open.
-    fn managed_row(&self, id: &AccountId) -> Result<AccountRow, EngineError> {
+    pub(crate) fn managed_row(&self, id: &AccountId) -> Result<AccountRow, EngineError> {
         let row = match self.existing_store()? {
             Some(s) => s.account(id)?,
             None => None,

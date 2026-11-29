@@ -756,6 +756,20 @@ fn an_unknown_default_provider_names_the_ones_this_build_has() {
 }
 
 #[test]
+fn config_list_leaves_the_login_tables_out() {
+    let d = tempfile::tempdir().unwrap();
+    for args in [&["config", "list"][..], &["config", "list", "--json"][..]] {
+        write_config(d.path(), "");
+        let without = ok(d.path(), args);
+        write_config(
+            d.path(),
+            "[provider.claude-code.login]\nbrowser = [\"firefox\"]\n[provider.claude-code.login.browsers]\n\"work\" = [\"chromium\"]\n",
+        );
+        assert_eq!(ok(d.path(), args), (without.0, String::new()), "{args:?}");
+    }
+}
+
+#[test]
 fn config_list_leaves_mappings_out() {
     let d = tempfile::tempdir().unwrap();
     write_config(

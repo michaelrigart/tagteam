@@ -19,6 +19,8 @@ use tagteam_core::{AccountId, PollBudget, PollPlan, ProviderId, Window, WindowKi
 use tagteam_engine::account_lock::AccountLock;
 use tagteam_engine::auto::{AutoEvent, EventSink};
 use tagteam_engine::lifecycle::{AddOptions, AddTokenOptions};
+use tagteam_engine::login::dir::login_root;
+use tagteam_engine::login::{LoginRequest, LoginStarted, Replace};
 use tagteam_engine::oracle::Oracle;
 use tagteam_engine::registry::ProviderRegistry;
 use tagteam_engine::session::detect_run_shell;
@@ -41,7 +43,7 @@ use tagteam_provider::security::{LINE_LIMIT, RunResult, Runner, SecurityCli};
 use tagteam_provider::splice::{get_top_level, remove_top_level, replace_top_level};
 use tagteam_provider::{
     Cancel, Clock, Credential, Env, FakeClock, FakeKeychain, FlockGuard, Identity, IdentitySurface,
-    MutationGuard, ProcessStamp, Provider, Read, ScriptedHttp,
+    ItemName, MutationGuard, ProcessStamp, Provider, Read, ScriptedHttp,
 };
 
 pub fn identity(email: &str) -> Identity {
@@ -52,6 +54,15 @@ pub fn identity(email: &str) -> Identity {
         org_name: None,
         account_uuid: None,
         raw: json!({"emailAddress": email}),
+    }
+}
+
+/// What the oracle answers for `email`'s login as `Fx::oauth_account` shapes it: `identity` with
+/// the account uuid `uuid-{email}`.
+pub fn owner(email: &str) -> Identity {
+    Identity {
+        account_uuid: Some(format!("uuid-{email}")),
+        ..identity(email)
     }
 }
 
@@ -163,6 +174,11 @@ pub fn mutation_lock_free(env: &Env) -> bool {
     let mut probe = env.clone();
     probe.cancel = Cancel::new();
     MutationGuard::acquire(&probe, Duration::ZERO).is_ok()
+}
+
+/// Whether `id`'s account lock is free right now; takes and drops it if so.
+pub fn account_lock_free(env: &Env, id: &AccountId) -> bool {
+    AccountLock::try_acquire(env, id).unwrap().is_some()
 }
 
 /// The mutation lock, taken directly under a token of its own, as `mutation_lock_free` takes it.
@@ -1328,6 +1344,87 @@ impl Fx {
     }
 }
 
+/// What `Fx::plant_login` leaves under `login/` (login spec §3.3). `Plant::default()` is a set-up
+/// that finished: `lock`, `home/` and a `record` naming `home`'s own items, none of them held.
+#[derive(Default)]
+pub struct Plant {
+    /// The spelling `record` names; `None` is `home`'s own, as set-up spells it.
+    pub spelling: Option<String>,
+    /// The items `record` names; `None` is the spelling's `home_items` in `fx.env`.
+    pub items: Option<Vec<ItemName>>,
+    /// `record`'s bytes as they are, in place of the one built from `spelling` and `items`.
+    pub record: Option<Vec<u8>>,
+    /// Each item put in `fx.kc`, and `home/.credentials.json` written, all holding
+    /// `Planted::credential`.
+    pub credential: bool,
+    /// `lock` held in `Planted`, as a running login holds it.
+    pub held: bool,
+}
+
+/// A login directory `Fx::plant_login` made.
+pub struct Planted {
+    pub dir: PathBuf,
+    pub home: PathBuf,
+    pub spelling: String,
+    pub items: Vec<ItemName>,
+    /// What each item and the credential file hold when planted with them.
+    pub credential: Vec<u8>,
+    pub lock: Option<FlockGuard>,
+}
+
+impl Fx {
+    /// `<data_dir>/login/<name>/` as a set-up would leave it, adjusted by `plant`.
+    pub fn plant_login(&self, name: &str, plant: Plant) -> Planted {
+        let root = login_root(&self.env);
+        let dir = root.join(name);
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        for d in [&root, &dir, &home] {
+            fs::set_permissions(d, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let lock = FlockGuard::try_lock(&dir.join("lock")).unwrap().unwrap();
+        let spelling = plant
+            .spelling
+            .unwrap_or_else(|| self.cc.profile_spelling(&fs::canonicalize(&home).unwrap()));
+        let items = plant
+            .items
+            .unwrap_or_else(|| self.cc.home_items(&self.env, &spelling));
+        let record = plant.record.unwrap_or_else(|| {
+            json!({
+                "format": "tagteam-login",
+                "version": 1,
+                "provider": self.provider().as_str(),
+                "spelling": spelling,
+                "items": items
+                    .iter()
+                    .map(|i| json!({"service": i.service, "account": i.account}))
+                    .collect::<Vec<_>>(),
+            })
+            .to_string()
+            .into_bytes()
+        });
+        fs::write(dir.join("record"), record).unwrap();
+        fs::set_permissions(dir.join("record"), fs::Permissions::from_mode(0o600)).unwrap();
+        let credential = Self::credential_json("login@x.co", &format!("rt-{name}"))
+            .to_string()
+            .into_bytes();
+        if plant.credential {
+            for item in &items {
+                self.kc.put(&item.service, &item.account, &credential);
+            }
+            fs::write(home.join(".credentials.json"), &credential).unwrap();
+        }
+        Planted {
+            dir,
+            home,
+            spelling,
+            items,
+            credential,
+            lock: plant.held.then_some(lock),
+        }
+    }
+}
+
 /// One engine with Claude Code and the test-only `FakeAgent` registered over one Env, Keychain,
 /// store and `ScriptedHttp` (§15.2). `fx` is the Claude Code fixture it is built on: `fx.engine`
 /// sees Claude Code alone but shares this engine's store and vault, so `fx.add` and
@@ -1340,8 +1437,13 @@ pub struct FakeFx {
 
 impl FakeFx {
     pub fn new() -> Self {
+        Self::with_fake(FakeAgent::new().with_lock_budget(Duration::from_secs(2)))
+    }
+
+    /// `new` over `fake`, as the test built it.
+    pub fn with_fake(fake: FakeAgent) -> Self {
         let fx = Fx::new();
-        let fake = Arc::new(FakeAgent::new().with_lock_budget(Duration::from_secs(2)));
+        let fake = Arc::new(fake);
         let engine = Self::build(&fx, &fake, EventSource::Cli);
         FakeFx { fx, fake, engine }
     }
@@ -2148,6 +2250,53 @@ impl Fx {
     /// An engine for this fixture's own home whose `PATH` is `dir`.
     pub fn engine_on_path(&self, dir: &Path) -> Engine {
         self.engine_with_env(Self::with_path(&self.env, dir))
+    }
+
+    /// A fixture whose `PATH` is `<root>/bin`, holding a `claude` that no engine test runs.
+    pub fn login_ready() -> Self {
+        Self::login_ready_on(Platform::MacOs)
+    }
+
+    pub fn login_ready_on(platform: Platform) -> Self {
+        let fx = Self::with(platform, |e| {
+            let bin = e.home.parent().unwrap().join("bin");
+            e.vars.insert("PATH".into(), bin.into_os_string());
+        });
+        fx.fake_bin("claude");
+        fx
+    }
+
+    /// What `claude auth login` leaves in `started`'s directory: `email`'s `oauthAccount` in
+    /// `home/.claude.json`, and its credential with refresh token `rt` in the recorded OAuth item
+    /// (macOS) or `home/.credentials.json` (Linux).
+    pub fn child_logs_in(&self, started: &LoginStarted, email: &str, rt: &str) {
+        let home = started.dir().home();
+        fs::write(
+            home.join(".claude.json"),
+            json!({"oauthAccount": Self::oauth_account(email)}).to_string(),
+        )
+        .unwrap();
+        let credential = Self::credential_json(email, rt).to_string();
+        match self.platform {
+            Platform::MacOs => {
+                let item = &started.dir().record().unwrap().items[0];
+                self.kc
+                    .put(&item.service, &item.account, credential.as_bytes());
+            }
+            Platform::Linux => fs::write(home.join(".credentials.json"), credential).unwrap(),
+        }
+    }
+
+    /// A login of Claude Code that names no account, email, position or alias.
+    pub fn login_request(&self) -> LoginRequest {
+        LoginRequest {
+            provider: self.provider(),
+            account: None,
+            email: None,
+            position: None,
+            alias: None,
+            replace: Replace::Ask,
+        }
     }
 
     /// `~/<rel>` under `~/work`, created: a directory `run` starts in (§12.1).

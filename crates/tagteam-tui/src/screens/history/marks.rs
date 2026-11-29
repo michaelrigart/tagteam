@@ -34,7 +34,7 @@ pub(crate) fn mark(e: &EventView) -> Mark {
         EventKind::SwitchRecovered => of("⇄", Role::Text, 3),
         EventKind::AutoswitchResumed => of("‖", Role::Muted, 2),
         EventKind::Unquarantine => of("✓", Role::Ok, 1),
-        EventKind::Add | EventKind::Import => of("+", Role::Muted, 1),
+        EventKind::Add | EventKind::Import | EventKind::Login => of("+", Role::Muted, 1),
         EventKind::Remove => of("-", Role::Muted, 1),
     }
 }
@@ -53,7 +53,7 @@ mod tests {
         use EventKind::*;
         use EventSource::{Auto, Cli, Daemon};
         // §7.4's table, row by row; a kind with no source of its own is any source's.
-        let table: [(EventKind, Option<EventSource>, &str, Role, u8); 13] = [
+        let table: [(EventKind, Option<EventSource>, &str, Role, u8); 14] = [
             (SwitchFailed, None, "✕", Role::Crit, 6),
             (AllExhausted, None, "✕", Role::Crit, 6),
             (Quarantine, None, "✕", Role::Crit, 6),
@@ -66,6 +66,7 @@ mod tests {
             (Unquarantine, None, "✓", Role::Ok, 1),
             (Add, None, "+", Role::Muted, 1),
             (Import, None, "+", Role::Muted, 1),
+            (Login, None, "+", Role::Muted, 1),
             (Remove, None, "-", Role::Muted, 1),
         ];
         for kind in EventKind::ALL {

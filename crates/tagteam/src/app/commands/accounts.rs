@@ -365,7 +365,9 @@ impl App<'_, '_> {
         write: impl Fn(&Engine, bool) -> Result<T, EngineError>,
     ) -> Result<T, Failure> {
         match write(&self.engine, yes) {
-            Err(EngineError::NeedsConfirmation { position, occupant }) if self.can_prompt() => {
+            Err(EngineError::NeedsConfirmation {
+                position, occupant, ..
+            }) if self.can_prompt() => {
                 let question = format!("Position {position} holds {occupant}. Replace it?");
                 let yes = self.io.prompter.confirm(&question, false);
                 self.after_prompt()?;

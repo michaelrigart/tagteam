@@ -21,6 +21,7 @@ str_enum! {
         Unquarantine => "unquarantine",
         Add => "add",
         Import => "import",
+        Login => "login",
         Remove => "remove",
         SwitchFailed => "switch-failed",
         AllExhausted => "all-exhausted",
@@ -29,7 +30,7 @@ str_enum! {
     }
 }
 
-/// §5.3's auto-line kinds, in its order; `add`, `import` and `remove` are not.
+/// §5.3's auto-line kinds, in its order; `add`, `import`, `login` and `remove` are not.
 pub const AUTO_LINE_KINDS: [EventKind; 8] = [
     EventKind::Switch,
     EventKind::SwitchRecovered,
@@ -62,6 +63,7 @@ mod tests {
             ("unquarantine", EventKind::Unquarantine),
             ("add", EventKind::Add),
             ("import", EventKind::Import),
+            ("login", EventKind::Login),
             ("remove", EventKind::Remove),
             ("switch-failed", EventKind::SwitchFailed),
             ("all-exhausted", EventKind::AllExhausted),

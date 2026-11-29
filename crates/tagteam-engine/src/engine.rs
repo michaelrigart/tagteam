@@ -141,6 +141,8 @@ pub struct Engine {
     #[cfg(feature = "test-hooks")]
     #[allow(clippy::type_complexity)]
     pub(crate) on_point: Mutex<Vec<(&'static str, Box<dyn Fn() + Send + Sync>)>>,
+    #[cfg(feature = "test-hooks")]
+    pub(crate) login_names: Mutex<std::collections::VecDeque<String>>,
 }
 
 impl Engine {
@@ -168,6 +170,8 @@ impl Engine {
             fail_at: Mutex::new(None),
             #[cfg(feature = "test-hooks")]
             on_point: Mutex::new(Vec::new()),
+            #[cfg(feature = "test-hooks")]
+            login_names: Mutex::new(std::collections::VecDeque::new()),
         }
     }
 
@@ -774,6 +778,14 @@ impl Engine {
     /// points of one run (a lock taken at one and released at another).
     pub fn also_on_point(&self, name: &'static str, callback: Box<dyn Fn() + Send + Sync>) {
         self.on_point.lock().unwrap().push((name, callback));
+    }
+
+    /// The names the next login directories take, in order, before random ones.
+    pub fn queue_login_names(&self, names: &[&str]) {
+        self.login_names
+            .lock()
+            .unwrap()
+            .extend(names.iter().map(|n| (*n).to_owned()));
     }
 }
 

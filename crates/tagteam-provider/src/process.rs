@@ -591,7 +591,17 @@ fn collect(
 /// `spawn` returns once the child has exec'd, so a signal sent to its pid after that reaches
 /// the launch command itself.
 pub fn spawn_session(spec: &SpawnSpec, inherit: Option<RawFd>) -> io::Result<Child> {
+    spawn_session_with(spec, inherit, Stdio::inherit())
+}
+
+/// `spawn_session` with the child's standard output sent to `stdout`.
+pub fn spawn_session_with(
+    spec: &SpawnSpec,
+    inherit: Option<RawFd>,
+    stdout: Stdio,
+) -> io::Result<Child> {
     let mut cmd = command(spec);
+    cmd.stdout(stdout);
     if let Some(fd) = inherit {
         // SAFETY: the closure runs in the forked child before exec, where only
         // async-signal-safe work is allowed: it makes two fcntl(2) calls on an integer and
@@ -773,6 +783,7 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::fs::File;
+    use std::io::Read as _;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -1500,6 +1511,21 @@ mod tests {
         let _fork = fork_guard();
         let err = spawn_session(&sh("exit 0"), Some(10_000)).unwrap_err();
         assert_eq!(err.raw_os_error(), Some(libc::EBADF));
+    }
+
+    #[test]
+    fn a_session_s_stdout_goes_where_it_is_sent() {
+        let _fork = fork_guard();
+        let mut child = spawn_session_with(&sh("echo out"), None, Stdio::piped()).unwrap();
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(out, "out\n");
     }
 
     #[test]

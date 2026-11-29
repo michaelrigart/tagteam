@@ -7,11 +7,11 @@ use tagteam_core::ProviderId;
 use tagteam_core::autoswitch::AutoStrategy;
 use tagteam_core::tokens::{CardOverride, PriceOverride};
 use tagteam_engine::settings::{
-    self, AccountsView, CEILING_RANGE, COOLDOWN_SECONDS_RANGE, Choices, ColorMode,
+    self, AccountsView, BrowserEntry, CEILING_RANGE, COOLDOWN_SECONDS_RANGE, Choices, ColorMode,
     HISTORY_RETENTION_DAYS_RANGE, HYSTERESIS_PCT_RANGE, INTERVAL_SECONDS_RANGE, Inspection, KEYS,
-    Key, KeyKind, KeyState, MappingEntry, NotifyEvent, STATUSLINE_PLACEHOLDERS, Settings,
-    SettingsError, Source, THRESHOLD_RANGE, TOKENS_RETENTION_DAYS_RANGE, UNHEALTHY_TICKS_RANGE,
-    Value, inspect, is_statusline_placeholder, parse_bool, resolve,
+    Key, KeyKind, KeyState, LoginSettings, MappingEntry, NotifyEvent, STATUSLINE_PLACEHOLDERS,
+    Settings, SettingsError, Source, THRESHOLD_RANGE, TOKENS_RETENTION_DAYS_RANGE,
+    UNHEALTHY_TICKS_RANGE, Value, inspect, is_statusline_placeholder, parse_bool, resolve,
 };
 use tagteam_provider::Env;
 
@@ -162,6 +162,7 @@ file_fallback = false
                 )])
             )]),
             mappings: Vec::new(),
+            login: LoginSettings::default(),
             daemon_autoswitch: false,
             notify_enabled: false,
             notify_events: vec![NotifyEvent::Limit, NotifyEvent::Switch],
@@ -2860,4 +2861,118 @@ fn keychain_file_fallback_is_refused_in_a_provider_table() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn login_browser_entries_are_read_as_written() {
+    let (settings, warnings) = load(
+        r#"
+[provider.claude-code.login]
+browser = ["open", "-a", "Safari"]
+
+[provider.claude-code.login.browsers]
+"work" = ["firefox"]
+"a@x.co" = ["chromium", "--incognito"]
+
+[provider.fake-agent.login]
+browser = ["other"]
+"#,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        settings.login,
+        LoginSettings {
+            browser: Some(BrowserEntry {
+                dotted: "provider.claude-code.login.browser".into(),
+                key: None,
+                command: Ok(models(&["open", "-a", "Safari"])),
+            }),
+            browsers: vec![
+                BrowserEntry {
+                    dotted: "provider.claude-code.login.browsers.\"work\"".into(),
+                    key: Some("work".into()),
+                    command: Ok(models(&["firefox"])),
+                },
+                BrowserEntry {
+                    dotted: "provider.claude-code.login.browsers.\"a@x.co\"".into(),
+                    key: Some("a@x.co".into()),
+                    command: Ok(models(&["chromium", "--incognito"])),
+                },
+            ],
+        }
+    );
+}
+
+#[test]
+fn a_malformed_browser_entry_warns_and_is_kept() {
+    let (settings, warnings) = load(
+        r#"
+[provider.claude-code.login]
+browser = "open"
+
+[provider.claude-code.login.browsers]
+"empty" = []
+"number" = [1]
+"newline" = ["a\n"]
+"nul" = ["a\u0000"]
+"#,
+    );
+    let entries: Vec<&BrowserEntry> = settings
+        .login
+        .browser
+        .iter()
+        .chain(&settings.login.browsers)
+        .collect();
+    assert_eq!(entries.len(), 5);
+    for entry in &entries {
+        assert!(entry.command.is_err(), "{entry:?}");
+    }
+    assert_eq!(warnings.len(), 5, "{warnings:?}");
+    for entry in entries {
+        let hits = warnings
+            .iter()
+            .filter(|w| w.contains(&format!("`{}`", entry.dotted)))
+            .count();
+        assert_eq!(hits, 1, "{}: {warnings:?}", entry.dotted);
+    }
+    assert!(warnings.iter().all(|w| w.ends_with(
+        "must be a non-empty array of strings without a NUL or a newline; a login it applies to is refused"
+    )));
+}
+
+#[test]
+fn browsers_that_is_not_a_table_warns_and_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env::for_test(dir.path());
+    fs::create_dir_all(env.config_dir()).unwrap();
+    let path = settings::config_path(&env);
+    fs::write(&path, "[provider.claude-code.login]\nbrowsers = [\"x\"]\n").unwrap();
+    let (settings, warnings) = Settings::load(&env, &ProviderId::new(PROVIDER));
+    assert_eq!(settings.login, LoginSettings::default());
+    assert_eq!(
+        warnings,
+        [format!(
+            "{}: `provider.claude-code.login.browsers` must be a table (ignored)",
+            path.display()
+        )]
+    );
+}
+
+#[test]
+fn the_login_tables_pass_the_unknown_key_check() {
+    let known = r#"
+[provider.claude-code.login]
+browser = ["open"]
+other = 1
+
+[provider.claude-code.login.browsers]
+"work" = ["firefox"]
+"#;
+    assert!(
+        inspect_as(known, PROVIDER).unknown.is_empty(),
+        "{:?}",
+        inspect_as(known, PROVIDER).unknown
+    );
+    let top = "[login]\nbrowser = [\"x\"]\n";
+    assert_eq!(inspect_as(top, PROVIDER).unknown, ["login.browser"]);
 }

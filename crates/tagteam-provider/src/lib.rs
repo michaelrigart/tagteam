@@ -81,7 +81,7 @@ pub use process::ScriptedSpawner;
 pub use process::{
     Captured, Discarded, ExitWatch, Liveness, ProcessSpawner, ProcessStamp, SpawnSpec,
     SystemSpawner, Watched, current_uid, exec_command, exit_code, find_on_path, run_bounded,
-    run_captured, run_discarded, spawn_session,
+    run_captured, run_discarded, spawn_session, spawn_session_with,
 };
 pub use profile::{
     LAUNCH_DIR, LINKS_FILE, LinksRecord, MARKER_FILE, PENDING_LAUNCH_DIR, PendingEntry,
@@ -92,9 +92,9 @@ pub use profile::{
 pub use provider::ValidateRequest;
 pub use provider::{
     BeforeFallback, Capabilities, CapturedLogin, CredLocks, DeadReason, DoomedEntry, EntryKind,
-    Fallback, Identity, IdentitySurface, KindTraits, LiveAuth, LiveChange, LiveLockSet, LiveLocks,
-    MergeReport, MustShare, Provider, ProviderError, RefreshResult, SecretStore, SessionEnv,
-    SharePolicy, StoredLogin, TransientKind, Undo, UsageResult, Validity, Written,
+    Fallback, Identity, IdentitySurface, ItemName, KindTraits, LiveAuth, LiveChange, LiveLockSet,
+    LiveLocks, MergeReport, MustShare, Provider, ProviderError, RefreshResult, SecretStore,
+    SessionEnv, SharePolicy, StoredLogin, TransientKind, Undo, UsageResult, Validity, Written,
 };
 pub use provider::{ProviderVars, ProviderWords};
 pub use read::{Read, ReadError};
