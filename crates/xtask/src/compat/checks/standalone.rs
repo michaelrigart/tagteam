@@ -711,8 +711,9 @@ mod tests {
     #[test]
     fn the_check_passes_on_a_claude_that_opens_the_browser_command() {
         let _serial = serial();
-        let (mut ctx, tools) =
-            rig("trap 'exit 130' INT\necho '@URL@'\n\"$BROWSER\" '@URL@'\n/bin/sleep 30 &\nwait\n");
+        let (mut ctx, tools) = rig(
+            "[ \"$*\" = 'auth login --claudeai' ] || exit 2\ntrap 'exit 130' INT\necho '@URL@'\n\"$BROWSER\" '@URL@'\n/bin/sleep 30 &\nwait\n",
+        );
         let started = Instant::now();
         let outcome = check(&mut ctx).unwrap();
         assert!(started.elapsed() < Duration::from_secs(10));
@@ -960,7 +961,7 @@ mod tests {
     fn a_signal_while_claude_is_given_time_to_exit_is_the_interruption() {
         let _serial = serial();
         let (mut ctx, tools) = rig(
-            "trap '' INT\n\"$BROWSER\" '@URL@'\n/bin/sleep 1\n: > @TOOLS@/ready\n/bin/sleep 30 &\nwait\n",
+            "held() { : > @TOOLS@/ready; while :; do /bin/sleep 1; done; }\ntrap held INT\n\"$BROWSER\" '@URL@'\n/bin/sleep 30 &\nwait\n",
         );
         let token = ctx.cancel.clone();
         let signaller = {
