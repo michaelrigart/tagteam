@@ -1,6 +1,11 @@
 # tagteam login — increment 2 (compat) implementation plan
 
-**Status:** In progress
+**Status:** Implemented — #73
+
+**Completed (2026-11-29):** every task below was run, and this plan is not to be run again. It
+was executed as it stood after the sixth plan-review round, without Codex's approval of it, on
+Michael's say. What the task reviews and the pre-merge review changed afterwards is in #73, not
+here.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: the `plan-run` skill runs this plan task by task.
 > Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -26,8 +31,8 @@ tests with `/bin/sh` stand-ins for `claude` and `tagteam`.
 references are as of `d5b0f818` and will drift.
 
 **Size:** planned at about 305 lines of non-test code against S§7's 225 (stop line 337). Task 1
-alone came to about 400; Michael kept the increment whole on 2026-11-29, and S§7 now estimates
-about 535 (stop line 800).
+alone came to about 400; Michael kept the increment whole on 2026-11-29. It ended at about 600
+(2,001 as `change-facts` counts), which he accepted as an exception to the ceiling (S§7).
 
 ## Global Constraints
 
