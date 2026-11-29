@@ -543,7 +543,8 @@ in the source files).
 The pre-merge review then added tests and fixes: the increment ended at about 600 lines of
 non-test code, and at 2,001 lines as `change-facts` counts, one over the 2,000 ceiling. Michael
 accepted that as an exception on 2026-11-29 and kept the one pull request (#73): the overshoot
-is tests in the source files, and the code had been reviewed and approved as one piece.
+is tests in the source files, and the code had been reviewed and approved as one piece. One
+more test, from the review of that record, brought the figure to 2,037.
 
 ## 8. Left to the builder
 

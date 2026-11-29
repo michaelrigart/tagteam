@@ -32,7 +32,7 @@ references are as of `d5b0f818` and will drift.
 
 **Size:** planned at about 305 lines of non-test code against S§7's 225 (stop line 337). Task 1
 alone came to about 400; Michael kept the increment whole on 2026-11-29. It ended at about 600
-(2,001 as `change-facts` counts), which he accepted as an exception to the ceiling (S§7).
+(about 2,040 as `change-facts` counts), which he accepted as an exception to the ceiling (S§7).
 
 ## Global Constraints
 
