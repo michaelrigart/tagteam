@@ -65,6 +65,14 @@ pub const CHECKS: &[Check] = &[
         standalone::locked_file_probe,
     ),
     check(
+        "auth-login-env",
+        "`claude auth login` in a scratch home runs the `BROWSER` command with one https URL whose redirect is on localhost, and writes no credential (login spec §1.3, §4)",
+        Phase::Standalone,
+        false,
+        None,
+        standalone::auth_login_env,
+    ),
+    check(
         "auth-status",
         "`claude auth status --json`: every §12.3 outcome, the exported spelling, and a setup token's authMethod",
         Phase::Profile,
@@ -505,6 +513,7 @@ mod tests {
             ids,
             [
                 "locked-file-probe",
+                "auth-login-env",
                 "auth-status",
                 "auth-status-read-only",
                 "profile-keychain-item",

@@ -5,6 +5,7 @@
 //! helpers keep to that. A profile is dropped only once the vault holds its generation or a newer
 //! one, and a credential is changed only by its expiry, never by its tokens.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,6 +143,25 @@ impl Place {
     }
 }
 
+/// Whether the item of `kind` that CC names from a spelling exists; an `Err` is an answer
+/// that could not be had. `security` in a run on macOS; a stand-in in every unit test.
+pub type ItemLookup = Box<dyn Fn(&Roots, &str, ItemKind) -> Result<bool, HarnessError>>;
+
+/// The real lookup on macOS; elsewhere CC keeps no items, so every answer is `Ok(false)`.
+pub fn real_items(macos: bool) -> ItemLookup {
+    Box::new(move |roots, spelling, kind| {
+        if !macos {
+            return Ok(false);
+        }
+        let item = CcItem::of(roots, spelling, kind)?;
+        match item.exists() {
+            Read::Present(()) => Ok(true),
+            Read::Absent => Ok(false),
+            Read::Unreadable(e) => Err(harness(format!("{}: {e}", item.service))),
+        }
+    })
+}
+
 pub struct Ctx {
     pub layout: Layout,
     pub roots: Roots,
@@ -164,6 +184,10 @@ pub struct Ctx {
     pub cancel: Cancel,
     /// The homes a check started a daemon in (`must_stop`), which cleanup stops.
     pub daemons: Vec<String>,
+    /// How `claim` asks whether an item exists.
+    pub items: ItemLookup,
+    /// The homes whose two item names were seen free before anything ran in them (`claim`).
+    pub claimed: RefCell<Vec<String>>,
 }
 
 impl Ctx {
@@ -222,6 +246,48 @@ impl Ctx {
         Ok(spelling)
     }
 
+    /// Records `spelling` as this run's own once the guard accepts it and neither item CC names
+    /// from it exists. A taken name, or an answer that could not be had, is an error, and the
+    /// home is not recorded.
+    pub fn claim(&self, spelling: &str) -> Result<(), HarnessError> {
+        let services = self.roots.services(spelling)?;
+        let answers = [ItemKind::OAuth, ItemKind::ManagedKey]
+            .map(|kind| (self.items)(&self.roots, spelling, kind));
+        for (service, answer) in services.iter().zip(answers) {
+            if answer? {
+                return Err(harness(format!(
+                    "the Keychain item {service} already exists, so {spelling} is not this run's to use: run again"
+                )));
+            }
+        }
+        self.claimed.borrow_mut().push(spelling.to_owned());
+        Ok(())
+    }
+
+    /// `forget`, for a home `claim` recorded; any other home is refused and nothing is deleted.
+    pub fn forget_claimed(&self, spelling: &str) -> Result<(), HarnessError> {
+        if !self.claimed.borrow().iter().any(|c| c == spelling) {
+            return Err(harness(format!(
+                "{spelling} was never claimed: nothing was deleted"
+            )));
+        }
+        if fs::symlink_metadata(spelling).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(harness(format!(
+                "{spelling} is no longer the directory this run made: nothing was deleted"
+            )));
+        }
+        self.forget(spelling)
+    }
+
+    /// A new CC home `homes/<name>`, 0700, claimed before its directory is made.
+    pub fn claimed_home(&self, name: &str) -> Result<String, HarnessError> {
+        let dir = self.layout.homes().join(name);
+        let spelling = dir.to_string_lossy().into_owned();
+        self.claim(&spelling)?;
+        private_dir(&dir)?;
+        Ok(spelling)
+    }
+
     pub fn paths(&self, spelling: &str) -> CcPaths {
         CcPaths::resolve(&cc_env(
             spelling,
@@ -244,17 +310,28 @@ impl Ctx {
 
     /// Deletes the credential CC keeps for the home `spelling`: its OAuth and managed-key items
     /// (macOS), and its `.credentials.json` (the only store elsewhere), once the guard has
-    /// accepted the spelling.
+    /// accepted the spelling. Each of the three is attempted whatever the others did, and every
+    /// failure is reported.
     pub fn forget(&self, spelling: &str) -> Result<(), HarnessError> {
         self.roots.services(spelling)?;
+        let mut failed = Vec::new();
         if self.macos {
             for kind in [ItemKind::OAuth, ItemKind::ManagedKey] {
-                self.item(spelling, kind)?.delete()?;
+                if let Err(e) = self.item(spelling, kind).and_then(|item| item.delete()) {
+                    failed.push(e.0);
+                }
             }
         }
         match fs::remove_file(self.paths(spelling).credentials_file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                failed.push(HarnessError::from(e).0);
+            }
+            _ => {}
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(harness(failed.join("; ")))
         }
     }
 
@@ -748,12 +825,16 @@ impl Ctx {
             redact,
             cancel: Cancel::new(),
             daemons: Vec::new(),
+            items: Box::new(|_, _, _| Ok(false)),
+            claimed: RefCell::new(Vec::new()),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::*;
 
     #[test]
@@ -895,6 +976,166 @@ mod tests {
         assert!(!file.exists());
         ctx.forget(&home).unwrap();
         assert!(ctx.forget("/etc").is_err(), "the guard comes first");
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// What a stand-in item lookup answers, by kind, and what it was asked.
+    struct Shelf {
+        answers: RefCell<[Result<bool, String>; 2]>,
+        asked: RefCell<Vec<ItemKind>>,
+    }
+
+    impl Shelf {
+        fn new(oauth: Result<bool, &str>, managed: Result<bool, &str>) -> Rc<Self> {
+            let own = |a: Result<bool, &str>| a.map_err(str::to_owned);
+            Rc::new(Self {
+                answers: RefCell::new([own(oauth), own(managed)]),
+                asked: RefCell::new(Vec::new()),
+            })
+        }
+
+        fn lookup(self: &Rc<Self>) -> ItemLookup {
+            let shelf = Rc::clone(self);
+            Box::new(move |_, _, kind| {
+                shelf.asked.borrow_mut().push(kind);
+                let at = usize::from(kind == ItemKind::ManagedKey);
+                shelf.answers.borrow()[at].clone().map_err(harness)
+            })
+        }
+    }
+
+    #[test]
+    fn a_home_is_claimed_only_when_both_its_items_are_free() {
+        let scratch = crate::compat::layout::make_scratch().unwrap();
+        let mut ctx = offline_ctx(
+            &scratch,
+            PathBuf::from("/nonexistent/tagteam"),
+            Redactor::default(),
+        );
+        let spelling = format!("{}/homes/x", scratch.display());
+        let [oauth, managed] = ctx.roots.services(&spelling).unwrap();
+
+        for (answers, taken) in [
+            ((Ok(false), Ok(true)), Some(&managed)),
+            ((Ok(true), Ok(false)), Some(&oauth)),
+            ((Ok(false), Err("unreadable")), None),
+        ] {
+            let shelf = Shelf::new(answers.0, answers.1);
+            ctx.items = shelf.lookup();
+            let e = ctx.claim(&spelling).unwrap_err();
+            match taken {
+                Some(service) => assert!(
+                    e.0.contains(service.as_str()) && e.0.contains("run again"),
+                    "{e}"
+                ),
+                None => assert_eq!(e, harness("unreadable")),
+            }
+            assert!(ctx.claimed.borrow().is_empty());
+            assert_eq!(
+                *shelf.asked.borrow(),
+                [ItemKind::OAuth, ItemKind::ManagedKey],
+                "both kinds are asked"
+            );
+        }
+
+        let shelf = Shelf::new(Ok(false), Ok(false));
+        ctx.items = shelf.lookup();
+        assert_eq!(ctx.claim(&spelling), Ok(()));
+        assert_eq!(*ctx.claimed.borrow(), [spelling]);
+
+        shelf.asked.borrow_mut().clear();
+        assert!(ctx.claim("/etc").is_err(), "the guard refuses it");
+        assert!(shelf.asked.borrow().is_empty(), "and nothing is asked");
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn only_a_claimed_home_is_forgotten() {
+        let scratch = crate::compat::layout::make_scratch().unwrap();
+        let mut ctx = offline_ctx(
+            &scratch,
+            PathBuf::from("/nonexistent/tagteam"),
+            Redactor::default(),
+        );
+        ctx.items = Shelf::new(Ok(false), Ok(false)).lookup();
+        let home = ctx.new_home("x").unwrap();
+        let file = Path::new(&home).join(".credentials.json");
+        fs::write(&file, b"{}").unwrap();
+
+        let e = ctx.forget_claimed(&home).unwrap_err();
+        assert!(e.0.contains(&home), "{e}");
+        assert!(file.exists(), "nothing was deleted");
+
+        ctx.claim(&home).unwrap();
+        assert_eq!(ctx.forget_claimed(&home), Ok(()));
+        assert!(!file.exists());
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_claimed_home_replaced_by_a_link_is_not_forgotten() {
+        let scratch = crate::compat::layout::make_scratch().unwrap();
+        let mut ctx = offline_ctx(
+            &scratch,
+            PathBuf::from("/nonexistent/tagteam"),
+            Redactor::default(),
+        );
+        ctx.items = Shelf::new(Ok(false), Ok(false)).lookup();
+        let x = ctx.claimed_home("x").unwrap();
+        let other = ctx.new_home("other").unwrap();
+        let file = Path::new(&other).join(".credentials.json");
+        fs::write(&file, b"{}").unwrap();
+        fs::remove_dir(&x).unwrap();
+        std::os::unix::fs::symlink(&other, &x).unwrap();
+
+        let e = ctx.forget_claimed(&x).unwrap_err();
+        assert_eq!(
+            e.0,
+            format!("{x} is no longer the directory this run made: nothing was deleted")
+        );
+        assert!(file.exists(), "nothing was deleted");
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_claimed_home_is_claimed_before_it_exists() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = crate::compat::layout::make_scratch().unwrap();
+        let mut ctx = offline_ctx(
+            &scratch,
+            PathBuf::from("/nonexistent/tagteam"),
+            Redactor::default(),
+        );
+        let shelf = Shelf::new(Ok(false), Ok(false));
+        ctx.items = shelf.lookup();
+
+        let y = ctx.claimed_home("y").unwrap();
+        assert_eq!(y, format!("{}/homes/y", scratch.display()));
+        let mode = fs::metadata(&y).unwrap().permissions().mode();
+        assert!(Path::new(&y).is_dir() && mode & 0o777 == 0o700, "{mode:o}");
+        assert_eq!(*ctx.claimed.borrow(), [y]);
+
+        shelf.answers.borrow_mut()[1] = Ok(true);
+        assert!(ctx.claimed_home("z").is_err());
+        assert!(
+            !scratch.join("homes/z").exists(),
+            "a refused home leaves no directory"
+        );
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn off_macos_no_item_is_ever_looked_up() {
+        let scratch = crate::compat::layout::make_scratch().unwrap();
+        let ctx = offline_ctx(
+            &scratch,
+            PathBuf::from("/nonexistent/tagteam"),
+            Redactor::default(),
+        );
+        let items = real_items(false);
+        for kind in [ItemKind::OAuth, ItemKind::ManagedKey] {
+            assert_eq!(items(&ctx.roots, "/anywhere/at/all", kind), Ok(false));
+        }
         fs::remove_dir_all(&scratch).unwrap();
     }
 

@@ -5,7 +5,13 @@
 //! verified first (`Ctx::stop_daemons`). SIGINT, SIGTERM and SIGHUP stop a run at its next wait
 //! instead of where they land: every child and daemon ends, nothing is torn down, the vault is
 //! locked again, the run lock is let go of last, and the run exits 128 + the signal's number.
+//!
+//! A run of only the checks that need no account (`store_less`) opens neither the compat store's
+//! database nor its vault (it still takes the run lock in the store's directory): its setup
+//! stops before the account is looked up, and its teardown (`teardown_store_less`) only removes
+//! the scratch directory.
 
+use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
@@ -18,16 +24,23 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tagteam_cc::ItemKind;
 use tagteam_provider::Cancel;
+use tagteam_provider::atomic::ensure_private_dir;
 
 use super::CompatArgs;
 use super::checks::{CHECKS, metas};
-use super::ctx::{ALIAS_API_KEY, ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Account, Ctx, account, now_ms};
+use super::ctx::{
+    ALIAS_API_KEY, ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Account, Ctx, ItemLookup, account, now_ms,
+    real_items,
+};
 use super::gate;
 use super::guard::Roots;
 use super::keychain::VaultKeychain;
 use super::layout::{self, Layout, RunLock, make_scratch};
 use super::registry::{Flags, Phase, select};
-use super::report::{CheckResult, EXIT_HARNESS, Evidence, Outcome, Report, TEARDOWN_LAST};
+use super::report::{
+    CheckResult, EXIT_HARNESS, Evidence, Outcome, Report, TEARDOWN_LAST, TEARDOWN_NO_STORE,
+    teardown_finished,
+};
 use super::store;
 use super::sys::{
     CAUGHT, HarnessError, Ran, cancel, catch_signals, drain, harness, interrupted, quiesce,
@@ -185,9 +198,14 @@ pub fn run(args: &CompatArgs) -> u8 {
         eprintln!("cargo xtask compat: could not catch signals: {e}");
         return EXIT_HARNESS;
     }
-    // Taken first and let go last: once every child has ended, the vault is locked again (the
-    // `Ctx` goes) and the report is written, whatever ended the run.
-    let lock = match take_run_lock() {
+    let store_less = store_less(&selected);
+    // Taken first and let go last: once every child has ended, the vault, if the run opened it,
+    // is locked again (the `Ctx` goes) and the report is written, whatever ended the run.
+    let lock = match store_less
+        .then(ensure_state_dir)
+        .transpose()
+        .and_then(|_| take_run_lock())
+    {
         Ok(lock) => lock,
         Err(e) => {
             eprintln!("cargo xtask compat: {e}");
@@ -206,7 +224,7 @@ pub fn run(args: &CompatArgs) -> u8 {
         ..Report::default()
     };
     let mut scratch = None;
-    match setup(args, &workspace, &reports, &mut report) {
+    match setup(args, &workspace, &reports, &mut report, store_less) {
         Err(e) => report.fail(e.0),
         Ok(mut ctx) => {
             scratch = Some(ctx.layout.scratch.clone());
@@ -217,16 +235,18 @@ pub fn run(args: &CompatArgs) -> u8 {
                 Some(refused) => Err(refused),
                 // A signal: every child and daemon has ended, and nothing is torn down.
                 None if cancel().requested().is_some() => Ok(()),
+                None if store_less => teardown_store_less(&mut ctx, args.keep, &mut report),
                 None => teardown(&mut ctx, args.keep, &mut report),
             };
             if let Err(e) = torn {
                 report.fail(e.0);
             }
             if scratch.as_deref().is_some_and(Path::exists) {
-                let captured = report
-                    .teardown
-                    .as_deref()
-                    .is_some_and(|steps| steps.contains(&TAKEN_INTO_VAULT));
+                let captured = store_less
+                    || report
+                        .teardown
+                        .as_deref()
+                        .is_some_and(|steps| steps.contains(&TAKEN_INTO_VAULT));
                 report.setup.push(kept_note(
                     &ctx.layout.scratch,
                     captured,
@@ -238,7 +258,7 @@ pub fn run(args: &CompatArgs) -> u8 {
             }
         }
     }
-    conclude(&mut report, cancel(), scratch.as_deref());
+    conclude(&mut report, cancel(), scratch.as_deref(), store_less);
     if let Err(e) = report.write(&reports) {
         eprintln!("cargo xtask compat: could not write the report: {e}");
         return EXIT_HARNESS;
@@ -251,6 +271,14 @@ pub fn run(args: &CompatArgs) -> u8 {
     let code = report.exit_code();
     drop(lock);
     code
+}
+
+/// Whether every selected check needs no account: such a run opens neither the store's database
+/// nor its vault.
+fn store_less(selected: &[usize]) -> bool {
+    selected
+        .iter()
+        .all(|&i| CHECKS[i].meta.phase == Phase::Standalone)
 }
 
 /// Why teardown must not start, when it must not: a process group quiescence found still
@@ -371,11 +399,12 @@ fn kept_note(scratch: &Path, captured: bool, items: &[String]) -> Evidence {
     )
 }
 
-/// A run a signal ended, once its `Ctx` has gone: the vault is locked again. The report names
+/// A run a signal ended, once its `Ctx` has gone: the vault, if the run opened a store, is
+/// locked again. The report names
 /// the signal and how far teardown got (not begun, interrupted after which steps, or already
 /// finished), keeps what else went wrong (a group quiescence found still holding a process,
 /// say), and the run exits 128 + the signal's number.
-fn conclude(report: &mut Report, token: &Cancel, scratch: Option<&Path>) {
+fn conclude(report: &mut Report, token: &Cancel, scratch: Option<&Path>, store_less: bool) {
     let Some(n) = token.requested() else {
         return;
     };
@@ -400,7 +429,7 @@ fn conclude(report: &mut Report, token: &Cancel, scratch: Option<&Path>) {
     let torn = match report.teardown.as_deref() {
         None => "nothing was torn down".to_owned(),
         Some([]) => "teardown was interrupted before any step finished; nothing was deleted".into(),
-        Some(done) if done.last() == Some(&TEARDOWN_LAST) => {
+        Some(done) if teardown_finished(done) => {
             format!("teardown had finished ({})", done.join(", "))
         }
         Some(done) => format!(
@@ -408,9 +437,12 @@ fn conclude(report: &mut Report, token: &Cancel, scratch: Option<&Path>) {
             done.join(", ")
         ),
     };
-    report.harness_error = Some(format!(
-        "{signal}: {torn}, and the vault is locked again{kept}{also}"
-    ));
+    let locked = if store_less {
+        ""
+    } else {
+        ", and the vault is locked again"
+    };
+    report.harness_error = Some(format!("{signal}: {torn}{locked}{kept}{also}"));
 }
 
 /// `claude --version`'s version, parsed from the raw view: an identity value learned for
@@ -426,13 +458,28 @@ fn claude_version(ran: &Ran) -> Result<CcVersion, HarnessError> {
         })
 }
 
-/// `RunLock` in the compat store this process's `HOME` and `XDG_STATE_HOME` name.
-pub fn take_run_lock() -> Result<RunLock, HarnessError> {
+/// The compat store this process's `HOME` and `XDG_STATE_HOME` name.
+fn compat_store() -> Result<PathBuf, HarnessError> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| harness("HOME is not set"))?);
-    RunLock::take(&layout::state_dir(
+    Ok(layout::state_dir(
         &home,
         std::env::var_os("XDG_STATE_HOME").as_deref(),
     ))
+}
+
+/// The compat store's directory, made 0700 if it is missing.
+pub fn ensure_state_dir() -> Result<PathBuf, HarnessError> {
+    let state = compat_store()?;
+    if let Some(parent) = state.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    ensure_private_dir(&state)?;
+    Ok(state)
+}
+
+/// `RunLock` in the compat store this process's `HOME` and `XDG_STATE_HOME` name.
+pub fn take_run_lock() -> Result<RunLock, HarnessError> {
+    RunLock::take(&compat_store()?)
 }
 
 fn setup(
@@ -440,18 +487,21 @@ fn setup(
     workspace: &Path,
     reports: &Path,
     report: &mut Report,
+    store_less: bool,
 ) -> Result<Ctx, HarnessError> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| harness("HOME is not set"))?);
     let state = layout::state_dir(&home, std::env::var_os("XDG_STATE_HOME").as_deref());
-    let db = state.join("xdg/data/tagteam/tagteam.db");
-    if !db.is_file() {
-        return Err(harness(format!(
-            "no compat store in {}: run `cargo xtask compat login` first",
-            state.display()
-        )));
+    if !store_less {
+        let db = state.join("xdg/data/tagteam/tagteam.db");
+        if !db.is_file() {
+            return Err(harness(format!(
+                "no compat store in {}: run `cargo xtask compat login` first",
+                state.display()
+            )));
+        }
+        // Before any child runs, so nothing it prints reaches the report unredacted.
+        report.redact = store::redactor(&db)?;
     }
-    // Before any child runs, so nothing it prints reaches the report unredacted.
-    report.redact = store::redactor(&db)?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let claude = which_in("claude", &path).ok_or_else(|| harness("claude is not on PATH"))?;
     let tagteam = build_tagteam(workspace)?;
@@ -462,7 +512,12 @@ fn setup(
         scratch: make_scratch()?,
     };
     let scratch = layout.scratch.clone();
-    let made = prepare(args, layout, home, &path, claude, tagteam, report);
+    let tools = Tools {
+        claude,
+        tagteam,
+        items: real_items(cfg!(target_os = "macos")),
+    };
+    let made = prepare(args, layout, home, &path, tools, report, store_less);
     if made.is_err() {
         if args.keep {
             // Nothing was activated, so there is no generation to lose.
@@ -474,16 +529,24 @@ fn setup(
     made
 }
 
+/// What `prepare` runs and asks: the two binaries, and how it asks whether a Keychain item exists.
+struct Tools {
+    claude: PathBuf,
+    tagteam: PathBuf,
+    items: ItemLookup,
+}
+
 /// Setup once the scratch directory exists: the guard over every home a run will use, the
 /// vault unlocked, `claude`'s version, the scratch default home seeded, and the account found.
+/// A `store_less` run opens no vault and looks for no account.
 fn prepare(
     args: &CompatArgs,
     layout: Layout,
     home: PathBuf,
     path: &OsStr,
-    claude: PathBuf,
-    tagteam: PathBuf,
+    tools: Tools,
     report: &mut Report,
+    store_less: bool,
 ) -> Result<Ctx, HarnessError> {
     let macos = cfg!(target_os = "macos");
     let roots = Roots {
@@ -499,7 +562,7 @@ fn prepare(
         "the scratch default home",
         json!({"home": live, "items": items}),
     ));
-    let vault = if macos {
+    let vault = if macos && !store_less {
         Some(VaultKeychain::open(&layout.vault_keychain(), &layout.vault_password())?.unlock()?)
     } else {
         None
@@ -508,8 +571,8 @@ fn prepare(
     let mut ctx = Ctx {
         layout,
         roots,
-        tagteam,
-        claude,
+        tagteam: tools.tagteam,
+        claude: tools.claude,
         macos,
         oauth: Account::default(),
         setup_token: None,
@@ -521,7 +584,10 @@ fn prepare(
         redact: report.redact.clone(),
         cancel: cancel().clone(),
         daemons: Vec::new(),
+        items: tools.items,
+        claimed: RefCell::new(Vec::new()),
     };
+    ctx.claim(&live)?;
 
     let ran = ctx
         .claude(&live, &["--version"])
@@ -560,6 +626,13 @@ fn prepare(
     fs::write(dir.join("keybindings.json"), "{\"bindings\": []}\n")?;
     ctx.seed_trust(&live)?;
 
+    if store_less {
+        report.setup.push(note(
+            "the account",
+            json!("none: only checks that need no account were selected"),
+        ));
+        return Ok(ctx);
+    }
     let list = ctx.list()?;
     ctx.oauth = account(&list, ALIAS_OAUTH).ok_or_else(|| {
         harness("the compat store has no compat-oauth account: run `cargo xtask compat login`")
@@ -764,6 +837,21 @@ fn teardown(ctx: &mut Ctx, keep: bool, report: &mut Report) -> Result<(), Harnes
     Ok(())
 }
 
+/// Teardown of a run that opened no store: nothing was activated, no profile exists and no vault
+/// is open, so only the scratch directory goes (unless `--keep`).
+fn teardown_store_less(ctx: &mut Ctx, keep: bool, report: &mut Report) -> Result<(), HarnessError> {
+    let steps = report.teardown.get_or_insert_with(Vec::new);
+    if keep {
+        eprintln!("cargo xtask compat: kept {}", ctx.layout.scratch.display());
+    } else {
+        quiesce()?;
+        fs::remove_dir_all(&ctx.layout.scratch)?;
+        steps.push("scratch directory deleted");
+    }
+    steps.push(TEARDOWN_NO_STORE);
+    Ok(())
+}
+
 /// `--bless`: after a full pass, the version of `claude` that passed into
 /// `compat/tested-cc-version` (§15.4), the only way the tested version advances.
 fn bless(workspace: &Path, report: &mut Report) {
@@ -961,7 +1049,7 @@ mod tests {
         };
         assert_eq!(locks.get(), 1, "then the vault is locked again");
         assert!(RunLock::take(&state).is_err(), "the run lock is still held");
-        conclude(&mut report, &token, None);
+        conclude(&mut report, &token, None, false);
         drop(lock);
         assert!(
             wait_until(Duration::from_secs(1), || RunLock::take(&state).is_ok()),
@@ -1161,7 +1249,7 @@ mod tests {
                 teardown,
                 ..Report::default()
             };
-            conclude(&mut report, &token, None);
+            conclude(&mut report, &token, None, false);
             assert_eq!(report.exit_code(), 130);
             report.harness_error.unwrap()
         };
@@ -1190,7 +1278,7 @@ mod tests {
         let mut report = Report::default();
         report.fail("interrupted by SIGINT");
         report.fail("teardown refused, since a daemon runs");
-        conclude(&mut report, &token, None);
+        conclude(&mut report, &token, None, false);
         let said = report.harness_error.unwrap();
         assert_eq!(said.matches("interrupted by SIGINT").count(), 1, "{said}");
         assert!(
@@ -1226,5 +1314,173 @@ mod tests {
         }
         let both = teardown_refusal(Err(harness("a")), Err(harness("b")), scratch).unwrap();
         assert!(both.0.contains("a; b"), "{both}");
+    }
+
+    fn check_index(id: &str) -> usize {
+        CHECKS.iter().position(|c| c.meta.id == id).unwrap()
+    }
+
+    #[test]
+    fn only_the_checks_that_need_no_account_run_without_the_store() {
+        let probe = check_index("locked-file-probe");
+        let login = check_index("auth-login-env");
+        let status = check_index("auth-status");
+        assert!(store_less(&[probe]));
+        assert!(store_less(&[login]));
+        assert!(store_less(&[probe, login]));
+        assert!(!store_less(&[login, status]));
+        let every: Vec<usize> = (0..CHECKS.len()).collect();
+        assert!(!store_less(&every));
+    }
+
+    #[test]
+    fn a_store_less_setup_opens_no_vault_and_starts_no_tagteam() {
+        use crate::compat::keychain::random_hex;
+        use std::cell::Cell;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::rc::Rc;
+
+        let _serial = crate::compat::sys::serial();
+        let temp = |what: &str| {
+            let dir = std::env::temp_dir().join(format!("xtask-{what}-{}", random_hex().unwrap()));
+            fs::create_dir_all(&dir).unwrap();
+            fs::canonicalize(dir).unwrap()
+        };
+        let bin = temp("bin");
+        let log = bin.join("calls");
+        let claude = bin.join("claude");
+        fs::write(
+            &claude,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = --version ] && echo '2.1.332 (Claude Code)'\nexit 0\n",
+                crate::compat::sys::shell_quote(&log.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        let prepared = |managed_key_taken: bool| {
+            let state = temp("state");
+            let scratch = make_scratch().unwrap();
+            let layout = Layout {
+                workspace: workspace_root(),
+                reports: state.join("reports"),
+                state: state.clone(),
+                scratch: scratch.clone(),
+            };
+            let asked = Rc::new(Cell::new(0));
+            let counted = asked.clone();
+            let tools = Tools {
+                claude: claude.clone(),
+                tagteam: PathBuf::from("/nonexistent/tagteam"),
+                items: Box::new(move |_, _, kind| {
+                    counted.set(counted.get() + 1);
+                    Ok(managed_key_taken && kind == ItemKind::ManagedKey)
+                }),
+            };
+            let mut report = Report::default();
+            let made = prepare(
+                &args(&[], false),
+                layout,
+                std::env::temp_dir(),
+                OsStr::new("/usr/bin:/bin"),
+                tools,
+                &mut report,
+                true,
+            );
+            let untouched = fs::read_dir(&state).unwrap().next().is_none();
+            let _ = fs::remove_dir_all(&state);
+            let live = scratch.join("live").to_string_lossy().into_owned();
+            let _ = fs::remove_dir_all(&scratch);
+            (made, report, asked.get(), untouched, live)
+        };
+
+        let (made, report, asked, untouched, live) = prepared(false);
+        let Ok(ctx) = made else {
+            panic!("a store-less setup is Ok");
+        };
+        assert!(ctx.vault.is_none());
+        assert_eq!(ctx.oauth, Account::default());
+        assert_eq!(report.claude.as_deref(), Some("2.1.332"));
+        assert!(untouched, "the state directory is still empty");
+        assert_eq!(ctx.claimed.borrow().as_slice(), [live]);
+        assert_eq!(asked, 2);
+        let labels: Vec<&str> = report.setup.iter().map(|e| e.label.as_str()).collect();
+        assert!(!labels.contains(&"the settle gate"), "{labels:?}");
+        let account = report
+            .setup
+            .iter()
+            .find(|e| e.label == "the account")
+            .expect("the account is noted");
+        assert!(
+            account
+                .value
+                .as_str()
+                .is_some_and(|v| v.starts_with("none")),
+            "{account:?}"
+        );
+        drop(ctx);
+
+        let calls = fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.trim(), "--version");
+        fs::remove_file(&log).unwrap();
+        let (made, _, _, _, _) = prepared(true);
+        let refused = made.err().expect("a taken name refuses the setup").0;
+        assert!(refused.contains("already exists"), "{refused}");
+        assert!(!log.exists(), "claude was never started");
+        fs::remove_dir_all(&bin).unwrap();
+    }
+
+    #[test]
+    fn a_store_less_teardown_deletes_only_the_scratch_directory() {
+        use crate::compat::report::Redactor;
+
+        let _serial = crate::compat::sys::serial();
+        let state = PathBuf::from("/nonexistent/state");
+        let tagteam = PathBuf::from("/nonexistent/tagteam");
+
+        let scratch = make_scratch().unwrap();
+        let mut ctx = Ctx::offline(&scratch, &state, tagteam.clone(), Redactor::default());
+        let mut report = Report::default();
+        teardown_store_less(&mut ctx, false, &mut report).unwrap();
+        assert!(!scratch.exists());
+        assert_eq!(
+            report.teardown,
+            Some(vec!["scratch directory deleted", TEARDOWN_NO_STORE])
+        );
+
+        let scratch = make_scratch().unwrap();
+        let mut ctx = Ctx::offline(&scratch, &state, tagteam, Redactor::default());
+        let mut report = Report::default();
+        teardown_store_less(&mut ctx, true, &mut report).unwrap();
+        assert!(scratch.is_dir());
+        assert_eq!(report.teardown, Some(vec![TEARDOWN_NO_STORE]));
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_store_less_run_a_signal_ended_never_mentions_the_vault() {
+        let token = Cancel::new();
+        token.request(2);
+        let concluded = |teardown: Option<Vec<&'static str>>, store_less: bool| {
+            let mut report = Report {
+                teardown,
+                ..Report::default()
+            };
+            conclude(&mut report, &token, None, store_less);
+            report.harness_error.unwrap()
+        };
+        let done = concluded(
+            Some(vec!["scratch directory deleted", TEARDOWN_NO_STORE]),
+            true,
+        );
+        assert!(done.contains("teardown had finished"), "{done}");
+        assert!(!done.contains("vault"), "{done}");
+        let early = concluded(None, true);
+        assert!(early.contains("nothing was torn down"), "{early}");
+        assert!(!early.contains("vault"), "{early}");
+        let finished = concluded(Some(vec!["daemons stopped", TEARDOWN_LAST]), false);
+        assert!(finished.contains("the vault is locked again"), "{finished}");
+        let full = concluded(None, false);
+        assert!(full.contains("the vault is locked again"), "{full}");
     }
 }
