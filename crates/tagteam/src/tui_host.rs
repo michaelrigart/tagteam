@@ -36,10 +36,10 @@ pub struct CliHost {
 impl CliHost {
     /// `ctx` is the process's context, whose token is the signal token. `exe` is the binary
     /// that `Run` and `Login` spawn as `<exe> --provider P --expect-account ID run N` and
-    /// `… login N`: `std::env::current_exe()` in production. `shown` are the settings warnings the TUI
-    /// printed at start-up: each in-TUI action reads the settings afresh and leaves these out
-    /// (redesign §13), so only a warning that is new or changed since then opens the result
-    /// panel. A foreground action's terminal shows its warnings as the CLI does.
+    /// `… login N`: `std::env::current_exe()` in production. `shown` are the settings warnings
+    /// the TUI printed at start-up: each in-TUI action reads the settings afresh and leaves
+    /// these out (redesign §13), so only a warning that is new or changed since then opens the
+    /// result panel. A foreground action's terminal shows its warnings as the CLI does.
     pub fn new(ctx: &Context, shutdown: Cancel, exe: PathBuf, shown: Vec<String>) -> CliHost {
         let mut inside = ctx.clone();
         inside.env.cancel = shutdown;
