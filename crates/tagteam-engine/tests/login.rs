@@ -13,6 +13,7 @@ use common::{
     mutation_lock_free, owner, vault_fp,
 };
 use serde_json::json;
+use tagteam_cc::env::{CONFIG_DIR, SECURE_STORAGE_DIR};
 use tagteam_cc::live::Platform;
 use tagteam_core::AccountId;
 use tagteam_engine::lifecycle::AddTokenOptions;
@@ -218,6 +219,77 @@ fn start_login_refuses_before_anything_exists() {
     let fx = Fx::new();
     let a = fx.add("a@x.co", "rt-a");
     assert_eq!(kind(&fx, &for_account(&fx, &a)), "launch-command-missing");
+
+    for var in [CONFIG_DIR, SECURE_STORAGE_DIR] {
+        let fx = Fx::login_ready();
+        let a = fx.add("a@x.co", "rt-a");
+        let locks = fx.env.data_dir().join("locks");
+        let _ = fs::remove_file(locks.join(format!("{a}.lock")));
+        let mut env = fx.env.clone();
+        env.homes.insert(var.into(), "relative/live".into());
+        let engine = fx.engine_with_env(env);
+        let (rows, names) = (stored(&fx), lock_names(&locks));
+        for req in [fx.login_request(), for_account(&fx, &a)] {
+            let err = match engine.start_login(&req, &mut Vec::new()) {
+                Err(e) => e,
+                Ok(_) => panic!("{var}: the login started"),
+            };
+            assert_eq!(err.kind(), "deletion-refused", "{var}: {err}");
+            assert!(
+                err.to_string().contains("nothing was started"),
+                "{var}: {err}"
+            );
+            assert!(!login_root(&fx.env).exists(), "{var}");
+            assert_eq!(stored(&fx), rows, "{var}");
+            assert_eq!(lock_names(&locks), names, "{var}: a lock file was made");
+        }
+    }
+}
+
+#[test]
+fn a_login_refused_over_the_live_paths_never_opens_the_store() {
+    for var in [CONFIG_DIR, SECURE_STORAGE_DIR] {
+        let fx = Fx::login_ready();
+        let store = fx.env.data_dir().join("tagteam.db");
+        fs::create_dir_all(fx.env.data_dir()).unwrap();
+        fs::write(&store, b"not a database").unwrap();
+        let mut env = fx.env.clone();
+        env.homes.insert(var.into(), "relative/live".into());
+        let engine = fx.engine_with_env(env);
+        let tree = || {
+            let mut names: Vec<_> = fs::read_dir(fx.env.data_dir())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        let before = tree();
+
+        for req in [
+            fx.login_request(),
+            for_account(&fx, &AccountId::from_string("no-such-account")),
+        ] {
+            let err = match engine.start_login(&req, &mut Vec::new()) {
+                Err(e) => e,
+                Ok(_) => panic!("{var}: the login started"),
+            };
+            assert_eq!(err.kind(), "deletion-refused", "{var}: {err}");
+            assert_eq!(fs::read(&store).unwrap(), b"not a database", "{var}");
+            assert_eq!(tree(), before, "{var}: something was created");
+        }
+    }
+}
+
+/// The names in `locks/`, sorted; none when it is absent.
+fn lock_names(locks: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(locks)
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]

@@ -131,8 +131,9 @@ impl Engine {
         };
         if !self.has_login(&target, None)? {
             return Err(EngineError::NoStoredCredential(format!(
-                "{} cannot be activated: it has no stored credential; log in and run `tagteam add` again",
-                target.label
+                "{} cannot be activated: it has no stored credential; {}",
+                target.label,
+                self.no_credential_remedy(p, &target)
             )));
         }
         // The direct branch displaces whatever is live, so it has nothing to ask about.

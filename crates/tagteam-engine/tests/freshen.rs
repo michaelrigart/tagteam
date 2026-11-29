@@ -115,7 +115,7 @@ fn a_dead_direct_target_is_quarantined_and_refused() {
     assert_eq!(err.kind(), "relogin-required", "{err}");
     assert_eq!(
         err.to_string(),
-        "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; log in with `claude`, then run `tagteam add`"
+        "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; run `tagteam login 1`"
     );
     assert_eq!(quarantine_of(&fx, &a).0.as_deref(), Some("invalid_grant"));
     assert_eq!(

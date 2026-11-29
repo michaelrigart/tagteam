@@ -121,7 +121,7 @@ fn a_bare_tagteam_off_a_terminal_still_runs_list() {
     cmd(d.path())
         .assert()
         .success()
-        .stdout("No accounts yet. Log in with `claude`, then run `tagteam add`.\n");
+        .stdout("No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `claude` holds now.\n");
     let out = cmd(d.path())
         .arg("--json")
         .assert()

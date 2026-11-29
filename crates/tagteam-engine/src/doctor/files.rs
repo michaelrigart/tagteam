@@ -322,7 +322,18 @@ impl Run<'_> {
                 }
             }
         }
-        for w in warnings {
+        // `login.browser` reports a malformed browser entry of each provider in scope.
+        let shown = path.display().to_string();
+        let mut reported = Vec::new();
+        for p in self.scope(only) {
+            let login = settings::Settings::load(&self.engine.env, &p.id()).0.login;
+            for entry in login.browser.iter().chain(&login.browsers) {
+                if let Err(why) = &entry.command {
+                    reported.push(settings::browser_warning(&shown, &entry.dotted, why));
+                }
+            }
+        }
+        for w in warnings.into_iter().filter(|w| !reported.contains(w)) {
             self.push(
                 None,
                 Check::warn(Id::SETTINGS_VALUE, w)

@@ -48,7 +48,7 @@ fn a_full_purge_reports_in_json_and_keeps_the_settings_and_the_live_login() {
         json!({"schemaVersion": 1, "ok": true, "provider": null,
                "accounts": [{"number": 1, "id": a, "email": "a@x.co"},
                             {"number": 2, "id": b, "email": "b@x.co"}],
-               "displaced": 0, "rescues": 0, "storeEmptied": true, "failures": []})
+               "displaced": 0, "rescues": 0, "logins": 0, "storeEmptied": true, "failures": []})
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
     assert_eq!(

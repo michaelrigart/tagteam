@@ -6,8 +6,10 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::ffi::CString;
 use std::fs;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +20,7 @@ use tagteam_core::{AccountId, ProviderId, WindowKind};
 use tagteam_engine::EventSource;
 use tagteam_engine::daemon::{daemon_lock_path, daemon_socket_path};
 use tagteam_engine::doctor::{DoctorOptions, DoctorReport};
+use tagteam_engine::login::dir::login_root;
 use tagteam_engine::service::{ServiceKind, render_unit, unit_path};
 use tagteam_engine::store::{DisplacedRow, Store};
 use tagteam_engine::vault::SERVICE;
@@ -508,10 +511,7 @@ fn a_quarantined_account_warns_with_its_reason_and_the_relogin_fix() {
     let c = one(&r, "accounts.quarantined");
     assert_eq!(c.status, CheckStatus::Warn);
     assert!(c.message.contains("invalid_grant"), "{}", c.message);
-    assert_eq!(
-        fix(c),
-        "log in as that account with `claude`, then `tagteam add --position 1`"
-    );
+    assert_eq!(fix(c), "`tagteam login 1` logs it in again");
     assert!(
         !c.message.contains("a@x.co"),
         "doctor names no email (§4.4)"
@@ -529,6 +529,7 @@ fn a_login_within_seven_days_of_its_expiry_warns() {
     let c = one(&doctor(&fx), "accounts.login-expiry").clone();
     assert_eq!(c.status, CheckStatus::Warn);
     assert!(c.message.contains("expires in 2d00h"), "{}", c.message);
+    assert_eq!(fix(&c), "`tagteam login 1` logs it in again");
     store
         .set_login_expires_at(&id, Some(now_s(&fx) * 1000 + 30 * 86_400_000))
         .unwrap();
@@ -1815,7 +1816,7 @@ fn a_provenance_conflict_fails_naming_the_account_and_the_explicit_replacement()
     assert_eq!(c.status, CheckStatus::Fail);
     assert_eq!(
         fix(c),
-        "log in as account 1 with `claude`, then `tagteam add --position 1`: an explicit replacement settles it"
+        "`tagteam login 1`: an explicit replacement settles it"
     );
     assert!(!r.ok());
     assert_eq!(
@@ -1988,7 +1989,7 @@ fn an_account_s_profile_without_a_marker_warns_and_its_splits_are_still_judged()
     );
     assert!(
         fix(c).starts_with("move any real `projects/`")
-            && fix(c).ends_with("log in again and run `tagteam add --position 1`"),
+            && fix(c).ends_with("if account 1's login then stops working, run `tagteam login 1`"),
         "never deletion first: {c:?}"
     );
     let split = one(&r, "sessions.split");
@@ -3507,4 +3508,233 @@ fn accounts_that_cannot_be_read_leave_only_the_missing_directories_and_conflicts
     // A conflict is decided from the file alone, so it stands.
     assert_eq!(found(&report, "mappings.conflict").len(), 1);
     assert!(found(&report, "mappings.database").is_empty());
+}
+
+fn mkfifo(path: &Path) {
+    let c = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c` is a NUL-terminated path that lives for the whole call.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+}
+
+/// `work` on a thread of its own: one that blocks fails the test after 10 s.
+fn within_10s<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(work()));
+    match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(done) => done,
+        Err(e) => panic!("it blocked or panicked: {e}"),
+    }
+}
+
+#[test]
+fn doctor_and_purge_never_follow_or_block_under_login() {
+    // An entry whose `lock` is a FIFO, an entry that is a link to an outside directory, and a
+    // `login/` that is a link to one: each is reported by doctor, and by a full purge, which
+    // deletes nothing outside and nothing of the entry.
+    type Make = fn(&Fx, &Path) -> PathBuf;
+    let cases: [(&str, Make); 3] = [
+        ("a FIFO lock", |fx, _| {
+            let planted = fx.plant_login(
+                "00000000000000f1",
+                Plant {
+                    credential: true,
+                    ..Plant::default()
+                },
+            );
+            fs::remove_file(planted.dir.join("lock")).unwrap();
+            mkfifo(&planted.dir.join("lock"));
+            planted.dir
+        }),
+        ("a linked entry", |fx, outside| {
+            fs::create_dir_all(outside.join("home")).unwrap();
+            fs::write(outside.join("lock"), b"").unwrap();
+            fs::write(outside.join("home/.credentials.json"), b"outside").unwrap();
+            let root = login_root(&fx.env);
+            fs::create_dir_all(&root).unwrap();
+            let entry = root.join("00000000000000e5");
+            symlink(outside, &entry).unwrap();
+            entry
+        }),
+        ("a linked login/", |fx, outside| {
+            fs::create_dir_all(outside.join("home")).unwrap();
+            fs::write(outside.join("home/.credentials.json"), b"outside").unwrap();
+            fs::create_dir_all(outside.join("x")).unwrap();
+            fs::create_dir_all(fx.env.data_dir()).unwrap();
+            let root = login_root(&fx.env);
+            symlink(outside, &root).unwrap();
+            root
+        }),
+    ];
+    for (what, make) in cases {
+        let fx = Fx::new();
+        let outside = fx.dir.path().join("outside");
+        let reported = make(&fx, &outside);
+        let named = reported.display().to_string();
+
+        let engine = fx.engine_with_env(fx.env.clone());
+        let report = within_10s(move || engine.doctor(DoctorOptions::default()).unwrap());
+        let leftover = one(&report, "login.leftover");
+        assert_eq!(leftover.status, CheckStatus::Warn, "{what}");
+        assert!(
+            leftover.message.contains(&named),
+            "{what}: {}",
+            leftover.message
+        );
+        assert!(
+            leftover.message.contains("is not one tagteam made"),
+            "{what}: {}",
+            leftover.message
+        );
+
+        let engine = fx.engine_with_env(fx.env.clone());
+        let purged = within_10s(move || {
+            let plan = engine.purge_plan(None).unwrap();
+            engine.purge(&plan).unwrap()
+        });
+        assert!(
+            purged.failures.iter().any(|(w, _)| w.contains(&named)),
+            "{what}: {:?}",
+            purged.failures
+        );
+        assert_eq!(purged.logins, 0, "{what}");
+        assert!(
+            fs::symlink_metadata(&reported).is_ok(),
+            "{what}: the entry is left"
+        );
+        let credential = if what == "a FIFO lock" {
+            reported.join("home/.credentials.json")
+        } else {
+            outside.join("home/.credentials.json")
+        };
+        assert!(credential.is_file(), "{what}: its credential file is kept");
+        if what != "a FIFO lock" {
+            assert_eq!(fs::read(&credential).unwrap(), b"outside", "{what}");
+        }
+    }
+}
+
+#[test]
+fn leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor() {
+    let fx = Fx::new();
+    let free = fx.plant_login(
+        "00000000000000a1",
+        Plant {
+            credential: true,
+            ..Plant::default()
+        },
+    );
+    let held = fx.plant_login(
+        "00000000000000a2",
+        Plant {
+            credential: true,
+            held: true,
+            ..Plant::default()
+        },
+    );
+    let leftover = one(&doctor(&fx), "login.leftover").clone();
+    assert_eq!(leftover.status, CheckStatus::Warn);
+    assert!(leftover.message.contains(&free.dir.display().to_string()));
+    assert!(!leftover.message.contains(&held.dir.display().to_string()));
+    assert!(
+        fix(&leftover).contains("`tagteam login`"),
+        "{}",
+        fix(&leftover)
+    );
+    assert!(free.dir.is_dir(), "doctor does not sweep");
+    assert!(free.home.join(".credentials.json").is_file());
+    for item in &free.items {
+        assert!(fx.kc.get(&item.service, &item.account).is_some());
+    }
+
+    assert_eq!(fx.engine.sweep_login_dirs().unwrap(), Vec::<String>::new());
+
+    assert!(fs::symlink_metadata(&free.dir).is_err(), "F is gone");
+    for item in &free.items {
+        assert!(fx.kc.get(&item.service, &item.account).is_none());
+    }
+    assert!(!free.home.join(".credentials.json").exists());
+    assert!(held.dir.is_dir(), "H is untouched");
+    assert!(held.home.join(".credentials.json").is_file());
+    for item in &held.items {
+        assert!(fx.kc.get(&item.service, &item.account).is_some());
+    }
+    assert!(found(&doctor(&fx), "login.leftover").is_empty());
+
+    let unreadable = fx.plant_login(
+        "00000000000000a3",
+        Plant {
+            record: Some(b"{".to_vec()),
+            ..Plant::default()
+        },
+    );
+    let said = fix(one(&doctor(&fx), "login.leftover")).to_owned();
+    assert_eq!(said, fix(&leftover));
+    let warnings = fx.engine.sweep_login_dirs().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains(&unreadable.dir.display().to_string()));
+    assert!(unreadable.dir.is_dir(), "U is left");
+    let again = doctor(&fx);
+    let c = one(&again, "login.leftover");
+    assert!(c.message.contains(&unreadable.dir.display().to_string()));
+    drop(held);
+}
+
+#[test]
+fn doctor_warns_about_a_bad_browser_entry() {
+    let fx = Fx::login_ready();
+    let config = fx.env.config_dir().join("config.toml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(
+        &config,
+        "[provider.claude-code.login]\nbrowser = \"firefox\"\n\
+         [provider.claude-code.login.browsers]\n\"work\" = [\"no-such-browser\", \"--new-window\"]\n",
+    )
+    .unwrap();
+    let report = doctor(&fx);
+    let bad = found(&report, "login.browser");
+    assert_eq!(bad.len(), 2, "{bad:#?}");
+    let entry = "provider.claude-code.login.browser`";
+    let about_it: Vec<_> = report
+        .checks
+        .iter()
+        .filter(|(_, c)| c.message.contains(entry))
+        .collect();
+    assert_eq!(about_it.len(), 1, "reported once: {about_it:#?}");
+    assert!(found(&report, "settings.value").is_empty());
+    assert!(bad.iter().all(|c| c.status == CheckStatus::Warn));
+    let malformed = bad
+        .iter()
+        .find(|c| c.message.contains("provider.claude-code.login.browser`"))
+        .expect("the malformed entry");
+    assert_eq!(
+        fix(malformed),
+        format!(
+            "edit `provider.claude-code.login.browser` in {}",
+            config.display()
+        )
+    );
+    let missing = bad
+        .iter()
+        .find(|c| c.message.contains("login.browsers.\"work\""))
+        .expect("the entry whose program is missing");
+    assert!(
+        missing.message.contains("no-such-browser"),
+        "{}",
+        missing.message
+    );
+    assert_eq!(
+        fix(missing),
+        format!(
+            "install `no-such-browser`, or edit `provider.claude-code.login.browsers.\"work\"` in {}",
+            config.display()
+        )
+    );
+
+    fs::write(
+        &config,
+        "[provider.claude-code.login]\nbrowser = [\"/bin/sh\", \"-c\"]\n\
+         [provider.claude-code.login.browsers]\n\"work\" = [\"/bin/sh\"]\n\"home\" = [\"claude\"]\n",
+    )
+    .unwrap();
+    assert!(found(&doctor(&fx), "login.browser").is_empty());
 }

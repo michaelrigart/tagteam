@@ -194,10 +194,13 @@ impl Engine {
             ProvenanceVerdict::VaultMovedOn => ProfileCheck::VaultMovedOn,
             ProvenanceVerdict::ReplacementWins => ProfileCheck::ReplacementWins,
             ProvenanceVerdict::Conflict => {
+                let replaced_by = self
+                    .relogin_command(p, row)
+                    .unwrap_or_else(|| "tagteam add".to_owned());
                 tracing::warn!(
                     position = row.position,
                     account = %row.id,
-                    "the session profile and the vault both moved since they last agreed; nothing is captured or refreshed until `tagteam add` replaces the login"
+                    "the session profile and the vault both moved since they last agreed; nothing is captured or refreshed until `{replaced_by}` replaces the login"
                 );
                 ProfileCheck::Conflict
             }

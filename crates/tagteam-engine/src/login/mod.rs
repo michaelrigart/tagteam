@@ -8,7 +8,7 @@ use tagteam_provider::{Identity, Provenance, Provider, Read, SpawnSpec};
 
 use crate::daemon::find_on_path;
 use crate::engine::{Engine, GuardRequest};
-use crate::error::{EngineError, SessionOwner};
+use crate::error::{DeletionRefusal, EngineError, SessionOwner};
 use crate::event::EventKind;
 use crate::import::session_keeps_login;
 use crate::lifecycle::{
@@ -124,9 +124,10 @@ impl Engine {
             })
     }
 
-    /// Login spec §3.3 steps 1 and 2: every refusal before anything exists, then the login
-    /// directory under one short hold of the mutation guard. Every warning it meets is pushed
-    /// onto `warnings`, whatever it returns.
+    /// Login spec §3.3 steps 1 and 2: every refusal before anything exists, the live login's
+    /// paths first among those that read the disk (before the store is opened, an account is
+    /// locked or a file made), then the login directory under one short hold of the mutation
+    /// guard. Every warning it meets is pushed onto `warnings`, whatever it returns.
     pub fn start_login(
         &self,
         req: &LoginRequest,
@@ -136,6 +137,12 @@ impl Engine {
         let p = self.provider(&req.provider)?;
         if let Some(refusal) = self.login_refusal(&*p, None) {
             return Err(refusal);
+        }
+        for live in self.registry.all() {
+            self.walk_live_files(live.as_ref(), |_| false)
+                .map_err(|_| EngineError::DeletionRefused {
+                    why: DeletionRefusal::LiveLoginUnresolvedForLogin,
+                })?;
         }
         let alias = alias_arg(req.alias.as_deref())?;
         if req.email.as_deref().is_some_and(|e| !is_valid_email(e)) {

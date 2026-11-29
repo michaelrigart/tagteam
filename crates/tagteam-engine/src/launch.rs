@@ -19,7 +19,7 @@ use crate::provenance::ProfileCheck;
 use crate::run::no_sessions;
 use crate::session::SessionState;
 use crate::store::AccountRow;
-use crate::switch::{GateMode, GateVerdict, needs_relogin, profile_conflict, works_until_expiry};
+use crate::switch::{GateMode, GateVerdict, works_until_expiry};
 
 pub struct Launched {
     pub account: AccountRow,
@@ -272,7 +272,7 @@ impl Engine {
         if !p.kind_traits(&row.kind).refreshable || row.quarantine_reason.is_some() {
             return Ok(LaunchFresh::default());
         }
-        let vault = match self.vault_generation(row) {
+        let vault = match self.vault_generation(p, row) {
             Ok(vault) => vault,
             Err(failure) => {
                 return match self.removed_or(row, failure) {
@@ -371,12 +371,12 @@ impl Engine {
         p: &dyn Provider,
         row: &AccountRow,
     ) -> Result<Option<String>, EngineError> {
-        let vault = self.vault_generation(row)?;
+        let vault = self.vault_generation(p, row)?;
         if row.quarantine_reason.is_none() || !p.kind_traits(&row.kind).refreshable {
             return Ok(None);
         }
         if self.due(p, &vault) {
-            return Err(needs_relogin(p, row));
+            return Err(self.needs_relogin(p, row));
         }
         Ok(Some(works_until_expiry(row)))
     }
@@ -400,7 +400,7 @@ impl Engine {
         self.settle_rescues(p, cx.row, cx.lock)?;
         let why = match self.apply_provenance(p, cx.row, cx.lock)? {
             ProfileCheck::Conflict => {
-                return Err(profile_conflict(cx.row));
+                return Err(self.profile_conflict(p, cx.row));
             }
             ProfileCheck::Unreadable(detail) => {
                 return Err(EngineError::Unreadable(ReadError::new(
@@ -607,7 +607,7 @@ impl Engine {
         // 1. Capture: provenance under the account lock, with no network (§6.2).
         match self.apply_provenance_apart_from(p, &row, lock, own) {
             Ok(ProfileCheck::Conflict) => {
-                failed = Some(profile_conflict(&row));
+                failed = Some(self.profile_conflict(p, &row));
             }
             Ok(ProfileCheck::Unreadable(detail)) => {
                 failed = Some(EngineError::Unreadable(ReadError::new(

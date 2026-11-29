@@ -18,9 +18,8 @@ use crate::vault::VaultMemo;
 use super::plan::Plan;
 use super::rollback::Rollback;
 use super::support::{
-    Axis, OracleHint, Settle, answer_for, attributed, needs_relogin, profile_conflict,
-    refuse_unreadable, refuse_unsafe_live_reads, same_generation, session_owned, unless_forced,
-    works_until_expiry,
+    Axis, OracleHint, Settle, answer_for, attributed, refuse_unreadable, refuse_unsafe_live_reads,
+    same_generation, session_owned, unless_forced, works_until_expiry,
 };
 use super::{
     SwitchCause, SwitchOutcome, SwitchReason, SwitchRequest, SwitchTarget, activation_hint,
@@ -171,7 +170,7 @@ impl Engine {
             if (!self_switch || req.force) && p.kind_traits(&target.kind).refreshable {
                 let vault = self.read_target(&target, Some(memo))?;
                 if self.due(p, &vault) {
-                    return Err(needs_relogin(p, &target));
+                    return Err(self.needs_relogin(p, &target));
                 }
                 let warning = works_until_expiry(&target);
                 if !plan.warnings.contains(&warning) {
@@ -247,7 +246,7 @@ impl Engine {
             source,
         };
         match self.apply_provenance(p, target, lock) {
-            Ok(ProfileCheck::Conflict) => Err(profile_conflict(target)),
+            Ok(ProfileCheck::Conflict) => Err(self.profile_conflict(p, target)),
             Ok(ProfileCheck::Unreadable(detail)) => {
                 Err(unreadable(ReadError::new("its session profile", detail)))
             }

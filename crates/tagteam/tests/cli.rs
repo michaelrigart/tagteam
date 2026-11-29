@@ -448,7 +448,7 @@ fn list_and_status_mark_quarantined_accounts() {
 fn a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message() {
     // §7.2: a quarantined target is never refreshed; one that would need it is refused as
     // Dead is, before anything is locked or written.
-    const MESSAGE: &str = "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; log in with `claude`, then run `tagteam add`";
+    const MESSAGE: &str = "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; run `tagteam login 1`";
     let d = tempfile::tempdir().unwrap();
     let (a, _) = two_accounts(d.path());
     quarantine(d.path(), &a);

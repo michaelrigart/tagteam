@@ -315,7 +315,9 @@ fn table(accounts: &[AccountView], this: Option<&AccountId>, now_s: i64, color: 
 }
 
 fn no_accounts(launch: &str) -> String {
-    format!("No accounts yet. Log in with `{launch}`, then run `tagteam add`.\n")
+    format!(
+        "No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `{launch}` holds now.\n"
+    )
 }
 
 /// §13.1's `list`: one table per provider that has accounts, headed by its name when there
@@ -936,7 +938,7 @@ mod tests {
                 NOW,
                 false
             ),
-            "No accounts yet. Log in with `claude`, then run `tagteam add`.\n"
+            "No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `claude` holds now.\n"
         );
         assert_eq!(
             list_human(
@@ -947,7 +949,7 @@ mod tests {
                 NOW,
                 false
             ),
-            "No accounts yet. Log in with `fakeagent`, then run `tagteam add`.\n"
+            "No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `fakeagent` holds now.\n"
         );
     }
 

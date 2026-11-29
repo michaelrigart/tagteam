@@ -19,7 +19,7 @@ use tagteam_core::{AccountId, PollBudget, PollPlan, ProviderId, Window, WindowKi
 use tagteam_engine::account_lock::AccountLock;
 use tagteam_engine::auto::{AutoEvent, EventSink};
 use tagteam_engine::lifecycle::{AddOptions, AddTokenOptions};
-use tagteam_engine::login::dir::login_root;
+use tagteam_engine::login::dir::{SetUp, login_root};
 use tagteam_engine::login::{LoginRequest, LoginStarted, Replace};
 use tagteam_engine::oracle::Oracle;
 use tagteam_engine::registry::ProviderRegistry;
@@ -1423,6 +1423,24 @@ impl Fx {
             lock: plant.held.then_some(lock),
         }
     }
+}
+
+/// A login directory set up and held, as `tagteam login` makes one.
+pub fn set_up(fx: &Fx) -> SetUp {
+    fx.engine
+        .set_up_login_dir(&*fx.cc, None, &mut Vec::new())
+        .unwrap()
+}
+
+/// Puts the items `set_up` recorded in the Keychain and a credential in its `home`, as a login
+/// that ran leaves them; returns the items.
+pub fn log_in(fx: &Fx, set_up: &SetUp) -> Vec<ItemName> {
+    let items = set_up.dir.record().unwrap().items.clone();
+    for item in &items {
+        fx.kc.put(&item.service, &item.account, b"credential");
+    }
+    fs::write(set_up.dir.home().join(".credentials.json"), b"credential").unwrap();
+    items
 }
 
 /// One engine with Claude Code and the test-only `FakeAgent` registered over one Env, Keychain,

@@ -15,7 +15,7 @@ use tagteam_core::{AccountId, ProviderId};
 use tagteam_provider::atomic::temp_writer_pid;
 use tagteam_provider::env::LOG_ROTATIONS;
 use tagteam_provider::profile::{ProfileMarker, canonical_profile_path, profile_path};
-use tagteam_provider::{FlockGuard, Provider, Read};
+use tagteam_provider::{FlockGuard, MutationGuard, Provider, Read};
 
 use crate::account_lock::AccountLock;
 use crate::auto::{engine_lock_path, read_holder};
@@ -26,6 +26,10 @@ use crate::fsutil::{FileId, absent};
 use crate::hooks;
 use crate::lifecycle::{PendingLaunches, UnlistedRescues};
 use crate::live_guard::{LiveGuardError, live_files, refuse_inside};
+use crate::login::dir::{
+    EntryState, Leftover, LoginRoot, inspect_entry, login_entries, login_root, login_root_state,
+    real_login_root,
+};
 use crate::rescue::RescueUnlisted;
 use crate::session::{SessionState, session_owned_error};
 use crate::store::{AccountRow, Store};
@@ -55,6 +59,10 @@ pub struct PurgePlan {
     pub rescues: usize,
     /// Displaced credentials it deletes.
     pub displaced: usize,
+    /// In a full purge, every entry of `login/` (login spec §3.7): what `tagteam login` left, or
+    /// is still running. `purge` lists `login/` again under its guard and cleans up what it finds
+    /// there, whether the plan named it or not.
+    pub logins: Vec<PathBuf>,
     /// A full purge also empties the store and deletes the log.
     pub store_and_log: bool,
     /// `--keychain-orphans`: a full purge also deletes every `tagteam` Keychain item no account
@@ -81,6 +89,8 @@ pub struct PurgeReport {
     pub accounts: Vec<PurgeAccount>,
     pub displaced: usize,
     pub rescues: usize,
+    /// The login directories cleaned up (login spec §3.7).
+    pub logins: usize,
     /// A full purge emptied the store (or found none).
     pub store_emptied: bool,
     /// What the user should know, deletion went on regardless.
@@ -96,6 +106,19 @@ struct Spared {
     profiles: Vec<FileId>,
     /// The directories above each of them, which a path passes through to reach one.
     on_the_way: Vec<FileId>,
+}
+
+/// `login/` as a full purge finds it under its guard (login spec §3.7).
+enum LoginDirs {
+    /// There is none, or the purge leaves it alone (`--provider`).
+    Absent,
+    /// `login/` is a link or a file: what it is, and why nothing in it was read.
+    Unusable { what: String, message: String },
+    /// `login/` itself and every entry of it.
+    Listed {
+        root: PathBuf,
+        entries: Vec<PathBuf>,
+    },
 }
 
 /// The accounts a purge of `provider` (or of everything) affects, by provider, then position.
@@ -206,12 +229,20 @@ impl Engine {
                 account_of(r, has_profile)
             })
             .collect();
+        let logins = match provider {
+            Some(_) => Vec::new(),
+            None => match real_login_root(&self.env) {
+                Ok(Some(root)) => login_entries(&root).unwrap_or_default(),
+                _ => Vec::new(),
+            },
+        };
         Ok(PurgePlan {
             provider: provider.cloned(),
             accounts,
             orphan_profiles,
             rescues,
             displaced,
+            logins,
             store_and_log: provider.is_none(),
             keychain_orphans: false,
         })
@@ -219,10 +250,11 @@ impl Engine {
 
     /// §10.5 steps 3 to 9, for a `plan` the user confirmed. Every refusal comes before anything
     /// is deleted. Then each account goes under its account lock, then the orphaned profiles,
-    /// then the provider's other rows, or with no `--provider` everything else: the vault's
-    /// leftovers, the `rescue` path, `displaced/`, dead temp files, the store's rows and, last,
-    /// the log. Something that cannot be deleted is reported and the purge goes on; an
-    /// interruption stops it at the next account, and running it again finishes it.
+    /// then, with no `--provider`, the login directories (login spec §3.7), then the provider's
+    /// other rows, or with no `--provider` everything else: the vault's leftovers, the `rescue`
+    /// path, `displaced/`, dead temp files, the store's rows and, last, the log. Something that
+    /// cannot be deleted is reported and the purge goes on; an interruption stops it at the next
+    /// account, and running it again finishes it.
     pub fn purge(&self, plan: &PurgePlan) -> Result<PurgeReport, EngineError> {
         self.refuse_inside_run_shell()?;
         if plan.keychain_orphans && plan.provider.is_some() {
@@ -264,7 +296,7 @@ impl Engine {
         // 3. No auto-switch engine may start while the purge runs.
         let _engines = self.hold_engine_locks(&providers)?;
         // 4 and 5, held to the end: nothing is created behind the purge.
-        let _guard = self.purge_guard()?;
+        let guard = self.purge_guard()?;
         hooks::point(self, "purge-guarded")?;
         // 6.
         let store = self.existing_store()?;
@@ -306,6 +338,12 @@ impl Engine {
         // provider's live files.
         self.refuse_live_in_targets(plan, &rows)?;
         self.refuse_live_in_envelope(plan, &rows, store.as_deref())?;
+        // Login spec §3.7: `login/` as it is now, whatever the plan named; a login that runs
+        // refuses the whole purge.
+        let logins = match plan.provider {
+            Some(_) => LoginDirs::Absent,
+            None => self.login_dirs()?,
+        };
         let unlisted = match plan.provider {
             // §6.3: as `remove` would, before anything is deleted.
             Some(_) => {
@@ -364,6 +402,8 @@ impl Engine {
                     .push((profile.display().to_string(), e.to_string())),
             }
         }
+        // 8b. Login spec §3.7, each entry under its own lock and this guard.
+        self.purge_logins(logins, &guard, &mut report);
         // 9. An account step 7 could not delete keeps its row, so the store's rows stay too.
         // Every account lock is released by now; the tokens locks taken here are leaves.
         match &plan.provider {
@@ -376,6 +416,78 @@ impl Engine {
             )?,
         }
         Ok(report)
+    }
+
+    /// §10.5 step 6, login spec §3.7: `login/` as it is, listed through `real_login_root` and
+    /// `inspect_entry` alone, so nothing under it is followed or opened but a regular file. An
+    /// entry whose `lock` is held is a running `tagteam login`, and refuses the purge; so does a
+    /// `login/` or an entry that cannot be read, since a purge deletes nothing until it knows no
+    /// login runs.
+    fn login_dirs(&self) -> Result<LoginDirs, EngineError> {
+        let root = match login_root_state(&self.env)? {
+            LoginRoot::Real(root) => root,
+            LoginRoot::Absent => return Ok(LoginDirs::Absent),
+            LoginRoot::NotADirectory(why) => {
+                return Ok(LoginDirs::Unusable {
+                    what: login_root(&self.env).display().to_string(),
+                    message: format!("{why}, so no directory `tagteam login` left was cleaned up"),
+                });
+            }
+        };
+        let entries = login_entries(&root).map_err(|e| EngineError::from(e).at_path(&root))?;
+        for entry in &entries {
+            let state = inspect_entry(entry).map_err(|e| EngineError::from(e).at_path(entry))?;
+            if state == EntryState::Held {
+                return Err(EngineError::LoginRunning { dir: entry.clone() });
+            }
+        }
+        Ok(LoginDirs::Listed { root, entries })
+    }
+
+    /// §10.5 step 8b, login spec §3.7: every entry of `dirs` taken and cleaned up as the sweep
+    /// does, whether the plan named it or not (a directory that appeared since is a login that
+    /// died since), counted when removed and reported when not. `login/` goes once it is empty.
+    fn purge_logins(&self, dirs: LoginDirs, guard: &MutationGuard, report: &mut PurgeReport) {
+        let (root, entries) = match dirs {
+            LoginDirs::Absent => return,
+            LoginDirs::Unusable { what, message } => {
+                report.failures.push((what, message));
+                return;
+            }
+            LoginDirs::Listed { root, entries } => (root, entries),
+        };
+        let mut left = false;
+        for entry in &entries {
+            match self.clean_leftover(entry, guard) {
+                Leftover::Cleaned => report.logins += 1,
+                Leftover::Running => {
+                    left = true;
+                    let running = EngineError::LoginRunning { dir: entry.clone() };
+                    report
+                        .failures
+                        .push((entry.display().to_string(), running.to_string()));
+                }
+                Leftover::Stopped { dir, said } => {
+                    left = true;
+                    report.failures.push((dir.display().to_string(), said));
+                }
+            }
+        }
+        if left {
+            return;
+        }
+        let removed = match real_login_root(&self.env) {
+            Ok(Some(_)) => fs::remove_dir(&root),
+            Ok(None) => return,
+            Err(e) => Err(io::Error::other(e)),
+        };
+        match removed {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => report
+                .failures
+                .push((root.display().to_string(), e.to_string())),
+        }
     }
 
     /// §10.5 step 3: each provider's engine lock, tried once and held by the caller. One that

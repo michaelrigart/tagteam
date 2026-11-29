@@ -192,6 +192,7 @@ fn a_run_shell_sees_the_default_home_and_refuses_account_changes() {
         &["add"],
         &["remove", "1"],
         &["move", "1", "2"],
+        &["login", "1"],
     ] {
         let out = cmd(d.path())
             .env("CLAUDE_CONFIG_DIR", &dir)

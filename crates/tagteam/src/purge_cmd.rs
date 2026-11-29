@@ -8,11 +8,12 @@ use crate::SCHEMA_VERSION;
 
 /// `n` and the noun, which takes an `s` unless `n` is 1.
 fn count(n: usize, noun: &str) -> String {
-    if n == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{n} {noun}s")
-    }
+    plural(n, noun, &format!("{noun}s"))
+}
+
+/// `n` and `one`, or `many` unless `n` is 1.
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// §10.5 step 2: what the purge deletes, written on stderr before the question. Accounts are
@@ -62,6 +63,9 @@ pub(crate) fn summary(plan: &PurgePlan) -> String {
             count(plan.displaced, "displaced credential")
         ));
     }
+    for dir in &plan.logins {
+        out.push_str(&format!("  {}, left by `tagteam login`\n", dir.display()));
+    }
     if plan.store_and_log {
         out.push_str("  the store and the log\n");
     }
@@ -90,8 +94,20 @@ pub(crate) fn human(report: &PurgeReport, full: bool) -> String {
     if report.displaced > 0 {
         also.push(count(report.displaced, "displaced credential"));
     }
-    if !also.is_empty() {
-        out.push_str(&format!("Deleted {}.\n", also.join(" and ")));
+    if report.logins > 0 {
+        also.push(plural(
+            report.logins,
+            "login directory",
+            "login directories",
+        ));
+    }
+    if let Some(last) = also.pop() {
+        let all = if also.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", also.join(", "))
+        };
+        out.push_str(&format!("Deleted {all}.\n"));
     }
     if full && report.store_emptied {
         out.push_str("Emptied the store and deleted the log.\n");
@@ -103,7 +119,7 @@ pub(crate) fn human(report: &PurgeReport, full: bool) -> String {
 }
 
 /// §10.5's JSON: `{schemaVersion, ok, provider, accounts: [{number, id, email}], displaced,
-/// rescues, storeEmptied, failures: [{what, message}]}`. `email` is the account's label, its
+/// rescues, logins, storeEmptied, failures: [{what, message}]}`. `email` is the account's label, its
 /// email for every provider whose logins have one.
 pub(crate) fn json(report: &PurgeReport, provider: Option<&str>) -> Value {
     let accounts: Vec<Value> = report
@@ -123,6 +139,7 @@ pub(crate) fn json(report: &PurgeReport, provider: Option<&str>) -> Value {
         "accounts": accounts,
         "displaced": report.displaced,
         "rescues": report.rescues,
+        "logins": report.logins,
         "storeEmptied": report.store_emptied,
         "failures": failures,
     })
@@ -157,6 +174,7 @@ mod tests {
             orphan_profiles: vec![PathBuf::from("/d/sessions/x")],
             rescues: 1,
             displaced: 3,
+            logins: vec![PathBuf::from("/d/login/aa"), PathBuf::from("/d/login/bb")],
             store_and_log: true,
             keychain_orphans: false,
         }
@@ -172,6 +190,8 @@ mod tests {
              \x20 1 session profile that no account owns\n\
              \x20 1 pending rescue (refreshed tokens not yet in the vault)\n\
              \x20 3 displaced credentials\n\
+             \x20 /d/login/aa, left by `tagteam login`\n\
+             \x20 /d/login/bb, left by `tagteam login`\n\
              \x20 the store and the log\n\
              It never deletes or changes a live login.\n"
         );
@@ -187,6 +207,7 @@ mod tests {
             orphan_profiles: vec![],
             rescues: 0,
             displaced: 0,
+            logins: vec![],
             keychain_orphans: true,
             ..plan()
         };
@@ -220,6 +241,7 @@ mod tests {
             accounts: plan().accounts,
             displaced: 3,
             rescues: 1,
+            logins: 2,
             store_emptied: true,
             warnings: vec![],
             failures: vec![],
@@ -228,7 +250,7 @@ mod tests {
             human(&report, true),
             "Purged a@x.co (position 1).\n\
              Purged b@x.co (position 2).\n\
-             Deleted 1 pending rescue and 3 displaced credentials.\n\
+             Deleted 1 pending rescue, 3 displaced credentials and 2 login directories.\n\
              Emptied the store and deleted the log.\n"
         );
         assert_eq!(
@@ -249,6 +271,7 @@ mod tests {
             accounts: vec![account("claude-code", 2, "b@x.co", false)],
             displaced: 0,
             rescues: 1,
+            logins: 2,
             store_emptied: false,
             warnings: vec!["w".into()],
             failures: vec![("the vault".into(), "locked".into())],
@@ -257,7 +280,7 @@ mod tests {
             json(&report, Some("claude-code")),
             json!({"schemaVersion": 1, "ok": false, "provider": "claude-code",
                    "accounts": [{"number": 2, "id": "id-2", "email": "b@x.co"}],
-                   "displaced": 0, "rescues": 1, "storeEmptied": false,
+                   "displaced": 0, "rescues": 1, "logins": 2, "storeEmptied": false,
                    "failures": [{"what": "the vault", "message": "locked"}]})
         );
         assert_eq!(json(&PurgeReport::default(), None)["provider"], Value::Null);

@@ -1,6 +1,6 @@
 # tagteam login — increment 1 implementation plan
 
-**Status:** In progress — increment 1a is #71
+**Status:** Implemented — increment 1a is #71, increment 1b is #72
 
 **Increments (2026-11-29):** the spec's §7 now splits this plan's increment in two. Tasks 1 to
 6 and 12 are increment 1a (the engine side) and are done. Tasks 7 to 11 and 13 are increment

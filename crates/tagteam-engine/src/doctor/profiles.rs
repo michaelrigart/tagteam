@@ -330,11 +330,14 @@ impl Run<'_> {
             return;
         };
         let stale = seed.login_epoch != row.login_epoch;
-        let replace = format!(
-            "log in as account {n} with `{}`, then `{}`: an explicit replacement settles it",
-            p.launch_command(),
-            command(self.engine, &p.id(), &format!("add --position {n}"))
-        );
+        let replace = match self.engine.relogin_command(p, row) {
+            Some(login) => format!("`{login}`: an explicit replacement settles it"),
+            None => format!(
+                "log in as account {n} with `{}`, then `{}`: an explicit replacement settles it",
+                p.launch_command(),
+                command(self.engine, &p.id(), &format!("add --position {n}"))
+            ),
+        };
         match provenance(p_fp.as_str(), v_fp.as_str(), &seed.seed_fp, stale) {
             ProvenanceVerdict::Conflict => found.push(
                 Check::fail(

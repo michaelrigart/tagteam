@@ -8,9 +8,9 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use common::{Fx, Plant, mutation_lock_free};
+use common::{Fx, Plant, log_in, mutation_lock_free, set_up};
 use tagteam_cc::live::Platform;
-use tagteam_engine::login::dir::{LoginEnd, LoginRecord, SetUp, login_root};
+use tagteam_engine::login::dir::{LoginEnd, LoginRecord, login_root};
 use tagteam_engine::vault::SERVICE;
 use tagteam_engine::{Engine, EngineError};
 use tagteam_provider::{ItemName, LockProbe, Provider, Read, probe_lock};
@@ -539,12 +539,6 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-fn set_up(fx: &Fx) -> SetUp {
-    fx.engine
-        .set_up_login_dir(&*fx.cc, None, &mut Vec::new())
-        .unwrap()
-}
-
 fn entries(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()
@@ -552,17 +546,6 @@ fn entries(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-/// Puts the items `set_up` recorded in the Keychain and a credential in its `home`, as a login
-/// that ran leaves them; returns the items.
-fn log_in(fx: &Fx, set_up: &SetUp) -> Vec<ItemName> {
-    let items = set_up.dir.record().unwrap().items.clone();
-    for item in &items {
-        fx.kc.put(&item.service, &item.account, b"credential");
-    }
-    fs::write(set_up.dir.home().join(".credentials.json"), b"credential").unwrap();
-    items
 }
 
 #[test]
@@ -1121,4 +1104,55 @@ mod with_hooks {
         assert_eq!(*seen.lock().unwrap(), Some((true, true, true, true, true)));
         assert!(gone(&dir));
     }
+}
+
+#[test]
+fn an_interrupted_set_up_is_removed_by_the_sweep_and_by_purge_without_a_keychain_call() {
+    let fx = Fx::new();
+    let interrupted = |fx: &Fx| {
+        let root = login_root(&fx.env);
+        let dir = root.join("00000000000000d7");
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::write(dir.join("lock"), b"").unwrap();
+        // The path as `login_root` spells it, and as it resolves: a cleanup that named either
+        // one's items would be told by `calls_naming`.
+        let spelled = dir.join("home");
+        let resolved = fs::canonicalize(&dir).unwrap().join("home");
+        let mut items = Vec::new();
+        for path in [spelled, resolved] {
+            let spelling = fx.cc.profile_spelling(&path);
+            for item in fx.cc.home_items(&fx.env, &spelling) {
+                if !items.contains(&item) {
+                    items.push(item);
+                }
+            }
+        }
+        assert!(!items.is_empty());
+        for item in &items {
+            fx.kc.put(&item.service, &item.account, b"another login's");
+        }
+        (dir, items)
+    };
+    let untouched = |fx: &Fx, items: &[ItemName]| {
+        assert_kept(fx, items, b"another login's");
+        for item in items {
+            assert_eq!(fx.kc.calls_naming(&item.service), 0, "{item:?}");
+        }
+    };
+
+    let (dir, items) = interrupted(&fx);
+    let warnings = sweep(&fx);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(gone(&dir));
+    untouched(&fx, &items);
+
+    let (dir, items) = interrupted(&fx);
+    let report = fx
+        .engine
+        .purge(&fx.engine.purge_plan(None).unwrap())
+        .unwrap();
+    assert_eq!(report.logins, 1);
+    assert_eq!(report.failures, Vec::<(String, String)>::new());
+    assert!(gone(&dir));
+    untouched(&fx, &items);
 }

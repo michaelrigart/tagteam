@@ -23,6 +23,7 @@ use tagteam_engine::switch::{
 };
 use tagteam_engine::vault::SERVICE;
 use tagteam_engine::{EngineError, EventSource};
+use tagteam_fake::FakeAgent;
 use tagteam_provider::{Keychain, Provider, SecretStore};
 
 fn request(fx: &Fx, target: SwitchTarget, force: bool) -> SwitchRequest {
@@ -2037,4 +2038,84 @@ fn a_fake_agent_switch_takes_its_hint_from_fake_agent() {
         f.switch_fake(&x).activation_hint,
         Some("FakeAgent reads the new login when it next starts.")
     );
+}
+
+fn refused_for(f: &FakeFx, provider: ProviderId, id: &AccountId) -> EngineError {
+    f.engine
+        .switch(SwitchRequest {
+            provider,
+            target: to(id),
+            force: false,
+            auto: None,
+        })
+        .unwrap_err()
+}
+
+#[test]
+fn a_printed_login_remedy_names_the_account_it_renews() {
+    let f = FakeFx::new();
+    let a = f.fx.add("a@x.co", "rt-a");
+    let x = f.fake_add("x", "tok-x", "renew-x");
+    for id in [&a, &x] {
+        f.fx.kc.delete(SERVICE, id.as_str()).unwrap();
+    }
+    for (provider, id, command) in [
+        (f.fx.provider(), &a, "tagteam login 1"),
+        (
+            f.fake_provider(),
+            &x,
+            "tagteam login 1 --provider fake-agent",
+        ),
+    ] {
+        let label = f.engine.resolve("1", Some(&provider)).unwrap().label;
+        let err = refused_for(&f, provider, id);
+        assert_eq!(err.kind(), "relogin-required", "{err}");
+        assert_eq!(
+            err.to_string(),
+            format!("{label} cannot be activated: it has no stored credential; run `{command}`")
+        );
+        let words = command.strip_prefix("tagteam login ").unwrap();
+        let (position, flag) = match words.split_once(" --provider ") {
+            Some((n, p)) => (n, Some(ProviderId::new(p))),
+            None => (words, None),
+        };
+        assert_eq!(&f.engine.resolve(position, flag.as_ref()).unwrap().id, id);
+    }
+    assert_eq!(
+        f.engine.resolve("1", None).unwrap().id,
+        a,
+        "unqualified, 1 is a"
+    );
+}
+
+#[test]
+fn an_account_login_cannot_renew_keeps_main_s_relogin_text() {
+    let f = FakeFx::with_fake(FakeAgent::new().without_login());
+    let k = f.fx.add_api_key(API_KEY);
+    let s =
+        f.fx.engine
+            .add_token(f.fx.add_token_options("sk-ant-oat01-setup"))
+            .unwrap()
+            .account
+            .id;
+    let g = f.fake_add("g", "tok-g", "renew-g");
+    for id in [&k, &s, &g] {
+        f.fx.kc.delete(SERVICE, id.as_str()).unwrap();
+    }
+    let store = f.fx.engine.store().unwrap();
+    for (provider, id) in [
+        (f.fx.provider(), &k),
+        (f.fx.provider(), &s),
+        (f.fake_provider(), &g),
+    ] {
+        let label = store.account(id).unwrap().unwrap().label;
+        let err = refused_for(&f, provider, id);
+        assert_eq!(err.kind(), "relogin-required", "{err}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "{label} cannot be activated: it has no stored credential; log in and run `tagteam add` again"
+            )
+        );
+    }
 }

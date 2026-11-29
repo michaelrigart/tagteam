@@ -22,11 +22,12 @@ use tagteam_core::AccountId;
 use tagteam_engine::EngineError;
 use tagteam_engine::bootstrap::Trigger;
 use tagteam_engine::store::AccountRow;
+use tagteam_engine::vault::SERVICE;
 use tagteam_provider::PendingLaunch;
 use tagteam_provider::process::{Captured, ProcessSpawner, SpawnSpec};
 use tagteam_provider::profile::{MARKER_FILE, ProfileMarker, Seed};
 use tagteam_provider::splice::get_top_level;
-use tagteam_provider::{Cancel, Read};
+use tagteam_provider::{Cancel, Keychain, Read};
 
 fn row(fx: &Fx, id: &AccountId) -> AccountRow {
     fx.engine.store().unwrap().account(id).unwrap().unwrap()
@@ -103,6 +104,24 @@ impl ProcessSpawner for SignalledCheck {
         cancel.request(15);
         Captured::Interrupted(15)
     }
+}
+
+#[test]
+fn a_bootstrap_without_a_vault_entry_names_tagteam_login() {
+    let fx = Fx::new();
+    let a = two_accounts(&fx);
+    fx.kc.delete(SERVICE, a.as_str()).unwrap();
+
+    let err = fx
+        .engine
+        .bootstrap_quiescent(&a, &fx.work_dir("app"))
+        .unwrap_err();
+
+    assert_eq!(err.kind(), "relogin-required", "{err}");
+    assert_eq!(
+        err.to_string(),
+        "a@x.co (position 1) has no stored credential; run `tagteam login 1`"
+    );
 }
 
 #[test]

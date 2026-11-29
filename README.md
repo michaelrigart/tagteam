@@ -99,19 +99,19 @@ Shell completions for bash, zsh and fish are printed by `tagteam completions <sh
 
 ## Quick start
 
-Log in to Claude Code as usual, then store that login:
+Log each account in with tagteam, which runs Claude Code's browser login in a throwaway
+directory and stores the result without touching the login Claude Code holds:
 
 ```sh
-claude                  # log in as your first account
-tagteam add             # store the live login
+tagteam login                    # log in as your first account in the browser
+tagteam switch 1                 # make it Claude Code's login
+tagteam login --email you@work.example --alias work   # your second account
 ```
 
-Log in as your second account in Claude Code (for example with `/login`), and store that one
-too:
+The browser logs in as whoever claude.ai has signed in, so give each account its own browser
+profile first (see [Logging in](#logging-in)); `--email` refuses any other account.
 
-```sh
-tagteam add --alias work
-```
+If Claude Code already holds a login you want to keep, `tagteam add` stores it instead.
 
 Then:
 
@@ -150,6 +150,7 @@ terminal, and runs `list` anywhere else (in a pipe, or with `--json`).
 |---|---|
 | `list` (`ls`), `status` | Show the stored accounts with usage, or only the live account |
 | `tui` | A terminal UI: the accounts with their usage and pace, the token report, usage history, and keys for switching, enabling, aliasing, moving, removing, adding, running a session and `doctor` |
+| `login` | Log an account in through Claude Code's browser login and store it, without touching the live login (see [Logging in](#logging-in)) |
 | `add`, `add-token` | Store the current Claude Code login, or an API key or setup token |
 | `remove` (`rm`), `disable`, `enable` | Delete an account (never the live login), or hold it out of automatic selection |
 | `alias`, `move` | Name an account, or change its position |
@@ -172,6 +173,46 @@ interrupted (`130` for Ctrl-C). `tagteam auto --once` uses `0` switched, `1` err
 action and `3` blocked. `tagteam daemon` exits `0` when a signal stops it and `75` when it
 must be restarted on a new version. `tagteam daemon status` exits `0` when the daemon runs
 and `3` when it does not.
+
+### Logging in
+
+```sh
+tagteam login 2                  # replace account 2's login with a fresh one
+tagteam login                    # store whichever account the browser logs in as
+tagteam login --email me@example.com --alias work
+```
+
+`tagteam login N` replaces account N's stored login and clears its quarantine. It runs Claude
+Code's own browser login in a throwaway config directory under tagteam's data directory, so the
+live login, and any Claude Code running on it, never sees a half-finished one. The login must be
+for account N: a login for another account is refused and nothing is stored. The throwaway
+directory and its credential are removed when the login ends. What a failed cleanup or a killed
+tagteam leaves is retried by the next `tagteam login` or `tagteam purge`, and `tagteam doctor`
+reports it. `login` only stores; `tagteam switch`
+activates, and `login` tells you when the live login is the one just replaced
+(`tagteam switch N --force`). Claude Code prints the login URL on the terminal, and you can paste
+its code there if the browser cannot reach it.
+
+The browser logs in as whoever claude.ai has signed in, so a second account normally means
+logging out of the first in the browser. To avoid that, give each account its own browser
+profile in `config.toml`. Each value is a command, run without a shell, with the login URL added
+as its last argument:
+
+```toml
+[provider.claude-code.login]
+browser = ["open", "-na", "Google Chrome", "--args", "--profile-directory=Default"]
+
+[provider.claude-code.login.browsers]
+"work@example.com" = ["open", "-na", "Google Chrome", "--args", "--profile-directory=Profile 1"]
+personal = ["/Applications/Firefox.app/Contents/MacOS/firefox", "-P", "personal"]
+```
+
+A `browsers` key is an account's alias or email; `browser` is used for the others, and without
+either, Claude Code opens your default browser. On Linux the same commands are
+`["google-chrome", "--profile-directory=Profile 1"]` and `["firefox", "-P", "personal"]`. The
+entries follow the alias or email, so renaming an account falls back to `browser`. `config list`
+does not show them: edit the file by hand. `tagteam doctor` warns about a malformed entry or a
+program it cannot find.
 
 ### Automatic switching
 
@@ -371,6 +412,7 @@ set to absolute paths. Directories are created lazily with mode 0700.
 | Vault on Linux | `$XDG_DATA_HOME/tagteam/vault/` |
 | Session profiles | `$XDG_DATA_HOME/tagteam/sessions/` |
 | Rescued and displaced credentials | `$XDG_DATA_HOME/tagteam/rescue/` and `displaced/` |
+| Logins in progress (removed when `tagteam login` ends) | `$XDG_DATA_HOME/tagteam/login/` |
 | Log | `$XDG_STATE_HOME/tagteam/tagteam.log` (default `~/.local/state/tagteam/`) |
 | Daemon socket and lock | `$XDG_DATA_HOME/tagteam/daemon.sock` and `locks/daemon.lock` |
 | Daemon service unit | macOS: `~/Library/LaunchAgents/io.github.michaelrigart.tagteam.plist`; Linux: `$XDG_CONFIG_HOME/systemd/user/tagteam.service` |
@@ -418,7 +460,8 @@ set to absolute paths. Directories are created lazily with mode 0700.
 - **Exports** are encrypted with age by default, using a passphrase or recipient keys.
   `--plaintext` is an explicit opt-out. An OAuth export hands a login over rather than copying
   it: whichever machine refreshes the token first invalidates the other copy. To use one
-  account on two machines, log in on each.
+  account on two machines, log in on each. A login copied to another machine is refused on
+  whichever machine refreshes second; `tagteam login` makes logging in on each one cheap.
 - **Network.** The only hosts in tagteam's source are Claude Code's own: `platform.claude.com`
   (token refresh) and `api.anthropic.com` (profile and usage). `tagteam doctor --online` only
   checks that these hosts are reachable and sends no credential. `tagteam statusline` makes no

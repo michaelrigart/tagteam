@@ -26,6 +26,7 @@ use crate::store::{AccountRow, Store};
 mod accounts;
 mod daemon;
 mod files;
+mod login;
 mod mappings;
 mod online;
 mod profiles;
@@ -153,6 +154,7 @@ impl Engine {
         run.displaced(opts.provider.as_ref());
         run.ownership_walk(opts.provider.as_ref());
         run.stray_profiles(opts.provider.as_ref());
+        run.login_leftovers();
         for p in &providers {
             run.accounts(p.as_ref());
             run.usage(p.as_ref());
@@ -160,6 +162,7 @@ impl Engine {
             run.auto(p.as_ref());
             run.sessions(p.as_ref());
             run.mappings(p.as_ref());
+            run.login(p.as_ref());
             self.check_cancel()?;
             let id = p.id();
             for check in p.doctor_checks(
@@ -333,6 +336,8 @@ impl Id {
     const DAEMON_SERVICE: &str = "daemon.service";
     const DAEMON_SOCKET: &str = "daemon.socket";
     const KEYCHAIN_LOCKED: &str = "keychain.locked";
+    const LOGIN_BROWSER: &str = "login.browser";
+    const LOGIN_LEFTOVER: &str = "login.leftover";
     const LOG_FILE: &str = "log.file";
     const LOG_WRITABLE: &str = "log.writable";
     const MAPPINGS_CONFLICT: &str = "mappings.conflict";

@@ -24,8 +24,8 @@ mod transact;
 pub(crate) use freshen::{AutoFreshened, FreshenFailure, GateMode, GateVerdict};
 pub use select::{BestForecast, LiveLogin, NoPick, PickInput, PickRow, best_candidate};
 pub(crate) use support::{
-    Axis, OracleHint, Settle, answer_for, needs_relogin, profile_conflict, refuse_unreadable,
-    refuse_unsafe_live_reads, works_until_expiry,
+    Axis, OracleHint, Settle, answer_for, refuse_unreadable, refuse_unsafe_live_reads,
+    works_until_expiry,
 };
 
 /// §9.3's strategies that rank by usage.

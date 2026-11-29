@@ -278,14 +278,6 @@ pub(crate) fn answer_for<'h>(hint: Option<&'h OracleHint>, bytes: &[u8]) -> Opti
         .and_then(|h| h.resolved.as_ref())
 }
 
-pub(crate) fn needs_relogin(p: &dyn Provider, target: &AccountRow) -> EngineError {
-    EngineError::NeedsRelogin {
-        position: target.position,
-        label: target.label.clone(),
-        launch: p.launch_command(),
-    }
-}
-
 pub(crate) fn cannot_refresh(app: &str, label: &str, why: &str) -> String {
     format!("could not refresh {label} first ({why}); {app} will refresh it when it is online")
 }
@@ -307,15 +299,56 @@ pub(super) fn session_owned(
     session_owned_error(p, target, state)
 }
 
-/// §9.2's refusal for a target whose profile and vault both moved (§12.5).
-pub(crate) fn profile_conflict(target: &AccountRow) -> EngineError {
-    EngineError::ProfileConflict {
-        position: target.position,
-        label: target.label.clone(),
-    }
-}
-
 impl Engine {
+    /// The command that renews `row`'s login (login spec §3.9): `tagteam login N`, with
+    /// `--provider` for a provider other than the default. `None` for an account `login`
+    /// cannot renew: a kind with no refresh token, an API key, or a provider with no login.
+    pub(crate) fn relogin_command(&self, p: &dyn Provider, row: &AccountRow) -> Option<String> {
+        (p.kind_traits(&row.kind).refreshable && self.login_refusal(p, Some(row)).is_none()).then(
+            || {
+                format!(
+                    "tagteam login {}{}",
+                    row.position,
+                    self.provider_flag(&row.provider)
+                )
+            },
+        )
+    }
+
+    /// What to do about an account whose vault holds no credential.
+    pub(crate) fn no_credential_remedy(&self, p: &dyn Provider, row: &AccountRow) -> String {
+        match self.relogin_command(p, row) {
+            Some(command) => format!("run `{command}`"),
+            None => "log in and run `tagteam add` again".to_owned(),
+        }
+    }
+
+    pub(crate) fn needs_relogin(&self, p: &dyn Provider, target: &AccountRow) -> EngineError {
+        EngineError::NeedsRelogin {
+            position: target.position,
+            label: target.label.clone(),
+            remedy: match self.relogin_command(p, target) {
+                Some(command) => format!("run `{command}`"),
+                None => format!(
+                    "log in with `{}`, then run `tagteam add`",
+                    p.launch_command()
+                ),
+            },
+        }
+    }
+
+    /// §9.2's refusal for a target whose profile and vault both moved (§12.5).
+    pub(crate) fn profile_conflict(&self, p: &dyn Provider, target: &AccountRow) -> EngineError {
+        EngineError::ProfileConflict {
+            position: target.position,
+            label: target.label.clone(),
+            remedy: match self.relogin_command(p, target) {
+                Some(command) => format!("run `{command}` to resolve it"),
+                None => "log in again with `tagteam add` to resolve it".to_owned(),
+            },
+        }
+    }
+
     /// Whether `row`'s vault holds a credential. A vault that cannot be read is reported,
     /// naming the account, never taken for a missing credential (§4.3, §9.3).
     pub(super) fn vault_holds_login(

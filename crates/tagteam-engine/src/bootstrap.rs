@@ -166,7 +166,11 @@ impl Engine {
     }
 
     /// The vault's current generation for `row`, which a bootstrap writes into the profile.
-    pub(crate) fn vault_generation(&self, row: &AccountRow) -> Result<Vec<u8>, EngineError> {
+    pub(crate) fn vault_generation(
+        &self,
+        p: &dyn Provider,
+        row: &AccountRow,
+    ) -> Result<Vec<u8>, EngineError> {
         match self.vault.read(&row.id) {
             Read::Present(b) if !b.is_empty() => Ok(b),
             Read::Unreadable(source) => Err(EngineError::UnreadableAccount {
@@ -175,8 +179,10 @@ impl Engine {
                 source,
             }),
             _ => Err(EngineError::NoStoredCredential(format!(
-                "{} (position {}) has no stored credential; log in and run `tagteam add` again",
-                row.label, row.position
+                "{} (position {}) has no stored credential; {}",
+                row.label,
+                row.position,
+                self.no_credential_remedy(p, row)
             ))),
         }
     }
@@ -236,7 +242,7 @@ impl Engine {
         if marker.config_dir != current_spelling(p, profile)? {
             return Ok(Some(Trigger::SpellingChanged));
         }
-        let vault_fp = p.fingerprint(&self.vault_generation(row)?);
+        let vault_fp = p.fingerprint(&self.vault_generation(p, row)?);
         let Some(held) = self.read_held(p, profile, &marker.config_dir)? else {
             return Ok(Some(Trigger::OtherCredential));
         };
@@ -313,7 +319,7 @@ impl Engine {
         let summary = self.merge_back_waiting(p, cx.row, cx.profile)?;
         // §6.2 "Pending rescues before activation": a rescue consumed the vault's generation.
         self.settle_rescues(p, cx.row, cx.lock)?;
-        let vault = self.vault_generation(cx.row)?;
+        let vault = self.vault_generation(p, cx.row)?;
         let v_fp = p.fingerprint(&vault).ok_or_else(|| {
             EngineError::InvalidInput(format!(
                 "position {}'s stored credential has no generation to start a session from",

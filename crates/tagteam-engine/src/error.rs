@@ -88,12 +88,12 @@ pub enum EngineError {
     /// quarantined), or spent by a refresh whose successor could be stored nowhere (§7.3
     /// step 6, `Unpersisted`). Only a new login brings it back.
     #[error(
-        "{label} (position {position}) needs a new login: its stored refresh token can no longer be used; log in with `{launch}`, then run `tagteam add`"
+        "{label} (position {position}) needs a new login: its stored refresh token can no longer be used; {remedy}"
     )]
     NeedsRelogin {
         position: u32,
         label: String,
-        launch: &'static str,
+        remedy: String,
     },
     #[error("{0}")]
     InvalidInput(String),
@@ -183,9 +183,13 @@ pub enum EngineError {
     /// last agreed, so the vault's generation may be consumed. An explicit replacement resolves
     /// it.
     #[error(
-        "position {position} ({label})'s session profile and the vault both moved since they last agreed; log in again with `tagteam add` to resolve it"
+        "position {position} ({label})'s session profile and the vault both moved since they last agreed; {remedy}"
     )]
-    ProfileConflict { position: u32, label: String },
+    ProfileConflict {
+        position: u32,
+        label: String,
+        remedy: String,
+    },
     /// §12.2: the profile holds a must-share entry as a real copy, or as a link that resolves
     /// elsewhere, where tagteam's link to the shared one belongs. Splitting memory or history
     /// silently is never an option, so the launch refuses until the user merges the two, or,
@@ -317,6 +321,13 @@ pub enum EngineError {
         detail: String,
         left: String,
     },
+    /// Login spec §3.7: a full purge found a `tagteam login` running in `dir`, whose `lock` is
+    /// held, and deleted nothing.
+    #[error(
+        "a `tagteam login` is running in {}; let it finish, then run `tagteam purge` again",
+        dir.display()
+    )]
+    LoginRunning { dir: PathBuf },
     /// Login spec §3.1: the provider has no login tagteam can run. `flag` is the provider's
     /// ` --provider <id>`, empty for the default.
     #[error("{app} has no login tagteam can run; log in with it, then run `tagteam add{flag}`")]
@@ -383,6 +394,9 @@ pub enum DeletionRefusal {
     LiveLoginUnresolved(GuardScope),
     /// The live login's files are inside what would be deleted.
     LiveLoginInside(GuardScope),
+    /// `login`'s own check, before its browser opens: a path the live login lives at could not
+    /// be resolved, so its cleanup could not be told apart from breaking it.
+    LiveLoginUnresolvedForLogin,
     /// The Keychain item an orphan names belongs to a stored account.
     StoredAccountKeychain,
     /// A stored account's profile could not be resolved, so an orphan cannot be told apart.
@@ -422,6 +436,10 @@ impl fmt::Display for DeletionRefusal {
             Self::LiveLoginInside(GuardScope::Purge) => write!(
                 f,
                 "the live login's files are inside what this would delete, since the environment names them; nothing was deleted {LIVE}"
+            ),
+            Self::LiveLoginUnresolvedForLogin => write!(
+                f,
+                "a path the live login lives at could not be resolved, so `tagteam login` could not tell whether cleaning up after itself would break it; nothing was started {LIVE}"
             ),
             Self::StoredAccountKeychain => f.write_str(
                 "the Keychain item it names belongs to a stored account, since this entry leads to that account's profile; it was left as it is, and so was the entry",
@@ -728,6 +746,7 @@ impl EngineError {
             }
             EngineError::Interrupted(_) => "interrupted",
             EngineError::LoginCleanupFailed { .. } => "login-cleanup-failed",
+            EngineError::LoginRunning { .. } => "login-running",
             EngineError::LoginUnsupported { .. } => "login-unsupported",
             EngineError::VaultUnwritable { .. } => "vault-unwritable",
             EngineError::ApiKeyLogin { .. } => "api-key-account",
@@ -946,7 +965,7 @@ mod tests {
                 EngineError::NeedsRelogin {
                     position: 1,
                     label: "a@b.co".into(),
-                    launch: "claude",
+                    remedy: "run `tagteam login 1`".into(),
                 },
                 "relogin-required",
             ),
@@ -1049,6 +1068,7 @@ mod tests {
                 EngineError::ProfileConflict {
                     position: 1,
                     label: "a".into(),
+                    remedy: "run `tagteam login 1` to resolve it".into(),
                 },
                 "profile-conflict",
             ),
@@ -1249,6 +1269,12 @@ mod tests {
                 "login-cleanup-failed",
             ),
             (
+                EngineError::LoginRunning {
+                    dir: PathBuf::from("x"),
+                },
+                "login-running",
+            ),
+            (
                 EngineError::LoginUnsupported {
                     app: "App",
                     flag: String::new(),
@@ -1304,6 +1330,7 @@ mod tests {
             DeletionRefusal::LiveLoginUnresolved(GuardScope::Purge),
             DeletionRefusal::LiveLoginInside(GuardScope::ProfileEntry),
             DeletionRefusal::LiveLoginInside(GuardScope::Purge),
+            DeletionRefusal::LiveLoginUnresolvedForLogin,
             DeletionRefusal::StoredAccountKeychain,
             DeletionRefusal::StoredAccountUnresolved,
         ];
@@ -1441,6 +1468,10 @@ mod tests {
             (
                 DeletionRefusal::LiveLoginInside(GuardScope::Purge),
                 "the live login's files are inside what this would delete, since the environment names them; nothing was deleted (tagteam never deletes the live login)",
+            ),
+            (
+                DeletionRefusal::LiveLoginUnresolvedForLogin,
+                "a path the live login lives at could not be resolved, so `tagteam login` could not tell whether cleaning up after itself would break it; nothing was started (tagteam never deletes the live login)",
             ),
             (
                 DeletionRefusal::StoredAccountKeychain,

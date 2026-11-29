@@ -41,20 +41,43 @@ pub fn login_root(env: &Env) -> PathBuf {
     env.data_dir().join("login")
 }
 
-/// `login/` checked without following it: `None` when absent, the path when it is a real
-/// directory; a link or anything else is `EngineError::Io` naming it, and nothing in it is read.
-pub(crate) fn real_login_root(env: &Env) -> Result<Option<PathBuf>, EngineError> {
+/// What `login/` is, read without following it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LoginRoot {
+    Absent,
+    Real(PathBuf),
+    /// A link or anything else that is no directory: what it is, as a sentence.
+    NotADirectory(String),
+}
+
+/// `login/` checked without following it: an `Err` only when it could not be looked at, so what
+/// it is is not known; a link or a file is `NotADirectory`, and nothing in it is read.
+pub(crate) fn login_root_state(env: &Env) -> Result<LoginRoot, EngineError> {
     let root = login_root(env);
-    match fs::symlink_metadata(&root) {
-        Ok(meta) if meta.is_dir() => Ok(Some(root)),
-        Ok(meta) => Err(io::Error::other(format!(
+    classify_root(root.clone(), fs::symlink_metadata(&root)).map_err(|e| at(&root, e).into())
+}
+
+fn classify_root(root: PathBuf, lstat: io::Result<fs::Metadata>) -> io::Result<LoginRoot> {
+    match lstat {
+        Ok(meta) if meta.is_dir() => Ok(LoginRoot::Real(root)),
+        Ok(meta) => Ok(LoginRoot::NotADirectory(format!(
             "{} is {}, not a directory",
             root.display(),
             what(&meta)
-        ))
-        .into()),
-        Err(e) if absent(&e) => Ok(None),
-        Err(e) => Err(at(&root, e).into()),
+        ))),
+        Err(e) if absent(&e) => Ok(LoginRoot::Absent),
+        Err(e) => Err(e),
+    }
+}
+
+/// `login/` checked without following it: `None` when absent, the path when it is a real
+/// directory; a link or anything else, or one that could not be looked at, is
+/// `EngineError::Io` naming it, and nothing in it is read.
+pub(crate) fn real_login_root(env: &Env) -> Result<Option<PathBuf>, EngineError> {
+    match login_root_state(env)? {
+        LoginRoot::Absent => Ok(None),
+        LoginRoot::Real(root) => Ok(Some(root)),
+        LoginRoot::NotADirectory(why) => Err(io::Error::other(why).into()),
     }
 }
 
@@ -205,6 +228,16 @@ pub(crate) fn inspect_entry(entry: &Path) -> io::Result<EntryState> {
         LockProbe::Held => EntryState::Held,
         LockProbe::Free | LockProbe::Missing => EntryState::Free,
     })
+}
+
+/// Every entry of `root`, which `real_login_root` found to be a real directory, sorted: only
+/// the listing, nothing in an entry is opened.
+pub(crate) fn login_entries(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut entries = fs::read_dir(root)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    entries.sort();
+    Ok(entries)
 }
 
 /// A login directory whose `lock` this process holds, fixed when it was taken.
@@ -394,6 +427,14 @@ pub(crate) enum Taken {
     Ours(HeldDir),
     Running,
     Left(String),
+}
+
+/// What became of one entry of `login/` (`Engine::clean_leftover`): its login still running,
+/// cleaned up, or left as it is, naming `dir` and saying why in `said`.
+pub(crate) enum Leftover {
+    Running,
+    Cleaned,
+    Stopped { dir: PathBuf, said: String },
 }
 
 /// What a cleanup has done so far, for the `Unclean` that stops it.
@@ -668,11 +709,7 @@ impl Engine {
                 )];
             }
         };
-        let mut entries = match fs::read_dir(&root).and_then(|listing| {
-            listing
-                .map(|e| e.map(|e| e.path()))
-                .collect::<io::Result<Vec<_>>>()
-        }) {
+        let entries = match login_entries(&root) {
             Ok(entries) => entries,
             Err(e) => {
                 tracing::warn!("tagteam's login directories could not be listed");
@@ -682,32 +719,48 @@ impl Engine {
                 )];
             }
         };
-        entries.sort();
         let mut warnings = Vec::new();
         for entry in entries {
-            let warning = match self.take_leftover(&entry, guard) {
-                Taken::Running => continue,
-                Taken::Left(why) => format!(
-                    "{}: a directory `tagteam login` left could not be cleaned up ({why}); it is left as it is",
-                    entry.display()
-                ),
-                Taken::Ours(dir) => match self.clean_login_dir(dir, guard) {
-                    Ok(()) => {
-                        tracing::info!("removed a directory a login left");
-                        continue;
-                    }
-                    Err(unclean) => format!(
-                        "{}: a directory `tagteam login` left could not be cleaned up ({}); {}",
-                        unclean.dir.display(),
-                        unclean.detail,
-                        unclean.left()
-                    ),
-                },
-            };
-            tracing::warn!("a directory a login left could not be cleaned up");
-            warnings.push(warning);
+            match self.clean_leftover(&entry, guard) {
+                Leftover::Running | Leftover::Cleaned => {}
+                Leftover::Stopped { dir, said } => {
+                    warnings.push(format!("{}: {said}", dir.display()));
+                }
+            }
         }
         warnings
+    }
+
+    /// One entry of `login/` taken and cleaned up, under `guard`: the step the sweep and a full
+    /// purge share.
+    pub(crate) fn clean_leftover(&self, entry: &Path, guard: &MutationGuard) -> Leftover {
+        let stopped = |dir: PathBuf, said: String| {
+            tracing::warn!("a directory a login left could not be cleaned up");
+            Leftover::Stopped { dir, said }
+        };
+        match self.take_leftover(entry, guard) {
+            Taken::Running => Leftover::Running,
+            Taken::Left(why) => stopped(
+                entry.to_path_buf(),
+                format!(
+                    "a directory `tagteam login` left could not be cleaned up ({why}); it is left as it is"
+                ),
+            ),
+            Taken::Ours(dir) => match self.clean_login_dir(dir, guard) {
+                Ok(()) => {
+                    tracing::info!("removed a directory a login left");
+                    Leftover::Cleaned
+                }
+                Err(unclean) => {
+                    let said = format!(
+                        "a directory `tagteam login` left could not be cleaned up ({}); {}",
+                        unclean.detail,
+                        unclean.left()
+                    );
+                    stopped(unclean.dir, said)
+                }
+            },
+        }
     }
 
     /// The items no login may take or delete: each registered provider's live store
@@ -992,5 +1045,37 @@ impl Engine {
             self.env.cancel.restore(signal);
         }
         cleaned.map_err(|unclean| unclean.failed(end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn login_root_is_told_apart_from_what_could_not_be_looked_at() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("dir");
+        let file = tmp.path().join("file");
+        let link = tmp.path().join("link");
+        fs::create_dir(&dir).unwrap();
+        fs::write(&file, b"").unwrap();
+        symlink(&dir, &link).unwrap();
+        let state = |path: &Path| classify_root(path.to_path_buf(), fs::symlink_metadata(path));
+
+        assert_eq!(state(&dir).unwrap(), LoginRoot::Real(dir.clone()));
+        assert_eq!(state(&tmp.path().join("none")).unwrap(), LoginRoot::Absent);
+        for path in [&file, &link] {
+            assert!(matches!(
+                state(path).unwrap(),
+                LoginRoot::NotADirectory(why) if why.contains("not a directory")
+            ));
+        }
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::TimedOut] {
+            let err = classify_root(dir.clone(), Err(io::Error::from(kind))).unwrap_err();
+            assert_eq!(err.kind(), kind);
+        }
     }
 }

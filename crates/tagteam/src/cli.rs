@@ -98,6 +98,26 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Log an account in through the agent's own browser login, and store it
+    ///
+    /// With ACCOUNT the login must be that account's. Without it, the account the browser logs in
+    /// as is stored as `add` stores the live login: new, or replacing the one already stored. The
+    /// live login never changes; `tagteam switch N` makes the account live. [provider.<id>.login]
+    /// in config.toml names a browser command per account. --json prints {schemaVersion, ok,
+    /// account, created}, and the agent's own output goes to stderr.
+    Login {
+        account: Option<String>,
+        /// The address to log in as; it also picks the browser command
+        #[arg(long, conflicts_with = "account")]
+        email: Option<String>,
+        #[arg(long, conflicts_with = "account")]
+        alias: Option<String>,
+        #[arg(long, conflicts_with = "account")]
+        position: Option<u32>,
+        /// Replace an account already at --position without asking
+        #[arg(long, conflicts_with = "account")]
+        yes: bool,
+    },
     /// Delete a stored account (never the live login)
     #[command(visible_alias = "rm")]
     Remove { account: String },
@@ -525,11 +545,15 @@ impl Command {
     /// item, so it checks too, after its run shell's refusal (§10.5).
     /// `export` and `import` check for themselves, once their destination, keys and file are
     /// settled (§13.3): a bad argument is refused first, whatever the Keychain's state.
+    /// `login` stores a login in the vault and its throwaway home holds Keychain items of its
+    /// own, so it checks before the browser opens, whether or not a store exists yet (login
+    /// spec §3.1).
     pub fn touches_keychain(&self) -> bool {
         matches!(
             self,
             Command::Add { .. }
                 | Command::AddToken { .. }
+                | Command::Login { .. }
                 | Command::Switch { .. }
                 | Command::Remove { .. }
                 | Command::Auto { .. }
@@ -714,6 +738,14 @@ mod tests {
     use tagteam_engine::tokens::TokenPeriod;
 
     use super::{BOOL_WORDS, Cli, Command, TokensPeriod};
+
+    #[test]
+    fn login_checks_the_keychain_without_a_store_to_wait_for() {
+        let cli = Cli::try_parse_from(["tagteam", "login", "1"]).unwrap();
+        let command = cli.command.unwrap();
+        assert!(command.touches_keychain());
+        assert!(!command.touches_keychain_only_with_a_store());
+    }
 
     #[test]
     fn help_for_what_every_provider_does_names_no_provider() {
