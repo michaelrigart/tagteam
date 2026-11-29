@@ -246,6 +246,41 @@ fn start_login_refuses_before_anything_exists() {
     }
 }
 
+#[test]
+fn a_login_refused_over_the_live_paths_never_opens_the_store() {
+    for var in [CONFIG_DIR, SECURE_STORAGE_DIR] {
+        let fx = Fx::login_ready();
+        let store = fx.env.data_dir().join("tagteam.db");
+        fs::create_dir_all(fx.env.data_dir()).unwrap();
+        fs::write(&store, b"not a database").unwrap();
+        let mut env = fx.env.clone();
+        env.homes.insert(var.into(), "relative/live".into());
+        let engine = fx.engine_with_env(env);
+        let tree = || {
+            let mut names: Vec<_> = fs::read_dir(fx.env.data_dir())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        let before = tree();
+
+        for req in [
+            fx.login_request(),
+            for_account(&fx, &AccountId::from_string("no-such-account")),
+        ] {
+            let err = match engine.start_login(&req, &mut Vec::new()) {
+                Err(e) => e,
+                Ok(_) => panic!("{var}: the login started"),
+            };
+            assert_eq!(err.kind(), "deletion-refused", "{var}: {err}");
+            assert_eq!(fs::read(&store).unwrap(), b"not a database", "{var}");
+            assert_eq!(tree(), before, "{var}: something was created");
+        }
+    }
+}
+
 /// The names in `locks/`, sorted; none when it is absent.
 fn lock_names(locks: &std::path::Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(locks)
