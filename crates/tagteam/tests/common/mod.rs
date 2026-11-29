@@ -673,6 +673,7 @@ field() {
 
 mode=session
 if [ "$1" = auth ] && [ "$2" = status ]; then mode=auth; fi
+if [ "$1" = auth ] && [ "$2" = login ]; then mode=login; fi
 note call "$mode"
 note ppid "$PPID"
 note cwd "$(pwd -P)"
@@ -705,6 +706,55 @@ if [ "$mode" = auth ]; then
   fi
   printf '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty","configDirectory":"%s"}\n' "$home"
   finish "${FAKE_CLAUDE_AUTH_EXIT:-1}"
+fi
+
+if [ "$mode" = login ]; then
+  email=$FAKE_CLAUDE_LOGIN_EMAIL
+  if [ -z "$email" ]; then
+    prev=
+    for a in "$@"; do
+      if [ "$prev" = --email ]; then email=$a; fi
+      prev=$a
+    done
+  fi
+  org=$FAKE_CLAUDE_LOGIN_ORG
+  rt=${FAKE_CLAUDE_LOGIN_RT:-rt-login}
+  url=${FAKE_LOGIN_URL:-https://claude.ai/oauth/authorize?code=true&client_id=fake&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=fake}
+  printf 'Opening the browser to log in: %s\n' "$url"
+  if [ -n "$BROWSER" ]; then "$BROWSER" "$url"; fi
+  write=${FAKE_CLAUDE_LOGIN_WRITE:-both}
+  mkdir -p "$home"
+  if [ "$write" = both ] || [ "$write" = identity ]; then
+    printf '{\n  "oauthAccount": {\n    "emailAddress": "%s",\n    "organizationUuid": "%s",\n    "accountUuid": "uuid-%s-%s"\n  }\n}\n' \
+      "$email" "$org" "$email" "$org" > "$config"
+  fi
+  if [ "$write" = both ] || [ "$write" = credential ]; then
+    cred=$(printf '{"claudeAiOauth":{"accessToken":"at-login","refreshToken":"%s","refreshTokenExpiresAt":1797000000000,"scopes":["user:inference","user:profile"]}}' "$rt")
+    if [ "$TAGTEAM_TEST_PLATFORM" = linux ]; then
+      (umask 077 && printf '%s' "$cred" > "$home/.credentials.json")
+    else
+      sum=$(printf '%s' "$CLAUDE_CONFIG_DIR" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-8)
+      acct=$USER
+      if [ -z "$acct" ]; then acct=$(id -un); fi
+      case $acct in
+        ''|*[!A-Za-z0-9._-]*) acct=claude-code-user ;;
+      esac
+      hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+      mkdir -p "$TAGTEAM_TEST_KEYCHAIN_DIR"
+      (umask 077 && printf '%s' "$cred" > "$TAGTEAM_TEST_KEYCHAIN_DIR/$(hex "Claude Code-credentials-$sum").$(hex "$acct")")
+    fi
+  fi
+  note ready
+  if [ -n "$FAKE_CLAUDE_HOLD" ]; then
+    n=0
+    while [ ! -e "$FAKE_CLAUDE_HOLD" ] && [ "$n" -lt 600 ]; do
+      pause 0.05
+      n=$((n + 1))
+    done
+  elif [ -n "$FAKE_CLAUDE_SLEEP" ]; then
+    pause "$FAKE_CLAUDE_SLEEP"
+  fi
+  finish "${FAKE_CLAUDE_EXIT:-0}"
 fi
 
 if [ -n "$FAKE_CLAUDE_RECORD" ]; then
@@ -765,6 +815,16 @@ finish "${FAKE_CLAUDE_EXIT:-0}"
 ///     exists;
 ///   - else logged out, exiting 1.
 /// - `FAKE_CLAUDE_AUTH_SLEEP`: seconds `auth status` takes before it answers.
+/// - `claude auth login` prints `Opening the browser to log in: <url>` (`$FAKE_LOGIN_URL`, else the
+///   constant `FAKE_LOGIN_URL`), runs `$BROWSER <url>` when `BROWSER` is set, then writes what
+///   `FAKE_CLAUDE_LOGIN_WRITE` names (`both`, the default, `identity`, `credential` or `none`),
+///   records `ready`, and ends as a session does (`FAKE_CLAUDE_HOLD`, `FAKE_CLAUDE_SLEEP`,
+///   signals, `FAKE_CLAUDE_EXIT`):
+///   - the identity, an `oauthAccount` in the config of its home, as `FAKE_CLAUDE_LOGIN_EMAIL`
+///     (else the `--email` argument) in `FAKE_CLAUDE_LOGIN_ORG` (default none);
+///   - the credential, with refresh token `FAKE_CLAUDE_LOGIN_RT` (default `rt-login`): in
+///     `<home>/.credentials.json` (0600) when `TAGTEAM_TEST_PLATFORM` is `linux`, else in the
+///     file Keychain item of Claude Code's name for `CLAUDE_CONFIG_DIR` and `USER` (`cc_item_file`).
 ///
 /// Paths and values go into JSON unescaped, so tests keep them free of quotes and
 /// backslashes, and records are lines, so no argument or variable may hold a newline.
@@ -811,11 +871,64 @@ pub fn path_with(bin: &Path) -> OsString {
     path
 }
 
+/// The login URL the fake `claude auth login` prints and hands the browser.
+pub const FAKE_LOGIN_URL: &str = "https://claude.ai/oauth/authorize?code=true&client_id=fake&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=fake";
+
+/// The `/api/oauth/profile` reply for a login as `email` in `org` ("" is personal).
+pub fn profile_reply(server: &MockServer, email: &str, org: &str) {
+    server.on(
+        "GET",
+        "/api/oauth/profile",
+        MockReply::Json {
+            status: 200,
+            body: json!({"account": {"uuid": format!("uuid-{email}-{org}"), "email": email}, "organization": {"uuid": org}}),
+        },
+    );
+}
+
+/// A browser stand-in at `<root>/bin/browser` that writes its arguments, NUL-separated, to the
+/// file `BROWSER_OUT` names.
+pub fn browser_recorder(root: &Path) -> PathBuf {
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let path = bin.join("browser");
+    install_script(
+        &path,
+        "#!/bin/sh\nprintf '%s\\0' \"$@\" >> \"$BROWSER_OUT\"\n",
+    );
+    path
+}
+
+/// What `browser_recorder`'s script was given, one entry per argument; a missing file is none.
+pub fn recorded(out: &Path) -> Vec<String> {
+    let bytes = fs::read(out).unwrap_or_default();
+    let mut parts: Vec<String> = bytes
+        .split(|b| *b == 0)
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect();
+    parts.pop();
+    parts
+}
+
+/// The file Keychain path of the OAuth item of the home `spelling` names (`None`: the default
+/// home's unsuffixed `Claude Code-credentials`), for the account `user` is logged in as.
+pub fn cc_item_file(root: &Path, spelling: Option<&str>, user: &str) -> PathBuf {
+    let mut env = Env::for_test(root);
+    env.user = Some(user.to_owned());
+    tagteam_cc::env::set_config_dir(&mut env, spelling.map(OsString::from));
+    let hex = |s: String| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    root.join("keychain").join(format!(
+        "{}.{}",
+        hex(keychain_service(&env, ItemKind::OAuth)),
+        hex(keychain_account(&env))
+    ))
+}
+
 /// One run of the fake `claude`, as it recorded itself in `FAKE_CLAUDE_OUT`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FakeCall {
     pub pid: u32,
-    /// `auth` for `claude auth status`, else `session`.
+    /// `auth` for `claude auth status`, `login` for `claude auth login`, else `session`.
     pub mode: String,
     pub ppid: u32,
     /// Its working directory, symlinks resolved.
