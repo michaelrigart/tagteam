@@ -108,15 +108,17 @@ struct Spared {
 }
 
 /// `login/` as a full purge finds it under its guard (login spec §3.7).
-#[derive(Default)]
-struct LoginDirs {
-    /// `login/` itself, when it is a real directory.
-    root: Option<PathBuf>,
-    /// Every entry of it.
-    entries: Vec<PathBuf>,
-    /// What `login/` is, and why nothing in it was read, when it is no real directory or cannot
-    /// be listed.
-    unusable: Option<(String, String)>,
+enum LoginDirs {
+    /// There is none, or the purge leaves it alone (`--provider`).
+    Absent,
+    /// `login/` is no real directory or cannot be listed: what it is, and why nothing in it was
+    /// read.
+    Unusable { what: String, message: String },
+    /// `login/` itself and every entry of it.
+    Listed {
+        root: PathBuf,
+        entries: Vec<PathBuf>,
+    },
 }
 
 /// The accounts a purge of `provider` (or of everything) affects, by provider, then position.
@@ -339,7 +341,7 @@ impl Engine {
         // Login spec §3.7: `login/` as it is now, whatever the plan named; a login that runs
         // refuses the whole purge.
         let logins = match plan.provider {
-            Some(_) => LoginDirs::default(),
+            Some(_) => LoginDirs::Absent,
             None => self.login_dirs()?,
         };
         let unlisted = match plan.provider {
@@ -420,16 +422,13 @@ impl Engine {
     /// `inspect_entry` alone, so nothing under it is followed or opened but a regular file. An
     /// entry whose `lock` is held is a running `tagteam login`, and refuses the purge.
     fn login_dirs(&self) -> Result<LoginDirs, EngineError> {
-        let unusable = |what: PathBuf, why: String| LoginDirs {
-            unusable: Some((
-                what.display().to_string(),
-                format!("{why}, so no directory `tagteam login` left was cleaned up"),
-            )),
-            ..LoginDirs::default()
+        let unusable = |what: PathBuf, why: String| LoginDirs::Unusable {
+            what: what.display().to_string(),
+            message: format!("{why}, so no directory `tagteam login` left was cleaned up"),
         };
         let root = match real_login_root(&self.env) {
             Ok(Some(root)) => root,
-            Ok(None) => return Ok(LoginDirs::default()),
+            Ok(None) => return Ok(LoginDirs::Absent),
             Err(e) => return Ok(unusable(login_root(&self.env), e.to_string())),
         };
         let entries = match login_entries(&root) {
@@ -447,24 +446,23 @@ impl Engine {
                 dir: running.clone(),
             });
         }
-        Ok(LoginDirs {
-            root: Some(root),
-            entries,
-            unusable: None,
-        })
+        Ok(LoginDirs::Listed { root, entries })
     }
 
     /// §10.5 step 8b, login spec §3.7: every entry of `dirs` taken and cleaned up as the sweep
     /// does, whether the plan named it or not (a directory that appeared since is a login that
     /// died since), counted when removed and reported when not. `login/` goes once it is empty.
     fn purge_logins(&self, dirs: LoginDirs, guard: &MutationGuard, report: &mut PurgeReport) {
-        if let Some(failure) = dirs.unusable {
-            report.failures.push(failure);
-            return;
-        }
-        let Some(root) = dirs.root else { return };
+        let (root, entries) = match dirs {
+            LoginDirs::Absent => return,
+            LoginDirs::Unusable { what, message } => {
+                report.failures.push((what, message));
+                return;
+            }
+            LoginDirs::Listed { root, entries } => (root, entries),
+        };
         let mut left = false;
-        for entry in &dirs.entries {
+        for entry in &entries {
             match self.clean_leftover(entry, guard) {
                 Leftover::Cleaned => report.logins += 1,
                 Leftover::Running => {
@@ -484,8 +482,8 @@ impl Engine {
             return;
         }
         let removed = match real_login_root(&self.env) {
-            Ok(Some(now)) if now == root => fs::remove_dir(&root),
-            Ok(_) => return,
+            Ok(Some(_)) => fs::remove_dir(&root),
+            Ok(None) => return,
             Err(e) => Err(io::Error::other(e)),
         };
         match removed {

@@ -800,6 +800,12 @@ pub struct Inspection {
     pub warnings: Vec<String>,
 }
 
+/// What a read warns of a browser entry that is no command (login spec §3.2); `doctor` leaves
+/// it to `login.browser` for the providers that check covers.
+pub(crate) fn browser_warning(path: &str, dotted: &str, why: &str) -> String {
+    format!("{path}: `{dotted}` {why}; a login it applies to is refused")
+}
+
 /// `$XDG_CONFIG_HOME/tagteam/config.toml` (§5), whether or not it exists.
 pub fn config_path(env: &Env) -> PathBuf {
     env.config_dir().join("config.toml")
@@ -1526,10 +1532,7 @@ impl<'a> Reader<'a> {
             Some(words) if !words.is_empty() => Ok(words),
             _ => {
                 let why = "must be a non-empty array of strings without a NUL or a newline";
-                self.warn(format!(
-                    "{}: `{dotted}` {why}; a login it applies to is refused",
-                    self.path
-                ));
+                self.warn(browser_warning(self.path, &dotted, why));
                 Err(why.to_owned())
             }
         };

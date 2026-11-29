@@ -3582,6 +3582,11 @@ fn doctor_and_purge_never_follow_or_block_under_login() {
             "{what}: {}",
             leftover.message
         );
+        assert!(
+            leftover.message.contains("is not one tagteam made"),
+            "{what}: {}",
+            leftover.message
+        );
 
         let engine = fx.engine_with_env(fx.env.clone());
         let purged = within_10s(move || {
@@ -3637,6 +3642,11 @@ fn leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor() {
         "{}",
         fix(&leftover)
     );
+    assert!(free.dir.is_dir(), "doctor does not sweep");
+    assert!(free.home.join(".credentials.json").is_file());
+    for item in &free.items {
+        assert!(fx.kc.get(&item.service, &item.account).is_some());
+    }
 
     assert_eq!(fx.engine.sweep_login_dirs().unwrap(), Vec::<String>::new());
 
@@ -3673,7 +3683,7 @@ fn leftovers_are_swept_when_free_left_when_held_and_reported_by_doctor() {
 
 #[test]
 fn doctor_warns_about_a_bad_browser_entry() {
-    let fx = Fx::new();
+    let fx = Fx::login_ready();
     let config = fx.env.config_dir().join("config.toml");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::write(
@@ -3685,6 +3695,14 @@ fn doctor_warns_about_a_bad_browser_entry() {
     let report = doctor(&fx);
     let bad = found(&report, "login.browser");
     assert_eq!(bad.len(), 2, "{bad:#?}");
+    let entry = "provider.claude-code.login.browser`";
+    let about_it: Vec<_> = report
+        .checks
+        .iter()
+        .filter(|(_, c)| c.message.contains(entry))
+        .collect();
+    assert_eq!(about_it.len(), 1, "reported once: {about_it:#?}");
+    assert!(found(&report, "settings.value").is_empty());
     assert!(bad.iter().all(|c| c.status == CheckStatus::Warn));
     let malformed = bad
         .iter()
@@ -3717,7 +3735,7 @@ fn doctor_warns_about_a_bad_browser_entry() {
     fs::write(
         &config,
         "[provider.claude-code.login]\nbrowser = [\"/bin/sh\", \"-c\"]\n\
-         [provider.claude-code.login.browsers]\n\"work\" = [\"/bin/sh\"]\n",
+         [provider.claude-code.login.browsers]\n\"work\" = [\"/bin/sh\"]\n\"home\" = [\"claude\"]\n",
     )
     .unwrap();
     assert!(found(&doctor(&fx), "login.browser").is_empty());

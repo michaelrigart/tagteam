@@ -1114,10 +1114,19 @@ fn an_interrupted_set_up_is_removed_by_the_sweep_and_by_purge_without_a_keychain
         let dir = root.join("00000000000000d7");
         fs::create_dir_all(dir.join("home")).unwrap();
         fs::write(dir.join("lock"), b"").unwrap();
-        let spelling = fx
-            .cc
-            .profile_spelling(&fs::canonicalize(&dir).unwrap().join("home"));
-        let items = fx.cc.home_items(&fx.env, &spelling);
+        // The path as `login_root` spells it, and as it resolves: a cleanup that named either
+        // one's items would be told by `calls_naming`.
+        let spelled = dir.join("home");
+        let resolved = fs::canonicalize(&dir).unwrap().join("home");
+        let mut items = Vec::new();
+        for path in [spelled, resolved] {
+            let spelling = fx.cc.profile_spelling(&path);
+            for item in fx.cc.home_items(&fx.env, &spelling) {
+                if !items.contains(&item) {
+                    items.push(item);
+                }
+            }
+        }
         assert!(!items.is_empty());
         for item in &items {
             fx.kc.put(&item.service, &item.account, b"another login's");
