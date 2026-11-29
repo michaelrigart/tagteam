@@ -5,6 +5,10 @@
 //! verified first (`Ctx::stop_daemons`). SIGINT, SIGTERM and SIGHUP stop a run at its next wait
 //! instead of where they land: every child and daemon ends, nothing is torn down, the vault is
 //! locked again, the run lock is let go of last, and the run exits 128 + the signal's number.
+//!
+//! A run of only the checks that need no account (`store_less`) opens no compat store and no
+//! vault: its setup stops before the account is looked up, and its teardown
+//! (`teardown_store_less`) only removes the scratch directory.
 
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
@@ -194,8 +198,8 @@ pub fn run(args: &CompatArgs) -> u8 {
         return EXIT_HARNESS;
     }
     let store_less = store_less(&selected);
-    // Taken first and let go last: once every child has ended, the vault is locked again (the
-    // `Ctx` goes) and the report is written, whatever ended the run.
+    // Taken first and let go last: once every child has ended, the vault, if the run opened it,
+    // is locked again (the `Ctx` goes) and the report is written, whatever ended the run.
     let lock = match store_less
         .then(ensure_state_dir)
         .transpose()
@@ -393,7 +397,8 @@ fn kept_note(scratch: &Path, captured: bool, items: &[String]) -> Evidence {
     )
 }
 
-/// A run a signal ended, once its `Ctx` has gone: the vault is locked again. The report names
+/// A run a signal ended, once its `Ctx` has gone: the vault, if the run opened a store, is
+/// locked again. The report names
 /// the signal and how far teardown got (not begun, interrupted after which steps, or already
 /// finished), keeps what else went wrong (a group quiescence found still holding a process,
 /// say), and the run exits 128 + the signal's number.
