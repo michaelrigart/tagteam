@@ -532,17 +532,18 @@ fn notify(err: &mut dyn Write, notices: &[String]) {
 
 /// A test-only stop at `name`: `before-spawn` is right after the token's last look,
 /// `after-exit` is between `claude`'s exit and its exit handling, while the reservation is still
-/// this process's, and `launch-retry-failed` is in the poller, right after a retry of the launch
-/// record failed. It parks through the engine's own protocol (`tagteam_engine::pause_at`), and
+/// this process's, `launch-retry-failed` is in the poller, right after a retry of the launch
+/// record failed, and `host-before-spawn` is in the TUI's host, before it spawns `run` or
+/// `login`. It parks through the engine's own protocol (`tagteam_engine::pause_at`), and
 /// never looks at the token, so a signal sent meanwhile meets the run exactly where it would
 /// have.
 #[cfg(feature = "test-support")]
-fn pause_point(name: &str) {
+pub(crate) fn pause_point(name: &str) {
     tagteam_engine::pause_at(name);
 }
 
 #[cfg(not(feature = "test-support"))]
-fn pause_point(_name: &str) {}
+pub(crate) fn pause_point(_name: &str) {}
 
 /// A test-only report of the poller's checks: with `TAGTEAM_TEST_CONFIRMED_AT=<file>`, each time
 /// the current tenure's `confirmed_at` moves, the poller writes it to that file (epoch ms), so a

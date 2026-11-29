@@ -137,7 +137,11 @@ impl Home {
 
     /// How many logins are left in progress.
     fn login_dirs(&self) -> usize {
-        fs::read_dir(self.login_root()).map_or(0, Iterator::count)
+        match fs::read_dir(self.login_root()) {
+            Ok(entries) => entries.count(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => panic!("{}: {e}", self.login_root().display()),
+        }
     }
 
     /// The source of each `login` event in the store.
@@ -1258,6 +1262,36 @@ fn under_l_ctrl_backslash_ends_the_login_and_tagteam_login_survives_to_clean_up(
         0,
         "`tagteam login` outlived it and cleaned up"
     );
+    tui.type_keys(b"\r");
+    tui.wait_for(LONG, "the accounts table again", accounts);
+    tui.type_keys(b"q");
+    let f = tui.finish(LONG);
+    assert_eq!(f.status.code(), Some(0), "{}", f.screen.text());
+    assert_restored(&f);
+}
+
+#[test]
+fn a_ctrl_c_typed_before_the_login_s_process_exists_still_cancels_it() {
+    // The TUI is alone in the foreground group until it has spawned `tagteam login`, so a
+    // Ctrl-C typed then reaches only the TUI, which hands it on at its first look.
+    let home = Home::new();
+    let pause = home.root().join("pause");
+    fs::create_dir(&pause).unwrap();
+    let mut c = home.command(&["tui"]);
+    c.env("TAGTEAM_TEST_PAUSE_AT", "host-before-spawn")
+        .env("TAGTEAM_TEST_PAUSE_DIR", &pause);
+    let mut tui = Pty::spawn(c, true);
+    start_login(&mut tui);
+    tui.wait_until(LONG, "the host, parked before the spawn", || {
+        pause.join("paused").exists()
+    });
+    tui.type_keys(b"\x03");
+    thread::sleep(SETTLE);
+    fs::write(pause.join("resume"), b"").unwrap();
+    // The fake login is held for 30 s: only the Ctrl-C ends it within `LONG`.
+    tui.wait_for(LONG, "the wait for Enter", returning);
+    assert!(home.login_event_sources().is_empty());
+    assert_eq!(home.login_dirs(), 0);
     tui.type_keys(b"\r");
     tui.wait_for(LONG, "the accounts table again", accounts);
     tui.type_keys(b"q");

@@ -355,6 +355,7 @@ pub fn on_done(state: &mut State, action: Action, outcome: ActionOutcome, now_ms
         // A shutdown, or `run` or `login`, which are already suspended and so never ask again.
         ActionOutcome::NeedsTerminal => {
             state.running = None;
+            state.on_terminal = false;
             return vec![];
         }
         ActionOutcome::Done { exit, out, err } => (exit, out, err),
@@ -1779,6 +1780,7 @@ mod tests {
             update(&mut state, key(KeyCode::Enter), NOW_MS);
             let cmds = on_done(&mut state, action, ActionOutcome::NeedsTerminal, NOW_MS);
             assert!(cmds.is_empty() && state.overlay.is_none() && state.running.is_none());
+            assert!(!state.on_terminal, "the next action's outcome is its own");
         }
     }
 

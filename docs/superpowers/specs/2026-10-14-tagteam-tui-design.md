@@ -600,6 +600,9 @@ runs (core §12.5):
   `run` uses (`signals::survive_quit`). In raw mode Ctrl-\ is only a key, so this changes
   nothing else. A SIGINT recorded in the signal token when the action returns is the action's:
   the TUI takes it (`Cancel::take`) and carries on.
+  A SIGINT recorded before a `run` or `login` child exists reached only the TUI: it is sent to
+  the child at the first look after the spawn, as `run` sends `claude` one (core §12.5).
+  *(Added with the login spec's §3.10.)*
 - **SIGTERM and SIGHUP** sent to the TUI are forwarded to a `run` or `login` child as they
   arrive. An in-process foreground action sees them in the signal token, at its own
   cancellation points. Either way, once the action has returned they stay recorded, and the

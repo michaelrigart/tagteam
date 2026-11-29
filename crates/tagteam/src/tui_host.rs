@@ -64,14 +64,16 @@ impl CliHost {
     /// the login command's own wait takes signals out of the signal token: run in-process, a
     /// SIGTERM meant for the TUI would end the login and then be forgotten. It is waited for as
     /// `run` waits for `claude` (core §12.5): SIGTERM and SIGHUP are forwarded as they arrive,
-    /// and a SIGINT is the child's. A forwarded signal is recorded again once the child is
-    /// reaped, so the TUI shuts down after it (§7.3, §10.2).
+    /// and a SIGINT is the child's, except one recorded before the child existed, which only the
+    /// TUI got and the first look hands on. A forwarded signal is recorded again once the child
+    /// is reaped, so the TUI shuts down after it (§7.3, §10.2).
     fn run_child(&self, action: &Action) -> ActionOutcome {
         let spec = SpawnSpec {
             program: self.exe.clone(),
             args: action.args().into_iter().map(OsString::from).collect(),
             ..SpawnSpec::default()
         };
+        run::pause_point("host-before-spawn");
         let mut child = match spawn_session(&spec, None) {
             Ok(child) => child,
             Err(e) => {
@@ -84,8 +86,9 @@ impl CliHost {
                 };
             }
         };
-        let (status, forwarded) = run::wait(&mut child, self.signal());
-        if let Some(signal) = forwarded {
+        let first = run::first_look(child.id(), self.signal());
+        let (status, last) = run::wait(&mut child, self.signal());
+        if let Some(signal) = last.or(first) {
             self.signal().request(signal);
         }
         let exit = match status {
