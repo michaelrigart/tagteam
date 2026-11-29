@@ -25,8 +25,9 @@ tests with `/bin/sh` stand-ins for `claude` and `tagteam`.
 §4's two compat bullets, and §1.3's last bullet. Cited "S§n"; the core spec is "core §n". Line
 references are as of `d5b0f818` and will drift.
 
-**Size:** about 305 lines of non-test code (Task 1 ~170, Task 2 ~70, Task 3 ~65), against S§7's
-225. The stop line is 337 (S§7's estimate and a half).
+**Size:** planned at about 305 lines of non-test code against S§7's 225 (stop line 337). Task 1
+alone came to about 400; Michael kept the increment whole on 2026-11-29, and S§7 now estimates
+about 535 (stop line 800).
 
 ## Global Constraints
 

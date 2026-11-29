@@ -2,7 +2,7 @@
 
 **Status:** In progress — increment 1a is #71, increment 1b is #72
 **Date:** 2026-11-28
-**Size:** about 3,600 lines of non-test code, in four increments (§7). The figure rests on
+**Size:** about 3,900 lines of non-test code, in four increments (§7). The figure rests on
 the measured size of increment 1a (2,503 lines) and on the task sizes that
 [the plan](../plans/2026-11-28-tagteam-login.md) gives the rest. The estimate at sign-off was
 950 lines in two increments; planning against the code, the cleanup and recheck rules the plan
@@ -513,7 +513,7 @@ No test touches a real account, the login keychain or the real Claude Code home.
 |---|---|---|---|---|
 | 1a | Engine side | the provider's login arguments and item names, the browser command (§3.2), the login directory and its cleanup (§3.3, §3.7), starting and finishing a login (§3.4 to §3.6), their tests, the hand-run Linux probe (§1.3) | 2,503 lines, measured; an exception to the ceiling | Nothing calls it: no command, text or document refers to a login yet. |
 | 1b | `login` command | the command (§3.1, §3.8), purge and doctor (§3.9), the texts, their tests, the records (§6) | about 700 lines | The command is complete; the TUI still offers `A` and its remedy still describes a path that works. |
-| 2 | Compat | both compat changes of §4 (`auth-login-env`, and `compat login` through `tagteam login`) | about 225 lines | It changes only the compat tooling. |
+| 2 | Compat | both compat changes of §4 (`auth-login-env`, and `compat login` through `tagteam login`) | about 535 lines (see below) | It changes only the compat tooling. |
 | 3 | TUI key | §3.10 and its tests | about 200 lines | It only adds a key that calls increment 1b. |
 
 *Changed on 2026-11-28, after sign-off:* the plan for the first increment came to about 1,800
@@ -531,6 +531,14 @@ ceiling: it is one replacement path whose parts are tested through each other, a
 review judged its size warranted. It merges unreferenced; increment 1b turns it on. Until 1b
 merges, a full purge and doctor do not know the `login/` directory, and nothing creates one.
 Both increments run from the one plan: Tasks 1 to 6 and 12 are 1a, Tasks 7 to 11 and 13 are 1b.
+
+*Changed on 2026-11-29, for increment 2:* its first task, the `auth-login-env` check, came to
+about 400 lines of non-test code against 225 estimated for the whole increment, so the line
+stopped at its stop line (337). The estimate predated what the plan review added: the rule
+that a scratch home is claimed before use, the cleanup on every path, and the hand-written URL
+handling. Michael kept it as one increment and one pull request; its estimate is now about 535
+lines of non-test code (about 1,700 as `change-facts` counts, which includes the tests that live
+in the source files).
 
 ## 8. Left to the builder
 
