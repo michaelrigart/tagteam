@@ -1240,6 +1240,33 @@ fn under_l_ctrl_c_cancels_the_login_and_the_tui_carries_on() {
 }
 
 #[test]
+fn under_l_ctrl_backslash_ends_the_login_and_tagteam_login_survives_to_clean_up() {
+    let home = Home::new();
+    let mut tui = home.tui(&["tui"]);
+    start_login(&mut tui);
+    wait_for_login(&home, &mut tui);
+    tui.type_keys(b"\x1c");
+    tui.wait_for(LONG, "the wait for Enter", returning);
+    assert_eq!(
+        home.login_call().unwrap().exit,
+        None,
+        "SIGQUIT killed the login before it could record an exit"
+    );
+    assert!(home.login_event_sources().is_empty());
+    assert_eq!(
+        home.login_dirs(),
+        0,
+        "`tagteam login` outlived it and cleaned up"
+    );
+    tui.type_keys(b"\r");
+    tui.wait_for(LONG, "the accounts table again", accounts);
+    tui.type_keys(b"q");
+    let f = tui.finish(LONG);
+    assert_eq!(f.status.code(), Some(0), "{}", f.screen.text());
+    assert_restored(&f);
+}
+
+#[test]
 fn login_on_an_account_moved_elsewhere_is_refused_and_starts_no_login() {
     // Spec §4.5, §11: another process moves `a` after the TUI read it, so position 1 holds `b`.
     let home = Home::new();
