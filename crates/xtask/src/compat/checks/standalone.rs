@@ -712,7 +712,7 @@ mod tests {
     fn the_check_passes_on_a_claude_that_opens_the_browser_command() {
         let _serial = serial();
         let (mut ctx, tools) = rig(
-            "[ \"$*\" = 'auth login --claudeai' ] || exit 2\ntrap 'exit 130' INT\necho '@URL@'\n\"$BROWSER\" '@URL@'\n/bin/sleep 30 &\nwait\n",
+            "[ \"$#\" -eq 3 ] && [ \"$1\" = auth ] && [ \"$2\" = login ] && [ \"$3\" = --claudeai ] || exit 2\ntrap 'exit 130' INT\necho '@URL@'\n\"$BROWSER\" '@URL@'\n/bin/sleep 30 &\nwait\n",
         );
         let started = Instant::now();
         let outcome = check(&mut ctx).unwrap();
