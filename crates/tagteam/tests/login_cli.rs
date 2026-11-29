@@ -610,6 +610,25 @@ fn a_signal_during_the_child_cleans_up_and_exits_with_its_code() {
 }
 
 #[test]
+fn a_child_that_exits_non_zero_stores_nothing_and_its_code_picks_the_error() {
+    let h = Home::new();
+    for (code, exit, kind) in [("130", 130, "interrupted"), ("1", 1, "login-failed")] {
+        let out = h.run(
+            "a@x.co",
+            &["login", "1", "--json"],
+            &[
+                ("FAKE_CLAUDE_EXIT", code),
+                ("FAKE_CLAUDE_LOGIN_RT", "rt-new"),
+            ],
+        );
+        assert_eq!(out.status.code(), Some(exit), "{code}: {}", stderr(&out));
+        assert_eq!(error_kind(&out), kind, "{code}");
+        assert_eq!(h.vault_rt(&h.a), "rt-a", "{code}");
+        assert_eq!(h.login_dirs(), 0, "{code}");
+    }
+}
+
+#[test]
 fn a_browser_warning_is_shown_once() {
     let h = Home::new();
     write_config(

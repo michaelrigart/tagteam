@@ -368,16 +368,24 @@ impl App<'_, '_> {
             Err(EngineError::NeedsConfirmation {
                 position, occupant, ..
             }) if self.can_prompt() => {
-                let question = format!("Position {position} holds {occupant}. Replace it?");
-                let yes = self.io.prompter.confirm(&question, false);
-                self.after_prompt()?;
-                if !yes {
-                    return Err(cancelled());
-                }
+                self.confirm_replacing(position, &occupant)?;
                 Ok(write(&self.engine, true)?)
             }
             other => Ok(other?),
         }
+    }
+
+    /// Asks a person whether the account at `position`, `occupant`, may be replaced: `Ok` on a
+    /// yes, `cancelled` on a no. The prompt is a cancellation point (`after_prompt`).
+    pub(in crate::app) fn confirm_replacing(
+        &mut self,
+        position: u32,
+        occupant: &str,
+    ) -> Result<(), Failure> {
+        let question = format!("Position {position} holds {occupant}. Replace it?");
+        let yes = self.io.prompter.confirm(&question, false);
+        self.after_prompt()?;
+        if yes { Ok(()) } else { Err(cancelled()) }
     }
 
     pub(in crate::app) fn add(

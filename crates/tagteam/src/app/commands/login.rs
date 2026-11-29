@@ -9,7 +9,7 @@ use tagteam_provider::Cancel;
 use tagteam_provider::process::spawn_session_with;
 
 use crate::app::App;
-use crate::app::failure::{Failure, cancelled};
+use crate::app::failure::Failure;
 use crate::{render, run, signals};
 
 impl App<'_, '_> {
@@ -61,12 +61,7 @@ impl App<'_, '_> {
                 occupant,
                 id,
             }) if self.can_prompt() => {
-                let question = format!("Position {position} holds {occupant}. Replace it?");
-                let yes = self.io.prompter.confirm(&question, false);
-                self.after_prompt()?;
-                if !yes {
-                    return Err(cancelled());
-                }
+                self.confirm_replacing(position, &occupant)?;
                 request.replace = Replace::Account(id);
                 self.start_login(&request)?
             }
@@ -139,5 +134,21 @@ fn ended(status: ExitStatus, forwarded: Option<i32>) -> ChildEnd {
     match code - 128 {
         signal @ (libc::SIGHUP | libc::SIGINT | libc::SIGTERM) => ChildEnd::Signalled(signal),
         _ => ChildEnd::Exited(code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_ends_as_signalled_when_it_died_by_signal_or_was_sent_one() {
+        let exited = |code: i32| ExitStatus::from_raw(code << 8);
+        let killed = |signal: i32| ExitStatus::from_raw(signal);
+        assert_eq!(ended(killed(libc::SIGKILL), None), ChildEnd::Signalled(9));
+        assert_eq!(ended(exited(130), None), ChildEnd::Signalled(2));
+        assert_eq!(ended(exited(0), Some(15)), ChildEnd::Signalled(15));
+        assert_eq!(ended(exited(1), None), ChildEnd::Exited(1));
+        assert_eq!(ended(exited(0), None), ChildEnd::Exited(0));
     }
 }
