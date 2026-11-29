@@ -1359,7 +1359,7 @@ mod tests {
             &claude,
             format!(
                 "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = --version ] && echo '2.1.332 (Claude Code)'\nexit 0\n",
-                log.display()
+                crate::compat::sys::shell_quote(&log.to_string_lossy())
             ),
         )
         .unwrap();

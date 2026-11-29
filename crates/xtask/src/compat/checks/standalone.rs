@@ -199,7 +199,9 @@ fn record_login(
 }
 
 /// What is left to do once nothing runs: judges the two homes when the child's part passed,
-/// then forgets what the child made. Every step runs; the failures are joined.
+/// then forgets what the child made. Every step runs; the failures are joined. The default
+/// home is the run's own (claimed in setup) and nothing has been activated yet, so it is
+/// forgotten whatever the lookups answered, and never once it is active.
 fn settle_homes(
     ctx: &Ctx,
     home: &str,
@@ -241,13 +243,13 @@ fn settle_homes(
         );
     }
     step(ctx.forget_claimed(home));
-    step(credential_found(ctx, &live).and_then(|found| {
-        if found.is_empty() {
-            Ok(())
-        } else {
-            ctx.forget_claimed(&live)
-        }
-    }));
+    step(if ctx.live_active {
+        Err(harness(
+            "the default home is active: auth-login-env runs before anything is activated",
+        ))
+    } else {
+        ctx.forget_claimed(&live)
+    });
     if failed.is_empty() {
         Ok(())
     } else {
@@ -424,10 +426,11 @@ mod tests {
     use tagteam_provider::{FakeKeychain, Platform, Provider as _};
 
     use super::*;
+    use crate::compat::ctx::ItemLookup;
     use crate::compat::keychain::random_hex;
     use crate::compat::layout::make_scratch;
     use crate::compat::report::{Redactor, Status};
-    use crate::compat::sys::{interrupted, serial};
+    use crate::compat::sys::{interrupted, serial, shell_quote};
 
     const U: &str = "https://claude.ai/oauth/authorize?code=true&client_id=c&redirect_uri=";
 
@@ -650,7 +653,7 @@ mod tests {
 
     /// A `Ctx` over a new scratch directory whose `claude` is `body`, a `/bin/sh` script in a
     /// directory of its own; `@URL@`, `@LIVE@` and `@TOOLS@` in it are the login URL, the
-    /// default home and that directory. Its default home is claimed as `prepare` claims it.
+    /// default home and that directory, the last two shell-quoted. Its default home is claimed as `prepare` claims it.
     fn rig(body: &str) -> (Ctx, PathBuf) {
         let scratch = make_scratch().unwrap();
         let tools = std::env::temp_dir().join(format!("xtask-login-env-{}", random_hex().unwrap()));
@@ -663,8 +666,8 @@ mod tests {
         );
         let script = format!("#!/bin/sh\n{body}")
             .replace("@URL@", URL)
-            .replace("@LIVE@", &ctx.live())
-            .replace("@TOOLS@", &tools.to_string_lossy());
+            .replace("@LIVE@", &shell_quote(&ctx.live()))
+            .replace("@TOOLS@", &shell_quote(&tools.to_string_lossy()));
         ctx.claude = tools.join("claude");
         fs::write(&ctx.claude, script).unwrap();
         fs::set_permissions(&ctx.claude, fs::Permissions::from_mode(0o755)).unwrap();
@@ -817,9 +820,7 @@ mod tests {
         assert_eq!(counts["removed"], 0, "{counts}");
         done(&ctx, &tools);
 
-        let (mut ctx, tools) = rig(&format!(
-            "echo '{{}}' > \"@LIVE@/.credentials.json\"\n{opens}"
-        ));
+        let (mut ctx, tools) = rig(&format!("echo '{{}}' > @LIVE@/.credentials.json\n{opens}"));
         let outcome = check(&mut ctx).unwrap();
         assert_eq!(outcome.status, Status::Fail);
         assert!(
@@ -832,6 +833,99 @@ mod tests {
             "forgotten"
         );
         done(&ctx, &tools);
+    }
+
+    const OPEN_AND_WAIT: &str =
+        "trap 'exit 130' INT\n\"$BROWSER\" '@URL@'\n/bin/sleep 30 &\nwait\n";
+
+    /// An `items` stand-in that answers `Ok(false)` until `ran` exists, and from then on
+    /// `answer()` for `kind` in `home` and `Ok(false)` for every other item.
+    fn after_the_child(
+        ran: PathBuf,
+        home: String,
+        kind: ItemKind,
+        answer: fn() -> Result<bool, HarnessError>,
+    ) -> ItemLookup {
+        Box::new(move |_, spelling, asked| {
+            if ran.exists() && spelling == home && asked == kind {
+                answer()
+            } else {
+                Ok(false)
+            }
+        })
+    }
+
+    #[test]
+    fn a_lookup_error_does_not_skip_the_default_home_s_cleanup() {
+        let _serial = serial();
+        let (mut ctx, tools) = rig(&format!(
+            "echo '{{}}' > @LIVE@/.credentials.json\n: > @TOOLS@/ran\n{OPEN_AND_WAIT}"
+        ));
+        ctx.items = after_the_child(tools.join("ran"), ctx.live(), ItemKind::ManagedKey, || {
+            Err(harness("unreadable"))
+        });
+        let error = check(&mut ctx).unwrap_err();
+        assert!(error.0.contains("unreadable"), "{error:?}");
+        assert!(
+            !ctx.layout.live().join(".credentials.json").exists(),
+            "forgotten"
+        );
+        done(&ctx, &tools);
+    }
+
+    #[test]
+    fn an_active_default_home_is_never_forgotten() {
+        let _serial = serial();
+        let (mut ctx, tools) = rig(OPEN_AND_WAIT);
+        ctx.live_active = true;
+        let credentials = ctx.layout.live().join(".credentials.json");
+        fs::write(&credentials, "{}").unwrap();
+        let error = check(&mut ctx).unwrap_err();
+        assert!(error.0.contains("the default home is active"), "{error:?}");
+        assert!(credentials.exists(), "kept");
+        done(&ctx, &tools);
+    }
+
+    #[test]
+    fn a_keychain_item_the_child_left_fails_the_check() {
+        let _serial = serial();
+        let mut wrong = Vec::new();
+        for kind in [ItemKind::OAuth, ItemKind::ManagedKey] {
+            for default_home in [false, true] {
+                let (mut ctx, tools) = rig(&format!(": > @TOOLS@/ran\n{OPEN_AND_WAIT}"));
+                let home = if default_home {
+                    ctx.live()
+                } else {
+                    ctx.layout
+                        .homes()
+                        .join("login-env")
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                ctx.items = after_the_child(tools.join("ran"), home, kind, || Ok(true));
+                let outcome = check(&mut ctx).unwrap();
+                let (named, other) = if default_home {
+                    (
+                        "the default home did not change",
+                        "the scratch home holds no credential",
+                    )
+                } else {
+                    (
+                        "the scratch home holds no credential",
+                        "the default home did not change",
+                    )
+                };
+                let what = format!("{kind:?}, default home {default_home}");
+                if outcome.status != Status::Fail
+                    || !outcome.summary.contains(named)
+                    || outcome.summary.contains(other)
+                {
+                    wrong.push(format!("{what}: {:?} {}", outcome.status, outcome.summary));
+                }
+                done(&ctx, &tools);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
