@@ -141,9 +141,10 @@ fn credential_found(ctx: &Ctx, spelling: &str) -> Result<Vec<&'static str>, Harn
     Ok(found)
 }
 
-/// Steps 2 to 7: starts `claude auth login` in `home` with the recorder as `BROWSER`, judges
-/// what the recorder got, and stops the child with a typed Ctrl-C. The child and the FIFO's
-/// descriptor are dropped on return, however it returns.
+/// Makes the FIFO and the recorder, starts `claude auth login` in `home` with the recorder as
+/// `BROWSER`, takes the recording, stops the child with a typed Ctrl-C and judges what the
+/// browser command got. The child and the FIFO's descriptor are dropped on return, however it
+/// returns.
 fn record_login(
     ctx: &Ctx,
     home: &str,

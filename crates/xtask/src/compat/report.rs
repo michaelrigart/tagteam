@@ -350,6 +350,17 @@ pub struct CheckResult {
 /// The last teardown step: the vault locked again, after everything else.
 pub const TEARDOWN_LAST: &str = "the vault locked";
 
+/// The last step of a teardown that opened no store, so had no vault to lock.
+pub const TEARDOWN_NO_STORE: &str = "no store was opened";
+
+/// Whether teardown ran to its last step: `TEARDOWN_LAST` or `TEARDOWN_NO_STORE`.
+pub fn teardown_finished(steps: &[&'static str]) -> bool {
+    matches!(
+        steps.last().copied(),
+        Some(TEARDOWN_LAST | TEARDOWN_NO_STORE)
+    )
+}
+
 #[derive(Clone, PartialEq, Default)]
 pub struct Report {
     /// Epoch seconds.
@@ -418,12 +429,12 @@ impl Report {
     }
 
     /// How far teardown got, for a reader of the report: not begun, stopped after some steps,
-    /// or finished (its last step, `TEARDOWN_LAST`, done).
+    /// or finished (`teardown_finished`).
     pub fn teardown_text(&self) -> String {
         match self.teardown.as_deref() {
             None => "not begun".to_owned(),
             Some([]) => "begun, no step finished".to_owned(),
-            Some(done) if done.last() == Some(&TEARDOWN_LAST) => {
+            Some(done) if teardown_finished(done) => {
                 format!("finished: {}", done.join(", "))
             }
             Some(done) => format!("stopped after: {}", done.join(", ")),
@@ -898,6 +909,23 @@ mod tests {
         assert_eq!(r.to_json()["teardown"], json!(["daemons stopped"]));
         r.teardown = Some(vec![]);
         assert_eq!(r.teardown_text(), "begun, no step finished");
+    }
+
+    #[test]
+    fn a_teardown_is_finished_at_either_last_step() {
+        assert!(teardown_finished(&["daemons stopped", TEARDOWN_LAST]));
+        assert!(teardown_finished(&[
+            "scratch directory deleted",
+            TEARDOWN_NO_STORE
+        ]));
+        assert!(!teardown_finished(&[]));
+        assert!(!teardown_finished(&["daemons stopped"]));
+
+        let mut r = report(&[]);
+        r.teardown = Some(vec!["scratch directory deleted", TEARDOWN_NO_STORE]);
+        let text = r.teardown_text();
+        assert!(text.starts_with("finished:"), "{text}");
+        assert!(!text.contains("vault"), "{text}");
     }
 
     #[test]

@@ -9,14 +9,15 @@ use std::path::{Path, PathBuf};
 
 use tagteam_cc::{ItemKind, keychain_service};
 use tagteam_provider::Cancel;
-use tagteam_provider::atomic::ensure_private_dir;
 
 use super::ctx::{ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Account, Ctx, account, real_items};
 use super::guard::{Roots, cc_env};
 use super::keychain::VaultKeychain;
 use super::layout::{self, Layout, make_scratch};
 use super::report::{EXIT_HARNESS, EXIT_PASS, Redactor};
-use super::run::{base_env, build_tagteam, take_run_lock, user_homes, workspace_root};
+use super::run::{
+    base_env, build_tagteam, ensure_state_dir, take_run_lock, user_homes, workspace_root,
+};
 use super::sys::{CAUGHT, HarnessError, cancel, catch_signals, harness, interrupted, which_in};
 
 /// Said before `claude setup-token`, which prints the token it makes on the terminal.
@@ -77,11 +78,7 @@ fn finish(done: Result<(), HarnessError>, token: &Cancel) -> u8 {
 fn run_login() -> Result<(), HarnessError> {
     let macos = cfg!(target_os = "macos");
     let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| harness("HOME is not set"))?);
-    let state = layout::state_dir(&home, std::env::var_os("XDG_STATE_HOME").as_deref());
-    if let Some(parent) = state.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    ensure_private_dir(&state)?;
+    let state = ensure_state_dir()?;
     let _lock = take_run_lock()?;
     let workspace = workspace_root();
     let path = std::env::var_os("PATH").unwrap_or_default();
