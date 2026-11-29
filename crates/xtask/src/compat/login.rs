@@ -93,9 +93,9 @@ fn run_login() -> Result<(), HarnessError> {
 
 /// The login in its scratch directory, which goes on every path. `tagteam login` keeps the
 /// login in its own throwaway home under the compat store and cleans that up itself, so the
-/// directory holds only the home `claude setup-token` runs in. A directory that cannot be
-/// removed is an error naming it: this is the user's terminal, not the log, so the path is
-/// printed.
+/// directory holds only the home `claude setup-token` runs in and the children's work
+/// directory. A directory that cannot be removed is an error naming it: this is the user's
+/// terminal, not the log, so the path is printed.
 fn login_in(
     layout: Layout,
     home: PathBuf,
@@ -113,19 +113,23 @@ fn login_in(
             scratch.display()
         ))
     });
-    and_then_cleanup(done, removed)
+    stored_then(done, removed)
 }
 
-/// `done`, with what `cleanup` failed with after it: `done`'s error comes first, and a failed
-/// `cleanup` is the error only when `done` passed.
-fn and_then_cleanup(
+/// `done`, with what `cleanup` failed with after it: `done`'s error comes first. When `done`
+/// passed, the store holds both accounts, and a failed `cleanup` says so before its own error:
+/// the user must not take the exit code for a login to redo.
+fn stored_then(
     done: Result<(), HarnessError>,
     cleanup: Result<(), HarnessError>,
 ) -> Result<(), HarnessError> {
     match (done, cleanup) {
         (Err(e), Err(c)) => Err(harness(format!("{e}\n{c}"))),
         (Err(e), Ok(())) => Err(e),
-        (Ok(()), cleanup) => cleanup,
+        (Ok(()), Err(c)) => Err(harness(format!(
+            "the test account and its setup token are in the compat store, but {c}"
+        ))),
+        (Ok(()), Ok(())) => Ok(()),
     }
 }
 
@@ -178,11 +182,11 @@ fn log_in(
     };
     let live = ctx.live();
     let done = match ctx.claim(&live) {
-        Ok(()) => and_then_cleanup(log_in_steps(&ctx, &live), ctx.forget_claimed(&live)),
+        Ok(()) => stored_then(log_in_steps(&ctx, &live), ctx.forget_claimed(&live)),
         Err(e) => Err(e),
     };
     let locked = ctx.vault.as_ref().map_or(Ok(()), |v| v.lock());
-    and_then_cleanup(done, locked)
+    stored_then(done, locked)
 }
 
 /// What runs in the claimed `live` home: `tagteam login`, the setup token, and the check that
@@ -204,7 +208,7 @@ fn log_in_steps(ctx: &Ctx, live: &str) -> Result<(), HarnessError> {
     };
     if ctx.tagteam(args).attached(&ctx.roots)? != Some(0) {
         return Err(harness(
-            "tagteam login failed; its own message, above, says why and whether anything was stored",
+            "tagteam login failed; its own message, above, says why and whether anything was stored. The compat store keeps one test account: to use another, delete the store and run this again.",
         ));
     }
 
@@ -455,7 +459,7 @@ exit 0
         let (done, scratch) = login_with(&bin, 1, true, &token);
         assert_eq!(
             done.clone().unwrap_err().0,
-            "tagteam login failed; its own message, above, says why and whether anything was stored"
+            "tagteam login failed; its own message, above, says why and whether anything was stored. The compat store keeps one test account: to use another, delete the store and run this again."
         );
         let seen = calls(&bin);
         assert!(
@@ -522,7 +526,7 @@ exit 0
         let message = done.clone().unwrap_err().0;
         assert!(
             message.starts_with(&format!(
-                "could not remove the scratch directory {}",
+                "the test account and its setup token are in the compat store, but could not remove the scratch directory {}",
                 scratch.display()
             )),
             "{message}"
