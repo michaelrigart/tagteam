@@ -5,6 +5,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -102,8 +103,26 @@ fn the_fake_login_follows_its_variables() {
 
     let out = fake_login(root, &dir, &[("TAGTEAM_TEST_PLATFORM", "linux")]);
     assert!(out.status.success(), "{out:?}");
-    assert!(dir.join(".credentials.json").is_file());
+    let file = dir.join(".credentials.json");
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let linux = ClaudeCode::new(
+        Arc::new(FileKeychain::new(root.join("keychain"))),
+        Platform::Linux,
+    );
+    assert_eq!(
+        credential_token(&env, &linux, &dir).as_deref(),
+        Some("rt-login")
+    );
     assert!(!item.exists(), "no Keychain item on Linux");
+    assert!(
+        fs::read_dir(root.join("keychain"))
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(true),
+        "nothing in the Keychain on Linux"
+    );
     fs::remove_dir_all(&dir).unwrap();
 
     let out = fake_login(root, &dir, &[("FAKE_CLAUDE_LOGIN_WRITE", "none")]);

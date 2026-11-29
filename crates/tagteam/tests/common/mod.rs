@@ -719,7 +719,7 @@ if [ "$mode" = login ]; then
   fi
   org=$FAKE_CLAUDE_LOGIN_ORG
   rt=${FAKE_CLAUDE_LOGIN_RT:-rt-login}
-  url=${FAKE_LOGIN_URL:-https://claude.ai/oauth/authorize?code=true&client_id=fake&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=fake}
+  url='@LOGIN_URL@'
   printf 'Opening the browser to log in: %s\n' "$url"
   if [ -n "$BROWSER" ]; then "$BROWSER" "$url"; fi
   write=${FAKE_CLAUDE_LOGIN_WRITE:-both}
@@ -744,20 +744,9 @@ if [ "$mode" = login ]; then
       (umask 077 && printf '%s' "$cred" > "$TAGTEAM_TEST_KEYCHAIN_DIR/$(hex "Claude Code-credentials-$sum").$(hex "$acct")")
     fi
   fi
-  note ready
-  if [ -n "$FAKE_CLAUDE_HOLD" ]; then
-    n=0
-    while [ ! -e "$FAKE_CLAUDE_HOLD" ] && [ "$n" -lt 600 ]; do
-      pause 0.05
-      n=$((n + 1))
-    done
-  elif [ -n "$FAKE_CLAUDE_SLEEP" ]; then
-    pause "$FAKE_CLAUDE_SLEEP"
-  fi
-  finish "${FAKE_CLAUDE_EXIT:-0}"
 fi
 
-if [ -n "$FAKE_CLAUDE_RECORD" ]; then
+if [ "$mode" = session ] && [ -n "$FAKE_CLAUDE_RECORD" ]; then
   mkdir -p "$home/sessions" && chmod 700 "$home/sessions"
   started=$(LC_ALL=C TZ=UTC ps -o lstart= -p "$me" 2>/dev/null | sed 's/^ *//;s/ *$//')
   proc=
@@ -768,7 +757,7 @@ if [ -n "$FAKE_CLAUDE_RECORD" ]; then
   printf '{"pid":%s,"sessionId":"fake-%s","cwd":"%s","startedAt":%s,"kind":"%s"%s}\n' \
     "$me" "$me" "$(pwd -P)" "$at" "$FAKE_CLAUDE_RECORD" "$proc" > "$record"
 fi
-if [ -n "$FAKE_CLAUDE_ROTATE" ]; then
+if [ "$mode" = session ] && [ -n "$FAKE_CLAUDE_ROTATE" ]; then
   (umask 077 && printf '%s' "$FAKE_CLAUDE_ROTATE" > "$home/.credentials.json.fake" \
     && mv -f "$home/.credentials.json.fake" "$home/.credentials.json")
 fi
@@ -790,7 +779,7 @@ finish "${FAKE_CLAUDE_EXIT:-0}"
 /// `$HOME/.claude`. This is the one list of the variables that steer it, each optional; Tasks
 /// 12 and 13 use no others:
 /// - `FAKE_CLAUDE_OUT`: a file every run appends its record to (`fake_claude_calls`): its pid,
-///   parent, directory, arguments and environment, then `ready` once a session runs, the
+///   parent, directory, arguments and environment, then `ready` once a session runs or a login has written its files, the
 ///   signals it caught, and its exit.
 /// - `FAKE_CLAUDE_EXIT`: the session's exit code (default 0).
 /// - `FAKE_CLAUDE_SLEEP`: seconds the session runs before it exits, when `FAKE_CLAUDE_HOLD` is
@@ -815,8 +804,8 @@ finish "${FAKE_CLAUDE_EXIT:-0}"
 ///     exists;
 ///   - else logged out, exiting 1.
 /// - `FAKE_CLAUDE_AUTH_SLEEP`: seconds `auth status` takes before it answers.
-/// - `claude auth login` prints `Opening the browser to log in: <url>` (`$FAKE_LOGIN_URL`, else the
-///   constant `FAKE_LOGIN_URL`), runs `$BROWSER <url>` when `BROWSER` is set, then writes what
+/// - `claude auth login` prints `Opening the browser to log in: <url>` (the constant
+///   `FAKE_LOGIN_URL`), runs `$BROWSER <url>` when `BROWSER` is set, then writes what
 ///   `FAKE_CLAUDE_LOGIN_WRITE` names (`both`, the default, `identity`, `credential` or `none`),
 ///   records `ready`, and ends as a session does (`FAKE_CLAUDE_HOLD`, `FAKE_CLAUDE_SLEEP`,
 ///   signals, `FAKE_CLAUDE_EXIT`):
@@ -831,7 +820,10 @@ finish "${FAKE_CLAUDE_EXIT:-0}"
 pub fn fake_claude(root: &Path) -> PathBuf {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    install_script(&bin.join("claude"), FAKE_CLAUDE);
+    install_script(
+        &bin.join("claude"),
+        &FAKE_CLAUDE.replace("@LOGIN_URL@", FAKE_LOGIN_URL),
+    );
     bin
 }
 
@@ -936,7 +928,8 @@ pub struct FakeCall {
     /// Its arguments, as the bytes it was given.
     pub args: Vec<OsString>,
     pub env: BTreeMap<String, String>,
-    /// The session got as far as running: its record and rotation are written.
+    /// The session got as far as running (its record and rotation are written), or the login
+    /// has written what it writes.
     pub ready: bool,
     /// The SIGHUP, SIGINT and SIGTERM it caught, by number, in order.
     pub signals: Vec<i32>,
