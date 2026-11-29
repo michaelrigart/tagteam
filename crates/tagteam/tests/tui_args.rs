@@ -177,6 +177,23 @@ fn run_is_launched_with_its_colour_and_the_guard() {
 }
 
 #[test]
+fn login_is_started_with_its_colour_and_the_guard() {
+    let cli = parse(&Action::Login(account(1)));
+    guarded(&cli, false);
+    let Some(Command::Login {
+        account: Some(position),
+        email: None,
+        alias: None,
+        position: None,
+        yes: false,
+    }) = cli.command
+    else {
+        panic!("not a plain login of an account");
+    };
+    assert_eq!(position, "1");
+}
+
+#[test]
 fn doctor_parses_with_and_without_a_provider_and_online() {
     for (provider, online) in [
         (None, false),
@@ -221,6 +238,7 @@ fn every_action_name_is_a_subcommand_of_the_cli() {
             provider: provider(),
         },
         Action::Run(account(1)),
+        Action::Login(account(1)),
         Action::Doctor {
             provider: None,
             online: false,

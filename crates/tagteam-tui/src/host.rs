@@ -105,20 +105,12 @@ impl Action {
                 provider.to_string(),
                 "add".into(),
             ],
-            Action::Run(a) => vec![
+            Action::Run(a) | Action::Login(a) => vec![
                 "--provider".into(),
                 a.provider.to_string(),
                 "--expect-account".into(),
                 a.id.to_string(),
-                "run".into(),
-                a.position.to_string(),
-            ],
-            Action::Login(a) => vec![
-                "--provider".into(),
-                a.provider.to_string(),
-                "--expect-account".into(),
-                a.id.to_string(),
-                "login".into(),
+                self.name().into(),
                 a.position.to_string(),
             ],
             Action::Doctor { provider, online } => {
