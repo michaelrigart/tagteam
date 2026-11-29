@@ -985,6 +985,12 @@ impl Pty {
         self.input.flush()
     }
 
+    /// Types Ctrl-C (byte 0x03) into the terminal.
+    pub fn interrupt(&mut self) -> io::Result<()> {
+        self.input.write_all(&[0x03])?;
+        self.input.flush()
+    }
+
     /// The end of what it printed, redacted whole before it is cut.
     pub fn transcript(&self, n: usize) -> String {
         let text = strip_ansi(&self.transcript.lock().unwrap());
@@ -1726,6 +1732,21 @@ mod tests {
             Path::new("/"),
         )
         .args(["-c", script])
+    }
+
+    #[test]
+    fn a_typed_ctrl_c_reaches_the_foreground_process() {
+        let _serial = serial();
+        let mut pty = sh(r#"trap "exit 7" INT; echo ready; /bin/sleep 30 & wait"#)
+            .pty(&test_roots())
+            .unwrap();
+        assert!(wait_until(Duration::from_secs(5), || pty
+            .transcript(4096)
+            .contains("ready")));
+        pty.interrupt().unwrap();
+        let started = Instant::now();
+        assert_eq!(pty.finish(Duration::from_secs(5)), Ok(Some(7)));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! instead of where they land: every child and daemon ends, nothing is torn down, the vault is
 //! locked again, the run lock is let go of last, and the run exits 128 + the signal's number.
 
+use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
@@ -21,7 +22,10 @@ use tagteam_provider::Cancel;
 
 use super::CompatArgs;
 use super::checks::{CHECKS, metas};
-use super::ctx::{ALIAS_API_KEY, ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Account, Ctx, account, now_ms};
+use super::ctx::{
+    ALIAS_API_KEY, ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Account, Ctx, ItemLookup, account, now_ms,
+    real_items,
+};
 use super::gate;
 use super::guard::Roots;
 use super::keychain::VaultKeychain;
@@ -462,7 +466,12 @@ fn setup(
         scratch: make_scratch()?,
     };
     let scratch = layout.scratch.clone();
-    let made = prepare(args, layout, home, &path, claude, tagteam, report);
+    let tools = Tools {
+        claude,
+        tagteam,
+        items: real_items(cfg!(target_os = "macos")),
+    };
+    let made = prepare(args, layout, home, &path, tools, report);
     if made.is_err() {
         if args.keep {
             // Nothing was activated, so there is no generation to lose.
@@ -474,6 +483,13 @@ fn setup(
     made
 }
 
+/// What `prepare` runs and asks: the two binaries, and how it asks whether a Keychain item exists.
+struct Tools {
+    claude: PathBuf,
+    tagteam: PathBuf,
+    items: ItemLookup,
+}
+
 /// Setup once the scratch directory exists: the guard over every home a run will use, the
 /// vault unlocked, `claude`'s version, the scratch default home seeded, and the account found.
 fn prepare(
@@ -481,8 +497,7 @@ fn prepare(
     layout: Layout,
     home: PathBuf,
     path: &OsStr,
-    claude: PathBuf,
-    tagteam: PathBuf,
+    tools: Tools,
     report: &mut Report,
 ) -> Result<Ctx, HarnessError> {
     let macos = cfg!(target_os = "macos");
@@ -508,8 +523,8 @@ fn prepare(
     let mut ctx = Ctx {
         layout,
         roots,
-        tagteam,
-        claude,
+        tagteam: tools.tagteam,
+        claude: tools.claude,
         macos,
         oauth: Account::default(),
         setup_token: None,
@@ -521,7 +536,10 @@ fn prepare(
         redact: report.redact.clone(),
         cancel: cancel().clone(),
         daemons: Vec::new(),
+        items: tools.items,
+        claimed: RefCell::new(Vec::new()),
     };
+    ctx.claim(&live)?;
 
     let ran = ctx
         .claude(&live, &["--version"])

@@ -2,6 +2,7 @@
 //! scratch home, and kept in the compat store with a setup token for the same account. Never
 //! an account in daily use: compat refreshes its login, which would consume your own copy.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::{IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use tagteam_cc::{ItemKind, keychain_service};
 use tagteam_provider::Cancel;
 use tagteam_provider::atomic::ensure_private_dir;
 
-use super::ctx::{ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Account, Ctx, account};
+use super::ctx::{ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Account, Ctx, account, real_items};
 use super::guard::{Roots, cc_env};
 use super::keychain::VaultKeychain;
 use super::layout::{self, Layout, make_scratch};
@@ -186,6 +187,8 @@ fn log_in(
         redact: Redactor::default(),
         cancel: token.clone(),
         daemons: Vec::new(),
+        items: real_items(macos),
+        claimed: RefCell::new(Vec::new()),
     };
     let live = ctx.live();
     ctx.roots.services(&live)?;
