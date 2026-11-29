@@ -176,11 +176,11 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
   `tests/tui_host.rs`, by extending the `Run` tests over both actions (a loop over the two
   constructors with `"run"` and `"login"`). Each iteration builds its own `Home`, stub, host,
   signal token and sender: the `Run` case leaves its SIGTERM recorded and its `ready` line in
-  the stub's file. **These `Login` cases are never run before Step 3's change**, and get no
-  revert run either: without it the login runs inside the test process, where it looks for the
-  agent on the test runner's own `PATH` and then waits on the terminal. Their proof is what
-  they assert, arguments only a child process can record; the red run and the revert check of
-  this task are the pty tests', whose home has the fake `claude` first on `PATH`.
+  the stub's file. `signal_once_ready` changes first: when its ten seconds pass without the stand-in's
+  `ready`, it requests SIGTERM in the token and only then panics, so a foreground action that
+  never spawned the stand-in stops waiting on the terminal and `sender.join()` fails the test.
+  With that, the `Login` cases run red and on revert like any other: in-process the login finds
+  no agent (the test's `Env` carries no `PATH`), so nothing outside the home is started.
   - `run_starts_tagteam_run_on_the_account_and_a_sigterm_is_forwarded_and_kept`: for `Login`
     the stand-in records `["--provider", "claude-code", "--expect-account", <id>, "login", "1"]`,
     the exit is 143, the stand-in caught `["15"]` once, and `signal.requested()` is
@@ -213,7 +213,9 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
 
 - [ ] **Step 2: Run them and see them fail**
 
-  Only the pty tests, outside the sandbox (`--test tui_pty under_l`):
+  `mise exec -- cargo test -p tagteam --features test-support --test tui_host`: the `Login`
+  case of the forwarding test fails at `sender.join()` (the stand-in never started). Outside
+  the sandbox, `--test tui_pty under_l`:
   `under_l_a_sigterm_to_the_tui_ends_the_login_and_both_exit` fails, because the in-process
   login forgets the SIGTERM and the TUI waits for Enter. If the sandbox refuses `openpty`, say
   so in the hand-back with the output; the controller runs them.
