@@ -25,7 +25,7 @@ tests with `/bin/sh` stand-ins for `claude` and `tagteam`.
 §4's two compat bullets, and §1.3's last bullet. Cited "S§n"; the core spec is "core §n". Line
 references are as of `d5b0f818` and will drift.
 
-**Size:** about 285 lines of non-test code (Task 1 ~150, Task 2 ~70, Task 3 ~65), against S§7's
+**Size:** about 305 lines of non-test code (Task 1 ~170, Task 2 ~70, Task 3 ~65), against S§7's
 225. The stop line is 337 (S§7's estimate and a half).
 
 ## Global Constraints
@@ -37,9 +37,10 @@ references are as of `d5b0f818` and will drift.
 - B.70 (core §15.4, `guard.rs`): compat never names a Claude Code Keychain item without a
   scratch hash suffix, and every child gets a `CLAUDE_CONFIG_DIR` the guard accepts.
 - The login URL, which carries the PKCE challenge and the state, never reaches the report, an
-  error message or a test's output, and is not left in a scratch directory that is kept: only
-  counts and booleans about it are. The child's transcript holds the URL, so it is never put in
-  evidence. A test asserts on text that may hold a URL without printing that text on failure.
+  error message or a test's output, and compat never writes it to a file: the recorder hands
+  it over through a FIFO, which holds nothing at rest. Only counts and booleans about it are
+  kept. The child's transcript holds the URL, so it is never put in evidence. A test asserts
+  on text that may hold a URL without printing that text on failure.
 - No test touches a real account, the login keychain or the real `claude`: stand-in scripts
   only, started through `Cmd` (which clears the environment). The real `claude` runs only in
   Task 5, and no login completes there.
@@ -86,11 +87,16 @@ references are as of `d5b0f818` and will drift.
 - **Carried finding 1** (increment 1's plan, "Carried to increment 2's plan"): taken for
   everything this increment adds, by one rule in one place. `Ctx::claim` records a home only
   after both its item names were seen free, and `Ctx::forget_claimed` refuses a home that was
-  not claimed, so no ordering mistake can delete an item this run did not make. The check's
-  home and `compat login`'s `live/` are claimed before anything runs in them. A name that is
-  taken is a harness error that says to run again; nothing is retried. A store-less teardown
-  deletes no Keychain item. The existing `Ctx::forget`, the homes existing checks make with
-  `new_home`, and a run's `live/` at teardown keep their behaviour: a proposed follow-up.
+  not claimed, so no ordering mistake can delete an item this run did not make. Every run
+  claims its `live/` in setup, before its first child, so a taken name stops the run there;
+  the check's home and `compat login`'s `live/` are claimed before anything runs in them. A
+  name that is taken is a harness error that says to run again; nothing is retried. A
+  store-less teardown deletes no Keychain item. The existing `Ctx::forget`, the homes existing
+  checks make with `new_home`, and what a full run's teardown forgets keep their behaviour: a
+  proposed follow-up.
+- **One authority parser judges both URLs** (the login URL's and the redirect's): a host that
+  is not empty, and a port, when there is one, from 1 to 65535. Bracketed IPv6 hosts are not
+  read and count as wrong; Claude Code uses neither.
 - **Carried finding 2**: taken. Task 3's stand-in `tagteam` keeps account rows apart from vault
   files.
 - **`compat login` always removes its scratch directory.** It was kept on failure because
@@ -121,7 +127,7 @@ references are as of `d5b0f818` and will drift.
 
 | Task | Depends on | Tier | Non-test lines |
 |---|---|---|---|
-| 1 The `auth-login-env` check | none | sp-standard | ~150 |
+| 1 The `auth-login-env` check | none | sp-standard | ~170 |
 | 2 A run without the store | 1 | sp-standard | ~70 |
 | 3 `compat login` through `tagteam login` | 1, 2 | sp-standard | ~65 |
 | 4 Records | none | sp-mechanical | docs |
@@ -140,7 +146,7 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
 - Modify: `crates/xtask/src/compat/ctx.rs` (the `Ctx` struct `:145`, beside `new_home` and
   `forget` `:216-259`, `Ctx::offline` `:723`; tests in its module)
 - Modify: `crates/xtask/src/compat/run.rs:508` and `crates/xtask/src/compat/login.rs:172` (the
-  two other `Ctx` literals gain the new field, empty)
+  two other `Ctx` literals gain the new field, empty; `prepare` claims the default home)
 - Modify: `crates/xtask/src/compat/sys.rs` (`impl Pty`, `:974-1009`; a test beside the pty tests)
 - Modify: `crates/xtask/src/compat/checks/standalone.rs`
 - Modify: `crates/xtask/src/compat/checks/mod.rs` (`CHECKS` `:58`, and
@@ -164,6 +170,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   pub fn forget_claimed(&self, spelling: &str) -> Result<(), HarnessError>;
   /// A new CC home `homes/<name>`, 0700, claimed before its directory is made.
   pub fn claimed_home(&self, name: &str) -> Result<String, HarnessError>;
+  fn claimed_home_with(&self, name: &str,
+      exists: impl FnMut(ItemKind) -> Result<bool, HarnessError>) -> Result<String, HarnessError>;
   // sys.rs
   /// Types Ctrl-C (byte 0x03) into the terminal.
   pub fn interrupt(&mut self) -> io::Result<()>;          // on Pty
@@ -174,6 +182,16 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   #[derive(Debug, PartialEq, Eq)]
   struct Opened { arguments: usize, https: bool, redirect_uris: usize, on_localhost: bool }
   fn judge(recorded: &[u8]) -> Option<Opened>;
+  /// The host and port of `authority` (`[userinfo@]host[:port]`): `None` for an empty host, or
+  /// a port that is not a decimal number from 1 to 65535.
+  fn host_port(authority: &str) -> Option<(&str, Option<u16>)>;
+  /// Whether `recorded` is whole: its count, then that many arguments, each ended by a NUL.
+  fn whole(recorded: &[u8]) -> bool;
+  /// What the recorder wrote into `fifo`, when it was whole before `cutoff`; `Ok(None)` when
+  /// `cutoff` passed or `gone()` held first. Nothing is read once `cutoff` has passed. A
+  /// signal recorded in `token` is the interruption error.
+  fn read_recording(fifo: &File, cutoff: Instant, token: &Cancel,
+      gone: impl FnMut() -> bool) -> Result<Option<Vec<u8>>, HarnessError>;
   ```
 
 - [ ] **Step 1: Write the failing tests for the claim** (`ctx.rs` tests, a `Ctx::offline` over
@@ -190,6 +208,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
     there. After `claim` (off macOS: free) `forget_claimed` is `Ok` and the file is gone.
   - `a_claimed_home_is_claimed_before_it_exists`: `claimed_home("y")` returns
     `<scratch>/homes/y`, a directory with mode 0700 that `ctx.claimed` holds.
+    `claimed_home_with("z", …)` with the managed-key item answered present is an error, and
+    `homes/z` does not exist: a refused home leaves no directory for a teardown to find.
 - [ ] **Step 2: Run them and see them fail.** `cargo test -p xtask --locked compat::ctx::tests`.
   Expected: they do not compile (`claim_with` is missing).
 - [ ] **Step 3: Implement.** `claim_with`: `self.roots.services(spelling)?` first; then ask
@@ -199,8 +219,11 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   macOS, `self.item(spelling, kind)?.exists()` read as `Present` → `Ok(true)`, `Absent` →
   `Ok(false)`, `Unreadable` → a harness error naming the service; off macOS, `Ok(false)`.
   `forget_claimed` is `forget` when `claimed` holds the spelling, else the error "<spelling>
-  was never claimed: nothing was deleted". `claimed_home` builds `homes/<name>`, claims it, then
-  makes it with `private_dir`. The field is empty in the three `Ctx` literals.
+  was never claimed: nothing was deleted". `claimed_home_with` builds `homes/<name>`, claims it
+  with `claim_with`, and only then makes it with `private_dir`; `claimed_home` passes the
+  answer `claim` uses. The field is empty in the three `Ctx` literals. In `run.rs`'s `prepare`,
+  `ctx.claim(&live)?` follows the `Ctx` literal at once, before `claude --version`: a refusal is
+  a setup failure, for every run.
 - [ ] **Step 4: Run them and see them pass.**
 - [ ] **Step 5: Write the failing test for `Pty::interrupt`** (`sys.rs` tests, with `serial()`
   and the module's `test_roots`): `a_typed_ctrl_c_reaches_the_foreground_process`: a pty
@@ -231,6 +254,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   | `1\0https://?redirect_uri=http%3A%2F%2Flocalhost%2F\0` (no authority) | `https: false` |
   | `1\0https://:443/?redirect_uri=http%3A%2F%2Flocalhost%2F\0` (no host) | `https: false` |
   | `1\0https://user@/?redirect_uri=http%3A%2F%2Flocalhost%2F\0` (no host) | `https: false` |
+  | `1\0https://claude.ai:bad/?redirect_uri=http%3A%2F%2Flocalhost%2F\0`, and `:0/`, `:65536/`, `:/` | `https: false` |
+  | `1\0https://claude.ai:443/?redirect_uri=http%3A%2F%2Flocalhost%2F\0` | `https: true` |
   | `2\0a\0b\0` | `Some(Opened { 2, false, 0, false })` |
   | `0\0` | `Some(Opened { 0, false, 0, false })` |
   | empty, `x\0`, `1\0` (count without its argument) | `None` |
@@ -238,83 +263,103 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
   And `the_login_arguments_are_the_provider_s`: `LOGIN_ARGS` equals
   `ClaudeCode::new(<a FakeKeychain>, Platform::Linux).login_args(None)`.
 - [ ] **Step 8: Run them and see them fail; implement `judge`.** The fragment, from the first
-  `#`, is dropped before anything else is read. One argument is `https` when it starts with
-  `https://` and its host is not empty: the authority is what follows, up to the first `/` or
-  `?` or the end; the host is the authority after its last `@`, up to its first `:`. The query
-  is what follows the first `?`. A parameter counts when its name is exactly `redirect_uri`.
-  With exactly one, its value is percent-decoded (`+` is left alone; a bad escape decodes to
-  nothing) and is on localhost when it is `http://localhost`, then nothing, or `:` and a
-  decimal port from 1 to 65535, then the end or a `/`. See them pass.
+  `#`, is dropped before anything else is read. A URL's authority is what follows its scheme
+  and `://`, up to the first `/` or `?` or the end. `host_port` reads an authority: the part
+  after its last `@`, split at its last `:` into a host, which must not be empty, and a port,
+  which when there is a `:` must be a decimal number from 1 to 65535. One argument is `https`
+  when it starts with `https://` and `host_port` of its authority is `Some`. The query is what
+  follows the first `?`. A parameter counts when its name is exactly `redirect_uri`. With
+  exactly one, its value is percent-decoded (`+` is left alone; a bad escape decodes to
+  nothing) and is on localhost when it starts with `http://`, its authority holds no `@`, and
+  `host_port` of that authority is `Some(("localhost", _))`. `whole` is what `judge` needs to
+  answer `Some`. See them pass. Add to the table's test: `whole` is false for empty, `1\0`
+  and `1\0abc` (no final NUL), true for `0\0` and `1\0abc\0`.
 - [ ] **Step 9: Write the failing tests for the check** (`standalone.rs` tests, unsandboxed,
-  `serial()`). Each builds a `Ctx::offline` over `make_scratch()`, sets `ctx.claude` to a 0755
-  `/bin/sh` stand-in written into the scratch directory, and calls
+  `serial()`). First `the_recording_is_read_only_before_its_cutoff`, on a FIFO of its own
+  opened as the check opens it: a thread writes `1\0abc\0` after 100 ms and the cutoff is 2 s
+  away: `Ok(Some(…))` with those bytes. The same write after 600 ms with a cutoff 300 ms away:
+  `Ok(None)`, returned at about 300 ms. Only `1\0` written: `Ok(None)` at the cutoff. `gone`
+  answering true with nothing written: `Ok(None)` at once. A token already requested: the
+  interruption error.
+
+  Then the check's own. Each builds a `Ctx::offline` over `make_scratch()`, claims its
+  default home (`ctx.claim(&ctx.live())`, as `prepare` does), sets `ctx.claude` to a 0755
+  `/bin/sh` stand-in written into a separate temporary directory (never the scratch
+  directory, which the tests search), and calls
   `auth_login_env_within(&mut ctx, Duration::from_secs(3))`. A stand-in uses absolute paths
   (`/bin/sleep`), since `Ctx::offline` gives its children no `PATH`. `URL` is
   `https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback&state=SECRETSTATE`.
+  "No file holds the URL" below means: no regular file under the scratch directory contains
+  `SECRETSTATE`.
   - `the_check_passes_on_a_claude_that_opens_the_browser_command`: the stand-in first sets
     `trap 'exit 130' INT`, prints `URL` on its terminal as Claude Code does (`echo`), runs
     `"$BROWSER" 'URL'`, then `/bin/sleep 30 & wait`. The outcome is `Pass`. The outcome's
     `{:?}` contains neither `SECRETSTATE` nor `oauth/authorize`, asserted with a fixed message
     that does not print it. Its evidence has a note labelled "claude's exit after Ctrl-C" whose
-    value is 130. The check's home has no `.credentials.json`. Neither
-    `login-env-browser.args` nor `login-env-browser.tmp` is left in the scratch directory. The
+    value is 130. The check's home has no `.credentials.json`. No file holds the URL. The
     outcome came back in under 10 s.
   - `the_check_fails_on_a_claude_that_opens_nothing`: a stand-in that only sleeps: `Fail`, its
     summary naming "the browser command got the login URL as its one argument", after about the
     3 s deadline and not 30 s. A stand-in that exits 1 at once: `Fail` too (not an error
     outcome), in under 2 s. A stand-in that runs the browser command only from its `INT` trap,
-    so after the deadline: `Fail` too, and no recorder file is left.
+    so after the deadline: `Fail` too, and no file holds the URL.
   - `the_check_fails_when_a_credential_or_the_default_home_changed`: a stand-in that writes
     `{}` to `$CLAUDE_CONFIG_DIR/.credentials.json` before it opens the browser: `Fail` naming
     "the scratch home holds no credential", and the file is gone afterwards. Another that
-    writes a file into the default home (its path written into the script): `Fail` naming "the
-    default home did not change".
+    writes `{}` to `.credentials.json` in the default home (its path written into the script):
+    `Fail` naming "the default home did not change", and that file is gone afterwards too.
   - `the_probe_home_is_forgotten_when_the_check_is_cancelled`: the stand-in writes `{}` to
     `$CLAUDE_CONFIG_DIR/.credentials.json`, creates a `ready` file, waits for a `go` file (5 s
     at most), then opens the browser and sleeps. A thread waits for `ready`, requests signal 2
     on the `Ctx`'s `cancel` token, and only then creates `go`. The check returns the
-    interruption error; no `.credentials.json` is left under `homes/`, and no recorder file in
-    the scratch directory.
+    interruption error; no `.credentials.json` is left under `homes/`, and no file holds the
+    URL.
   - In `checks/mod.rs`, add `"auth-login-env"` after `"locked-file-probe"` in
     `every_check_is_listed_once_in_phase_order`.
 - [ ] **Step 10: Run them and see them fail.**
 - [ ] **Step 11: Implement the check and register it.**
   `auth_login_env` is `auth_login_env_within(ctx, Duration::from_secs(60))`. In order:
-  1. `ctx.claimed_home("login-env")`, and `ctx.claim(&ctx.live())`: the default home's items
-     must be absent too, so a taken name, like an answer that cannot be had, is a harness error
-     and `claude` never starts.
-  2. The recorder, `<scratch>/login-env-browser`, mode 0700, exactly:
+  1. `ctx.claimed_home("login-env")`. The default home was claimed by setup (`prepare`), so
+     its items were absent before the run's first child.
+  2. The FIFO `<scratch>/login-env-browser.fifo`, made with `/usr/bin/mkfifo -m 600` and
+     opened by the check for reading and writing before the child starts, so the recorder
+     never waits for a reader and nothing it writes outlives the open descriptor. The
+     recorder, `<scratch>/login-env-browser`, mode 0700, exactly:
      ```sh
      #!/bin/sh
-     printf '%s\0' "$#" "$@" > "$0.tmp" && mv "$0.tmp" "$0.args"
+     printf '%s\0' "$#" "$@" > "$0.fifo"
      ```
   3. Before: `checks::snapshot` of `ctx.layout.live()`.
   4. `ctx.claude(&home, &LOGIN_ARGS).var("BROWSER", &recorder).pty(&ctx.roots)`.
-  5. The recording is captured inside the timed wait and nowhere else:
-     `wait_until(deadline, || { recorded = fs::read(<recorder>.args).ok(); recorded.is_some()
-     || pty.finished() })`. What the recorder writes after the wait has returned is never read.
+  5. `read_recording(&fifo, Instant::now() + deadline, &ctx.cancel, || pty.finished())?`. It
+     waits in slices of at most 100 ms (`term::wait_readable` on the descriptor), looks at the
+     clock before every read, and returns the bytes only once `whole` holds. What arrives
+     after the cutoff is never read.
   6. Stop it: when the pty has not finished, `interrupt()`, whose error is ignored (the child
      may exit under the write); then `finish(Duration::from_secs(10))`. Note "claude's exit
      after Ctrl-C" with the code (null when it had to be ended or had already gone), and
      "claude was still running" with whether it was when the wait ended.
   7. Expect "the browser command got the login URL as its one argument":
-     `judge` of the bytes captured in step 5 is `Some(Opened { arguments: 1, https: true,
+     `judge` of the bytes step 5 returned is `Some(Opened { arguments: 1, https: true,
      redirect_uris: 1, on_localhost: true })`. The evidence is those four fields, or
      `"nothing recorded"`.
 
-  Steps 2 to 7 run in one inner function that owns the pty, so the pty is dropped when that
-  function returns, however it returns. **Then, on every path, in this order:**
+  Steps 2 to 7 run in one inner function that owns the pty and the FIFO's descriptor, so both
+  are dropped when that function returns, however it returns; the URL was only ever in the
+  FIFO and in memory. **Then, on every path, in this order:**
   - `quiesce()`: nothing the child left may still be running. If it fails, that is the check's
     error (after the inner function's own, if it had one), and nothing below runs: a process
     that is still alive could write after the cleanup.
-  - Remove `<recorder>.args` and `<recorder>.tmp` (absent is fine): they hold the URL.
   - When the inner function passed, the final state is judged:
     expect "the scratch home holds no credential" (its `.credentials.json` is absent and, on
     macOS, neither of its items exists; the evidence names what was found, never contents), and
     expect "the default home did not change" (`checks::changes` is empty and, on macOS, neither
     of its items exists).
-  - `ctx.forget_claimed(&home)`. The inner function's error comes first; a failed cleanup step
-    is appended to it, or is the check's error when the inner function passed.
+  - `ctx.forget_claimed(&home)`, and, when the default home's `.credentials.json` or, on
+    macOS, one of its items exists now, `ctx.forget_claimed(&ctx.live())`: the child made it,
+    since setup saw the names free and nothing has been activated. The inner function's error
+    comes first; a failed cleanup step is appended to it, or is the check's error when the
+    inner function passed.
 
   It finishes with "`claude auth login` honours `CLAUDE_CONFIG_DIR` and `BROWSER`: one https
   URL with a localhost redirect, and no credential written".
@@ -363,7 +408,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
       -> Result<(), HarnessError>;
   ```
 
-- [ ] **Step 1: Write the failing tests** (`run.rs` tests, and one in `report.rs`):
+- [ ] **Step 1: Write the failing tests** (`run.rs` tests, and one in `report.rs`; `conclude`
+  is private to `run.rs`, so what it says is tested there):
   - `only_the_checks_that_need_no_account_run_without_the_store`: with indices found by id in
     `CHECKS`: `store_less` is true for `[locked-file-probe]`, `[auth-login-env]` and both; false
     for `[auth-login-env, auth-status]` and for every index together.
@@ -372,8 +418,8 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
     new empty directory and whose `scratch` is `make_scratch()`, a stand-in `claude` that prints
     `2.1.332 (Claude Code)` for `--version`, and `tagteam` at `/nonexistent/tagteam`. It is
     `Ok`; the `Ctx` has no vault and a default `oauth`; `report.claude` is `Some("2.1.332")`;
-    the state directory is still empty; `report.setup` has "the account" with a value saying
-    no account is used, and no "the settle gate".
+    the state directory is still empty; `ctx.claimed` holds the default home; `report.setup`
+    has "the account" with a value saying no account is used, and no "the settle gate".
   - `a_store_less_teardown_deletes_only_the_scratch_directory` (`serial()`): on a `Ctx::offline`
     with `tagteam` at `/nonexistent/tagteam`: `teardown_store_less(&mut ctx, false, …)` is `Ok`,
     the scratch directory is gone, and `report.teardown` is
@@ -383,7 +429,12 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
     steps ending in `TEARDOWN_LAST` and in `TEARDOWN_NO_STORE`, false for `[]` and for
     `["daemons stopped"]`; `teardown_text` of a report whose steps are
     `["scratch directory deleted", TEARDOWN_NO_STORE]` starts with `finished:` and does not
-    contain "vault"; a signal's `conclude` on that report says "teardown had finished".
+    contain "vault".
+  - `run.rs`, `a_store_less_run_a_signal_ended_never_mentions_the_vault`: `conclude` with a
+    requested token on a report whose steps are `["scratch directory deleted",
+    TEARDOWN_NO_STORE]` says "teardown had finished" and not "vault"; on a report with no
+    teardown and `store_less: true` it says "nothing was torn down" and not "vault"; with
+    `store_less: false` it still says "the vault is locked again".
 - [ ] **Step 2: Run them and see them fail** (they do not compile).
 - [ ] **Step 3: Implement.**
   - `teardown_finished`, used by `teardown_text` and by `conclude` in place of their own
