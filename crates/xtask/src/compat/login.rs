@@ -286,7 +286,8 @@ mod tests {
     /// `vault` unless `bin/no-setup-vault` exists, and `list --json` names the rows that
     /// exist. A row and a vault file are separate files (the Linux file vault: these tests run
     /// with `macos` false). `claude setup-token` leaves a directory it cannot delete when
-    /// `bin/stuck` exists, and exits 1 when `bin/no-token` exists.
+    /// `bin/stuck` exists, swaps its home for a link when `bin/swap` exists, and exits 1 when
+    /// `bin/no-token` exists.
     fn fakes(bin: &Path, login_exit: i32, vault: bool) -> (PathBuf, PathBuf) {
         let store = |id: &str| {
             if vault {
@@ -305,6 +306,9 @@ mod tests {
 if [ "$1" = setup-token ] && [ -e @stuck@ ]; then
     mkdir -p "$CLAUDE_CONFIG_DIR/kept" && : > "$CLAUDE_CONFIG_DIR/kept/file" && chmod 0500 "$CLAUDE_CONFIG_DIR/kept"
 fi
+if [ "$1" = setup-token ] && [ -e @swap@ ]; then
+    rm -rf "$CLAUDE_CONFIG_DIR" && mkdir "$CLAUDE_CONFIG_DIR.real" && ln -s "$CLAUDE_CONFIG_DIR.real" "$CLAUDE_CONFIG_DIR"
+fi
 if [ "$1" = setup-token ] && [ -e @no_token@ ]; then
     exit 1
 fi
@@ -312,6 +316,7 @@ exit 0
 "#
             .replace("@calls@", &at("calls"))
             .replace("@stuck@", &at("stuck"))
+            .replace("@swap@", &at("swap"))
             .replace("@no_token@", &at("no-token")),
         );
         let tagteam = script(
@@ -596,6 +601,37 @@ exit 0
             )),
             "{message}"
         );
+        assert_eq!(finish(done, &token), EXIT_HARNESS);
+        fs::remove_dir_all(&bin).unwrap();
+    }
+
+    #[test]
+    fn the_claimed_home_is_forgotten_whether_or_not_the_setup_token_came() {
+        let _serial = crate::compat::sys::serial();
+        // What forgetting does to a home that became a link is its refusal, which only a call
+        // can report: the scratch directory goes either way.
+        let refusal = "is no longer the directory this run made";
+        let bin = temp("bin");
+        fs::write(bin.join("swap"), "").unwrap();
+        let token = Cancel::new();
+        let (done, scratch) = login_with(&bin, 0, true, &token);
+        let message = done.clone().unwrap_err().0;
+        assert!(
+            message.starts_with("the test account and its setup token are in the compat store")
+                && message.contains(refusal),
+            "{message}"
+        );
+        assert!(!scratch.exists());
+        assert_eq!(finish(done, &token), EXIT_HARNESS);
+
+        fs::write(bin.join("no-token"), "").unwrap();
+        let (done, scratch) = login_with(&bin, 0, true, &token);
+        let message = done.clone().unwrap_err().0;
+        assert!(
+            message.starts_with("claude setup-token failed") && message.contains(refusal),
+            "{message}"
+        );
+        assert!(!scratch.exists());
         assert_eq!(finish(done, &token), EXIT_HARNESS);
         fs::remove_dir_all(&bin).unwrap();
     }
