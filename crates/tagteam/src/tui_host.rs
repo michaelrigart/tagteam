@@ -65,8 +65,8 @@ impl CliHost {
     /// SIGTERM meant for the TUI would end the login and then be forgotten. It is waited for as
     /// `run` waits for `claude` (core §12.5): SIGTERM and SIGHUP are forwarded as they arrive,
     /// and a SIGINT is the child's, except one recorded before the child existed, which only the
-    /// TUI got and the first look hands on. A forwarded signal is recorded again once the child
-    /// is reaped, so the TUI shuts down after it (§7.3, §10.2).
+    /// TUI got and the first look hands on. A forwarded SIGTERM or SIGHUP is recorded again once
+    /// the child is reaped, so the TUI shuts down after it (§7.3, §10.2).
     fn run_child(&self, action: &Action) -> ActionOutcome {
         let spec = SpawnSpec {
             program: self.exe.clone(),
@@ -88,7 +88,7 @@ impl CliHost {
         };
         let first = run::first_look(child.id(), self.signal());
         let (status, last) = run::wait(&mut child, self.signal());
-        if let Some(signal) = last.or(first) {
+        if let Some(signal) = shutdown_forwarded(first, last) {
             self.signal().request(signal);
         }
         let exit = match status {
@@ -207,6 +207,13 @@ impl Host for CliHost {
     }
 }
 
+/// The forwarded signal to record again once the child is reaped: the last SIGTERM or SIGHUP,
+/// from the first look or the wait. A SIGINT the first look handed on is spent with the child,
+/// so it is never recorded over a shutdown signal that arrived after the wait's last look.
+fn shutdown_forwarded(first: Option<i32>, last: Option<i32>) -> Option<i32> {
+    last.or(first).filter(|&signal| signal != libc::SIGINT)
+}
+
 /// `action`'s arguments, parsed by the CLI's own definition (§4.5). They are the TUI's own, so
 /// a failure is a bug. It is reported as the usage error it is, without the arguments' values
 /// (`lib::without_argument_values`'s rule).
@@ -286,6 +293,16 @@ mod tests {
         fn choose(&mut self, question: &str, _options: &[String]) -> Option<usize> {
             panic!("unexpected choice: {question}")
         }
+    }
+
+    #[test]
+    fn only_a_forwarded_shutdown_signal_is_recorded_again() {
+        let (int, term, hup) = (libc::SIGINT, libc::SIGTERM, libc::SIGHUP);
+        assert_eq!(shutdown_forwarded(None, None), None);
+        assert_eq!(shutdown_forwarded(Some(int), None), None);
+        assert_eq!(shutdown_forwarded(Some(term), None), Some(term));
+        assert_eq!(shutdown_forwarded(Some(int), Some(hup)), Some(hup));
+        assert_eq!(shutdown_forwarded(Some(term), Some(hup)), Some(hup));
     }
 
     #[test]
