@@ -6,8 +6,8 @@
 //! instead of where they land: every child and daemon ends, nothing is torn down, the vault is
 //! locked again, the run lock is let go of last, and the run exits 128 + the signal's number.
 //!
-//! A run of only the checks that need no account (`store_less`) opens no compat store and no
-//! vault: its setup stops before the account is looked up, and its teardown
+//! A run of only the checks that need no account (`store_less`) opens neither the compat store's
+//! database nor its vault (it still takes the run lock in the store's directory): its setup stops before the account is looked up, and its teardown
 //! (`teardown_store_less`) only removes the scratch directory.
 
 use std::cell::RefCell;
@@ -272,7 +272,8 @@ pub fn run(args: &CompatArgs) -> u8 {
     code
 }
 
-/// Whether every selected check needs no account: such a run opens no store and no vault.
+/// Whether every selected check needs no account: such a run opens neither the store's database
+/// nor its vault.
 fn store_less(selected: &[usize]) -> bool {
     selected
         .iter()

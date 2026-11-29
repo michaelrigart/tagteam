@@ -570,8 +570,9 @@ Tasks 1 to 3 each build `xtask` in the one checkout, so they form a chain. Task 
     in the browser that opens, or paste the code where claude asks for it. Never use an account
     you work with: compat refreshes its login." Run `tagteam login compat-oauth` for a renewal,
     else `tagteam login --alias compat-oauth`, `attached`. Any end but exit 0 is the error
-    "tagteam login failed; its own message, above, says why and whether anything was stored",
-    and nothing after it runs. The setup-token steps, the listing and the vault check follow
+    "tagteam login failed; its own message, above, says why and whether anything was stored. The
+    compat store keeps one test account: to use another, delete the store and run this again."
+    (the second sentence came from the task's review), and nothing after it runs. The setup-token steps, the listing and the vault check follow
     unchanged.
   - Whatever the steps after the claim returned, `log_in` then calls
     `ctx.forget_claimed(&live)` and locks the vault. The steps' error comes first; a failed

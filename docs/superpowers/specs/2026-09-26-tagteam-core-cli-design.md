@@ -3577,7 +3577,8 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
     as one tagteam seeded (§13.6 relies on both)
   - `claude auth login` in a scratch home runs the `BROWSER` command with exactly one argument,
     an `https` URL whose `redirect_uri` is on `localhost`, and writes no credential. It needs no
-    account, and a run of only such checks opens no compat store.
+    account, and a run of only such checks opens neither the compat store's database nor its
+    vault.
     *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
   - opt-in, since they need the user's own session: the lock check on a locked login keychain
     in a GUI session (§17 O3), and CC reading tagteam-written items over SSH (`--ssh`)
