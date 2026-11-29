@@ -231,6 +231,10 @@ fn start_login_refuses_before_anything_exists() {
             Ok(_) => panic!("{var}: the login started"),
         };
         assert_eq!(err.kind(), "deletion-refused", "{var}: {err}");
+        assert!(
+            err.to_string().contains("nothing was started"),
+            "{var}: {err}"
+        );
         assert!(!login_root(&fx.env).exists(), "{var}");
         assert_eq!(stored(&fx), before, "{var}");
     }

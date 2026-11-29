@@ -492,6 +492,7 @@ impl Engine {
         // The path itself and each ancestor: one of them being the deleted entry puts the path
         // at it or under it. A missing ancestor ends that walk.
         self.walk_live_files(p, |chain| chain.iter().any(|id| doomed.contains(id)))
+            .map_err(Into::into)
     }
 
     /// The walk `refuse_live_files_at` makes of `p`'s live files, `inside` judging each path's
@@ -501,15 +502,16 @@ impl Engine {
         &self,
         p: &dyn Provider,
         inside: impl Fn(&[FileId]) -> bool,
-    ) -> Result<(), EngineError> {
-        refuse_inside(&live_files(p, &self.env), GuardScope::ProfileEntry, inside).map_err(|e| {
-            if matches!(e, LiveGuardError::Inside(_)) {
-                tracing::warn!(
-                    "the live login's files are inside a profile directory; nothing was deleted"
-                );
-            }
-            e.into()
-        })
+    ) -> Result<(), LiveGuardError> {
+        refuse_inside(&live_files(p, &self.env), GuardScope::ProfileEntry, inside).inspect_err(
+            |e| {
+                if matches!(e, LiveGuardError::Inside(_)) {
+                    tracing::warn!(
+                        "the live login's files are inside a profile directory; nothing was deleted"
+                    );
+                }
+            },
+        )
     }
 
     /// Before anything of `row` is deleted: refuses when deleting its session profile would

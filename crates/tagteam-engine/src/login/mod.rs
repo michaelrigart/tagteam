@@ -8,7 +8,7 @@ use tagteam_provider::{Identity, Provenance, Provider, Read, SpawnSpec};
 
 use crate::daemon::find_on_path;
 use crate::engine::{Engine, GuardRequest};
-use crate::error::{EngineError, SessionOwner};
+use crate::error::{DeletionRefusal, EngineError, SessionOwner};
 use crate::event::EventKind;
 use crate::import::session_keeps_login;
 use crate::lifecycle::{
@@ -212,7 +212,10 @@ impl Engine {
             .expect("a provider whose login_args(None) is Some takes an email too");
 
         for live in self.registry.all() {
-            self.walk_live_files(live.as_ref(), |_| false)?;
+            self.walk_live_files(live.as_ref(), |_| false)
+                .map_err(|_| EngineError::DeletionRefused {
+                    why: DeletionRefusal::LiveLoginUnresolvedForLogin,
+                })?;
         }
 
         let SetUp { dir, launcher } =

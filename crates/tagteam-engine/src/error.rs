@@ -394,6 +394,9 @@ pub enum DeletionRefusal {
     LiveLoginUnresolved(GuardScope),
     /// The live login's files are inside what would be deleted.
     LiveLoginInside(GuardScope),
+    /// `login`'s own check, before its browser opens: a path the live login lives at could not
+    /// be resolved, so its cleanup could not be told apart from breaking it.
+    LiveLoginUnresolvedForLogin,
     /// The Keychain item an orphan names belongs to a stored account.
     StoredAccountKeychain,
     /// A stored account's profile could not be resolved, so an orphan cannot be told apart.
@@ -433,6 +436,10 @@ impl fmt::Display for DeletionRefusal {
             Self::LiveLoginInside(GuardScope::Purge) => write!(
                 f,
                 "the live login's files are inside what this would delete, since the environment names them; nothing was deleted {LIVE}"
+            ),
+            Self::LiveLoginUnresolvedForLogin => write!(
+                f,
+                "a path the live login lives at could not be resolved, so `tagteam login` could not tell whether cleaning up after itself would break it; nothing was started {LIVE}"
             ),
             Self::StoredAccountKeychain => f.write_str(
                 "the Keychain item it names belongs to a stored account, since this entry leads to that account's profile; it was left as it is, and so was the entry",
@@ -1323,6 +1330,7 @@ mod tests {
             DeletionRefusal::LiveLoginUnresolved(GuardScope::Purge),
             DeletionRefusal::LiveLoginInside(GuardScope::ProfileEntry),
             DeletionRefusal::LiveLoginInside(GuardScope::Purge),
+            DeletionRefusal::LiveLoginUnresolvedForLogin,
             DeletionRefusal::StoredAccountKeychain,
             DeletionRefusal::StoredAccountUnresolved,
         ];
@@ -1460,6 +1468,10 @@ mod tests {
             (
                 DeletionRefusal::LiveLoginInside(GuardScope::Purge),
                 "the live login's files are inside what this would delete, since the environment names them; nothing was deleted (tagteam never deletes the live login)",
+            ),
+            (
+                DeletionRefusal::LiveLoginUnresolvedForLogin,
+                "a path the live login lives at could not be resolved, so `tagteam login` could not tell whether cleaning up after itself would break it; nothing was started (tagteam never deletes the live login)",
             ),
             (
                 DeletionRefusal::StoredAccountKeychain,
