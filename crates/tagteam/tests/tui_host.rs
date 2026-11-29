@@ -709,7 +709,9 @@ fn recorded(out: &Path) -> (Vec<String>, Vec<String>) {
 }
 
 /// Requests `signals` in `token` in turn, 300 ms apart (six of `run::wait`'s looks), once the
-/// stand-in is running: a `kill` of the TUI, as its handler records it.
+/// stand-in is running: a `kill` of the TUI, as its handler records it. If it never starts, a
+/// SIGTERM is requested before the thread panics, so a foreground action that spawned nothing
+/// stops waiting on the terminal and the test fails at `join`.
 fn signal_once_ready(out: &Path, token: &Cancel, signals: &[i32]) -> thread::JoinHandle<()> {
     let (out, token, signals) = (out.to_owned(), token.clone(), signals.to_vec());
     thread::spawn(move || {
@@ -718,7 +720,10 @@ fn signal_once_ready(out: &Path, token: &Cancel, signals: &[i32]) -> thread::Joi
             .unwrap_or_default()
             .contains("ready\n")
         {
-            assert!(Instant::now() < deadline, "the stand-in never started");
+            if Instant::now() >= deadline {
+                token.request(libc::SIGTERM);
+                panic!("the stand-in never started");
+            }
             thread::sleep(Duration::from_millis(10));
         }
         for signal in signals {
@@ -728,32 +733,43 @@ fn signal_once_ready(out: &Path, token: &Cancel, signals: &[i32]) -> thread::Joi
     })
 }
 
+/// An action's constructor.
+type Make = fn(AccountRef) -> Action;
+
+/// The two actions that are a `tagteam` process of their own: their constructor, and the
+/// subcommand they run.
+fn session_actions() -> [(Make, &'static str); 2] {
+    [(Action::Run, "run"), (Action::Login, "login")]
+}
+
 #[test]
-fn run_starts_tagteam_run_on_the_account_and_a_sigterm_is_forwarded_and_kept() {
+fn run_and_login_start_tagteam_on_the_account_and_a_sigterm_is_forwarded_and_kept() {
     // Spec §7.3: the SIGTERM stays recorded, so the TUI shuts down without waiting for Enter.
-    let home = Home::with_two();
-    let (exe, out) = stub_run(home.root());
-    let signal = home.env.cancel.clone();
-    let host = CliHost::new(&home.context(), Cancel::new(), exe, Vec::new());
-    let a = home.at(1);
-    let sender = signal_once_ready(&out, &signal, &[libc::SIGTERM]);
-    let (code, _, _) = done(host.act_foreground(&Action::Run(a.clone())));
-    sender.join().unwrap();
-    assert_eq!(code, 143);
-    let (args, signals) = recorded(&out);
-    assert_eq!(
-        args,
-        [
-            "--provider",
-            "claude-code",
-            "--expect-account",
-            a.id.as_str(),
-            "run",
-            "1"
-        ]
-    );
-    assert_eq!(signals, ["15"], "forwarded once");
-    assert_eq!(signal.requested(), Some(libc::SIGTERM));
+    for (action, subcommand) in session_actions() {
+        let home = Home::with_two();
+        let (exe, out) = stub_run(home.root());
+        let signal = home.env.cancel.clone();
+        let host = CliHost::new(&home.context(), Cancel::new(), exe, Vec::new());
+        let a = home.at(1);
+        let sender = signal_once_ready(&out, &signal, &[libc::SIGTERM]);
+        let (code, _, _) = done(host.act_foreground(&action(a.clone())));
+        sender.join().unwrap();
+        assert_eq!(code, 143, "{subcommand}");
+        let (args, signals) = recorded(&out);
+        assert_eq!(
+            args,
+            [
+                "--provider",
+                "claude-code",
+                "--expect-account",
+                a.id.as_str(),
+                subcommand,
+                "1"
+            ]
+        );
+        assert_eq!(signals, ["15"], "{subcommand}: forwarded once");
+        assert_eq!(signal.requested(), Some(libc::SIGTERM), "{subcommand}");
+    }
 }
 
 #[test]
@@ -790,15 +806,20 @@ fn a_signal_recorded_before_the_hand_over_runs_nothing_and_never_waits() {
 }
 
 #[test]
-fn run_never_runs_inside_the_tui() {
+fn run_and_login_never_run_inside_the_tui() {
     // In-process, `run` would exec the agent in the TUI's place: it is always suspended.
-    let home = Home::with_two();
-    let (exe, out) = stub_run(home.root());
-    let host = CliHost::new(&home.context(), Cancel::new(), exe, Vec::new());
-    let mut dialogs = Dialogs::none();
-    assert!(matches!(
-        host.act(&Action::Run(home.at(1)), &mut dialogs),
-        ActionOutcome::NeedsTerminal
-    ));
-    assert!(!out.exists());
+    for (action, subcommand) in session_actions() {
+        let home = Home::with_two();
+        let (exe, out) = stub_run(home.root());
+        let host = CliHost::new(&home.context(), Cancel::new(), exe, Vec::new());
+        let mut dialogs = Dialogs::none();
+        assert!(
+            matches!(
+                host.act(&action(home.at(1)), &mut dialogs),
+                ActionOutcome::NeedsTerminal
+            ),
+            "{subcommand}"
+        );
+        assert!(!out.exists(), "{subcommand}");
+    }
 }

@@ -45,6 +45,7 @@ pub enum Action {
         provider: ProviderId,
     },
     Run(AccountRef),
+    Login(AccountRef),
     Doctor {
         provider: Option<ProviderId>,
         online: bool,
@@ -61,7 +62,7 @@ impl Action {
     /// The arguments after `tagteam`, for the CLI's own parser. An account is named by
     /// `--provider P --expect-account ID` and its position, so a `move` made elsewhere since the
     /// TUI last read cannot redirect the action to another account (spec §4.5). Every action but
-    /// `Run`, whose output is the agent's own, asks for plain text.
+    /// `Run` and `Login`, whose output is on the terminal, ask for plain text.
     pub fn args(&self) -> Vec<String> {
         let account = |a: &AccountRef, command: &[&str]| -> Vec<String> {
             let mut args = vec![
@@ -104,12 +105,12 @@ impl Action {
                 provider.to_string(),
                 "add".into(),
             ],
-            Action::Run(a) => vec![
+            Action::Run(a) | Action::Login(a) => vec![
                 "--provider".into(),
                 a.provider.to_string(),
                 "--expect-account".into(),
                 a.id.to_string(),
-                "run".into(),
+                self.name().into(),
                 a.position.to_string(),
             ],
             Action::Doctor { provider, online } => {
@@ -146,6 +147,7 @@ impl Action {
             Action::Remove(_) => "remove",
             Action::AddLive { .. } => "add",
             Action::Run(_) => "run",
+            Action::Login(_) => "login",
             Action::Doctor { .. } => "doctor",
             Action::Autoswitch { .. } => "config",
         }
@@ -172,6 +174,7 @@ impl Action {
             Action::Remove(a) => format!("removing {}", named(a)),
             Action::AddLive { .. } => format!("adding {display}'s login"),
             Action::Run(a) => format!("starting {display} as {}", named(a)),
+            Action::Login(a) => format!("logging in {}", named(a)),
             Action::Doctor { .. } => "running doctor".into(),
             Action::Autoswitch { on: false, .. } => "pausing auto".into(),
             Action::Autoswitch { on: true, .. } => "resuming auto".into(),
@@ -185,9 +188,9 @@ impl Action {
         !matches!(self, Action::Doctor { .. } | Action::Autoswitch { .. })
     }
 
-    /// `Run` only: it always runs suspended (spec §7.3).
+    /// `Run` and `Login`: each always runs suspended (spec §7.3).
     pub fn needs_terminal(&self) -> bool {
-        matches!(self, Action::Run(_))
+        matches!(self, Action::Run(_) | Action::Login(_))
     }
 }
 
@@ -323,6 +326,17 @@ mod tests {
     }
 
     #[test]
+    fn login_names_its_account_and_keeps_its_colour() {
+        let login = Action::Login(account(2));
+        assert_eq!(
+            args(&login),
+            "--provider claude-code --expect-account 0192-abc login 2"
+        );
+        assert_eq!(login.name(), "login");
+        assert!(login.needs_terminal() && login.writes_store());
+    }
+
+    #[test]
     fn doctor_names_a_provider_only_when_it_has_one() {
         let doctor = |provider, online| args(&Action::Doctor { provider, online });
         assert_eq!(doctor(None, false), "--no-color doctor");
@@ -388,6 +402,7 @@ mod tests {
                 "add",
             ),
             (Action::Run(a()), "run"),
+            (Action::Login(a()), "login"),
             (
                 Action::Doctor {
                     provider: None,
@@ -454,6 +469,7 @@ mod tests {
             (auto(false), "pausing auto"),
             (auto(true), "resuming auto"),
             (Action::Run(a()), "starting Claude Code as 3 spare"),
+            (Action::Login(a()), "logging in 3 spare"),
             (Action::ClearAlias(a()), "setting the alias"),
             (Action::Enable(a()), "enabling 3 spare"),
         ] {
@@ -462,9 +478,10 @@ mod tests {
     }
 
     #[test]
-    fn only_run_needs_the_terminal() {
+    fn only_run_and_login_need_the_terminal() {
         let a = || account(1);
         assert!(Action::Run(a()).needs_terminal());
+        assert!(Action::Login(a()).needs_terminal());
         for action in [
             Action::Switch(a()),
             Action::Enable(a()),
@@ -511,6 +528,7 @@ mod tests {
                 provider: provider(),
             },
             Action::Run(a()),
+            Action::Login(a()),
         ] {
             assert!(action.writes_store(), "{action:?}");
         }

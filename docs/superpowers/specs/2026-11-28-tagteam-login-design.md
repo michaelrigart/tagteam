@@ -1,6 +1,6 @@
 # tagteam — `tagteam login`
 
-**Status:** In progress — increment 1a is #71, increment 1b is #72, increment 2 is #73
+**Status:** Implemented — https://github.com/michaelrigart/tagteam/pull/71 (increment 1a), https://github.com/michaelrigart/tagteam/pull/72 (increment 1b), https://github.com/michaelrigart/tagteam/pull/73 (increment 2), https://github.com/michaelrigart/tagteam/pull/74 (increment 3)
 **Date:** 2026-11-28
 **Size:** about 4,000 lines of non-test code, in four increments (§7). The figure rests on
 the measured size of increment 1a (2,503 lines) and on the task sizes that

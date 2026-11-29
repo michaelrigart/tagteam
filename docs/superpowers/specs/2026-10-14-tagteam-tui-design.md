@@ -546,6 +546,7 @@ timer mode, since nothing else collects for it.
 | `x` | Remove | `remove <ref>` | Confirm dialog, default no (§7.2) |
 | `A` | Add the current login | `add` | — |
 | `R` | Run a session on the account | `tagteam run <ref>`, as a child process | Always suspended (§7.3) |
+| `L` | Log the account in again | `tagteam login <ref>`, as a child process | Confirm dialog; always suspended (§7.3) *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.10.)* |
 | `D` | Doctor | `doctor`, `doctor --online` | Panel (§5.5) |
 | `P` | Pause or resume auto-switch | `config set provider.<id>.daemon.autoswitch false\|true` | Confirm dialog; live mode, or while the TUI's own auto lane runs (§7.4) |
 | `r` | Refresh | `collect_due` (§6.2), or `refresh_tokens` on Tokens | — |
@@ -572,8 +573,9 @@ timer mode, since nothing else collects for it.
 
 ### 7.3 Suspending for the terminal
 
-An action runs suspended when the CLI path needs the terminal itself: `run` always, and any
-action whose keychain needs unlocking (`NeedsTerminal`, §4.5).
+An action runs suspended when the CLI path needs the terminal itself: `run` and `login` always,
+and any action whose keychain needs unlocking (`NeedsTerminal`, §4.5). *(Amended by the
+[login spec](2026-11-28-tagteam-login-design.md) §3.10: `login`, here and below.)*
 
 1. The input thread is paused, and acknowledges, so it cannot steal the child's keystrokes.
 2. The TUI leaves the alternate screen, turns raw mode off and shows the cursor.
@@ -581,6 +583,10 @@ action whose keychain needs unlocking (`NeedsTerminal`, §4.5).
    - For `run`, the bridge spawns `<current executable> --provider P --expect-account <ID> run
      <position>` in the terminal's foreground process group. A separate process keeps `run`'s
      own process model and signal handling (core §12.5, §14.1) apart from the TUI's.
+   - For `login`, it spawns `<current executable> --provider P --expect-account <ID> login
+     <position>` the same way. The login command's own wait for the agent takes signals out of
+     the signal token, so in-process a SIGTERM or SIGHUP meant for the TUI would end the login
+     and then be forgotten.
    - It waits for the child in slices, as `run` waits for `claude`: `waitpid` with `WNOHANG`,
      checking the signal token between slices, until it reaps the child.
 4. The TUI prints `Press Enter to return to tagteam` and reads the answer with the CLI's
@@ -594,10 +600,13 @@ runs (core §12.5):
   `run` uses (`signals::survive_quit`). In raw mode Ctrl-\ is only a key, so this changes
   nothing else. A SIGINT recorded in the signal token when the action returns is the action's:
   the TUI takes it (`Cancel::take`) and carries on.
-- **SIGTERM and SIGHUP** sent to the TUI are forwarded to a `run` child as they arrive. An
-  in-process foreground action sees them in the signal token, at its own cancellation points.
-  Either way, once the action has returned they stay recorded, and the TUI shuts down (§10.2)
-  without waiting for Enter.
+  A SIGINT recorded before a `run` or `login` child exists reached only the TUI: it is sent to
+  the child at the first look after the spawn, as `run` sends `claude` one (core §12.5).
+  *(Added with the login spec's §3.10.)*
+- **SIGTERM and SIGHUP** sent to the TUI are forwarded to a `run` or `login` child as they
+  arrive. An in-process foreground action sees them in the signal token, at its own
+  cancellation points. Either way, once the action has returned they stay recorded, and the
+  TUI shuts down (§10.2) without waiting for Enter.
 - **Lanes and the live thread are untouched.** The four older lanes watch only the shutdown
   token (§4.3), and the live thread watches no token, so background work and the daemon
   connection carry on across a suspension. The auto lane carries on too, under its own cancel
@@ -805,8 +814,9 @@ A suspended action writes to the terminal as the CLI does.
 - **A failed view read** keeps the last good data on screen and shows a banner with the error
   in the CLI's wording. The next refresh retries.
 - **No store, or no accounts:** the Accounts body shows the title `No accounts yet` and the
-  sentence `Log in with <launch command>, then press A to add that login.` *(Amended by the
-  TUI redesign spec §5.7.)*
+  sentence ``Run `tagteam login`, or press A to add the login <launch command> holds now.``
+  *(Amended by the TUI redesign spec §5.7, then by the [login spec](2026-11-28-tagteam-login-design.md)
+  §3.10.)*
 - **A failed collection** shows per account in its row (`usageStatus`, core §13.2), as in
   `list`.
 - **A lane that died**, or a terminal that can no longer be written, is fatal. The TUI shuts

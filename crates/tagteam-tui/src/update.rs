@@ -263,9 +263,9 @@ fn on_key(state: &mut State, key: KeyEvent, now_ms: i64) -> Vec<Cmd> {
         }
         KeyCode::Char('w') => screens::history::why(state, now_ms),
         // Right after an overlay closed, a repeated action key must not act (§9.5, T2-18).
-        KeyCode::Char('s' | 'b' | 'n' | 'e' | 'a' | 'm' | 'x' | 'R' | 'P' | 'A' | 'D' | 'r')
-            if now_ms < state.guard_until_ms =>
-        {
+        KeyCode::Char(
+            's' | 'b' | 'n' | 'e' | 'a' | 'm' | 'x' | 'R' | 'L' | 'P' | 'A' | 'D' | 'r',
+        ) if now_ms < state.guard_until_ms => {
             vec![]
         }
         _ => match actions::handle_action_key(state, key, now_ms) {
@@ -415,7 +415,7 @@ mod tests {
         };
         let selected = |state: &State| state.accounts.selected().map(|a| a.position);
         // Every action key at 299 ms does nothing.
-        for c in "sbneamxRPADr".chars() {
+        for c in "sbneamxRLPADr".chars() {
             let mut state = closed();
             let cmds = update(&mut state, ch(c), NOW_MS + GUARD_MS - 1);
             assert!(cmds.is_empty(), "{c}: {cmds:?}");

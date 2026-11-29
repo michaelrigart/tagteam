@@ -149,7 +149,7 @@ terminal, and runs `list` anywhere else (in a pipe, or with `--json`).
 | Command | What it does |
 |---|---|
 | `list` (`ls`), `status` | Show the stored accounts with usage, or only the live account |
-| `tui` | A terminal UI: the accounts with their usage and pace, the token report, usage history, and keys for switching, enabling, aliasing, moving, removing, adding, running a session and `doctor` |
+| `tui` | A terminal UI: the accounts with their usage and pace, the token report, usage history, and keys for switching, enabling, aliasing, moving, removing, adding, logging in again, running a session and `doctor` |
 | `login` | Log an account in through Claude Code's browser login and store it, without touching the live login (see [Logging in](#logging-in)) |
 | `add`, `add-token` | Store the current Claude Code login, or an API key or setup token |
 | `remove` (`rm`), `disable`, `enable` | Delete an account (never the live login), or hold it out of automatic selection |
@@ -192,6 +192,8 @@ reports it. `login` only stores; `tagteam switch`
 activates, and `login` tells you when the live login is the one just replaced
 (`tagteam switch N --force`). Claude Code prints the login URL on the terminal, and you can paste
 its code there if the browser cannot reach it.
+
+In the TUI, `L` on the Accounts screen runs the same login for the selected account.
 
 The browser logs in as whoever claude.ai has signed in, so a second account normally means
 logging out of the first in the browser. To avoid that, give each account its own browser

@@ -582,7 +582,7 @@ mod tests {
                 size,
                 0,
                 "No accounts yet",
-                "Log in with claude, then press A to add that login.",
+                "Run `tagteam login`, or press A to add the login claude holds now.",
             );
             // Tokens, nothing indexed: under the lines that say what is reported.
             let mut state = fresh(Screen::Tokens);
@@ -625,9 +625,8 @@ mod tests {
         state.accounts.apply(snap);
         let lines = draw(&state, 80, 24);
         assert!(
-            lines
-                .iter()
-                .any(|l| l.trim() == "Log in with fakeagent, then press A to add that login."),
+            lines.iter().any(|l| l.trim()
+                == "Run `tagteam login`, or press A to add the login fakeagent holds now."),
             "{lines:?}"
         );
     }

@@ -474,7 +474,7 @@ A centred block: a title, one sentence, the key to press (VIS-10, UX-15).
 | State | Title | Sentence |
 |---|---|---|
 | Loading (after TUI §6.1's 100 ms) | `Loading accounts…` | none |
-| No accounts | `No accounts yet` | `Log in with <launch command>, then press A to add that login.` |
+| No accounts | `No accounts yet` | ``Run `tagteam login`, or press A to add the login <launch command> holds now.`` *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.10.)* |
 | One account | (Accounts shows it normally; the header says `needs 2 usable accounts`) | under the table: `Add a second account to switch: log in to <display name> as it, then press A.` *(Amended by the [accounts-views spec](2026-10-26-tagteam-accounts-views-design.md) §6.1: after the account's block in the full list.)* |
 | Tokens, nothing indexed | `No token usage yet` | `tagteam reads <display name>'s transcripts; they appear here as you use it.` |
 | History, nothing in range | `Nothing in the last 7 days` | `[ ] picks a longer range.` |
@@ -586,8 +586,9 @@ account's card (§6.4). Content anchors to the top; spare rows go to the bottom 
   the remedy.
   ```
   ✕ Needs a new login: its stored login was refused (invalid_grant), Sat 09:02.
-    Log in to Claude Code as contractor@example.com, then press A here.
+    Select it, then press L to log in to Claude Code as contractor@example.com.
   ```
+  *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.10.)*
 - **The keys for this account** on the last row: `⏎ history of spare   e disable   a alias
   x remove` (from 120 columns; at 80, help lists them).
 - **The sparklines** come from one `history` read for the selected account (TUI §4.4), on
@@ -816,8 +817,12 @@ re-read of the views.
 
 - **`R`** opens a confirm: `Start Claude Code as 2 work in this terminal?` and `tagteam steps aside
   until the session ends, then comes back.`; `⏎` starts, `Esc` cancels (UX-7).
-- **For 300 ms after any dialog or panel closes,** the action keys (`s b n e a m x R P A D r`) are
-  ignored, so a repeated `n` cannot switch the live login (UX-7).
+- **`L`** opens a confirm: `Log in to Claude Code as 2 work in this terminal?` and `tagteam steps
+  aside while the browser login runs, then comes back.`; `⏎` starts, `Esc` cancels.
+  *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.10.)*
+- **For 300 ms after any dialog or panel closes,** the action keys (`s b n e a m x R L P A D r`)
+  are ignored, so a repeated `n` cannot switch the live login (UX-7). *(`L` added by the login
+  spec §3.10.)*
 - **`x`** on the account in use confirms as for any other: the CLI does not refuse it (§17 notes
   the review's error).
 - **`m`** asks `Move 2 work to position (1–4):` and refuses out-of-range input in the dialog
@@ -825,7 +830,8 @@ re-read of the views.
 
 ### 9.6 Handing the terminal over
 
-- **Before a suspended action** that is not `run`, a dialog: `Your login keychain is locked.
+- **Before a suspended action** that is not `run` or `login` (each has its own confirm, §9.5;
+  `login` added by the login spec §3.10), a dialog: `Your login keychain is locked.
   tagteam hands you the terminal to unlock it, then comes back.` `⏎ continue · Esc cancel`
   (UX-10).
 - **On return,** a toast from the exit code: `✓ switch finished`, or `✕ switch failed · its output
@@ -860,6 +866,7 @@ re-read of the views.
 | Accounts | `e` | disable / enable (label follows the row) | from 120 |
 | Accounts | `a` `m` `x` | alias, move, remove (confirm) | from 120 |
 | Accounts | `R` | start Claude Code as it, here (confirm) | — |
+| Accounts | `L` | log the selected account in again, here (confirm) *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.10.)* | — |
 | Tokens | `p` `g` `f` `[` `]` | period, group, filter, range | yes |
 | Tokens | `⏎`, `Esc`/`Backspace` | drill down, back | yes |
 | History | `j` `k` `↑` `↓` | previous or next event | yes |
@@ -916,7 +923,7 @@ the TUI's cards (UX-9):
 
 | Status | Remedy |
 |---|---|
-| needs a new login (quarantined), login expired, no stored login | `Log in to <display name> as <email>, then press A here.` |
+| needs a new login (quarantined), login expired, no stored login | `Select it, then press L to log in to <display name> as <email>.` *(Amended by the [login spec](2026-11-28-tagteam-login-design.md) §3.10.)* |
 | can't read the Keychain | `Unlock it (security unlock-keychain), then press r.` |
 | rate-limited, or any other usage failure with a retry | `tagteam tries again in 4m.`; the problem sentence before it names the failure in its `FailureKind`'s words (R4 §8.6) |
 | paused for the budget | `tagteam checks again in 12m, when the hourly budget allows.` |

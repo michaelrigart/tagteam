@@ -89,7 +89,7 @@ pub fn handle_action_key(state: &mut State, key: KeyEvent, now_ms: i64) -> Optio
         }
         'r' => Some(refresh(state, now_ms)),
         'P' => Some(pause(state, now_ms)),
-        's' | 'b' | 'n' | 'e' | 'a' | 'm' | 'x' | 'R' if state.screen == Screen::Accounts => {
+        's' | 'b' | 'n' | 'e' | 'a' | 'm' | 'x' | 'R' | 'L' if state.screen == Screen::Accounts => {
             Some(account_key(state, c, now_ms))
         }
         _ => None,
@@ -276,6 +276,18 @@ fn account_key(state: &mut State, c: char, now_ms: i64) -> Vec<Cmd> {
             });
             vec![]
         }
+        'L' => {
+            let display = state.names_of(&provider).display_name;
+            let short = state.short_name(&account);
+            state.overlay = Some(Overlay::Proceed {
+                question: format!("Log in to {display} as {short} in this terminal?"),
+                detail: "tagteam steps aside while the browser login runs, then comes back."
+                    .to_owned(),
+                go: "starts",
+                then: ProceedThen::Start(Action::Login(account)),
+            });
+            vec![]
+        }
         _ => vec![],
     }
 }
@@ -329,9 +341,7 @@ pub fn on_done(state: &mut State, action: Action, outcome: ActionOutcome, now_ms
     let (exit, out, err) = match outcome {
         // The keychain is locked: ask before the terminal is handed over (§9.6, T2-19). The
         // flag `on_terminal` is set when `⏎` hands it over.
-        ActionOutcome::NeedsTerminal
-            if state.quitting.is_none() && !matches!(action, Action::Run(_)) =>
-        {
+        ActionOutcome::NeedsTerminal if state.quitting.is_none() && !action.needs_terminal() => {
             state.running = Some(action.clone());
             state.dirty = true;
             state.overlay = Some(Overlay::Proceed {
@@ -342,9 +352,10 @@ pub fn on_done(state: &mut State, action: Action, outcome: ActionOutcome, now_ms
             });
             return vec![];
         }
-        // A shutdown, or `run`, which is already suspended and so never asks again.
+        // A shutdown, or `run` or `login`, which are already suspended and so never ask again.
         ActionOutcome::NeedsTerminal => {
             state.running = None;
+            state.on_terminal = false;
             return vec![];
         }
         ActionOutcome::Done { exit, out, err } => (exit, out, err),
@@ -580,6 +591,34 @@ mod tests {
     }
 
     #[test]
+    fn l_asks_and_enter_hands_the_terminal_to_the_login() {
+        let mut state = loaded(2);
+        assert!(update(&mut state, ch('L'), NOW_MS).is_empty());
+        assert!(state.running.is_none(), "nothing starts before the answer");
+        let Some(Overlay::Proceed {
+            question,
+            detail,
+            go,
+            then: ProceedThen::Start(action),
+        }) = &state.overlay
+        else {
+            panic!("{:?}", state.overlay);
+        };
+        assert_eq!(question, "Log in to Claude Code as 1 a1 in this terminal?");
+        assert_eq!(
+            detail,
+            "tagteam steps aside while the browser login runs, then comes back."
+        );
+        assert_eq!((*go, action), ("starts", &Action::Login(sel(1))));
+        assert_eq!(
+            update(&mut state, key(KeyCode::Enter), NOW_MS),
+            [Cmd::Suspend(Action::Login(sel(1)))]
+        );
+        assert_eq!(state.running, Some(Action::Login(sel(1))));
+        assert!(state.on_terminal && state.overlay.is_none());
+    }
+
+    #[test]
     fn the_r_question_names_the_provider_it_starts() {
         let mut state = loaded(1);
         let mut snap = snapshot(many(1));
@@ -763,7 +802,7 @@ mod tests {
     fn a_second_action_while_one_runs_is_busy_and_dropped() {
         let mut state = loaded(2);
         update(&mut state, ch('s'), NOW_MS);
-        for c in ['s', 'b', 'x', 'a', 'm', 'A', 'D', 'R', 'r'] {
+        for c in ['s', 'b', 'x', 'a', 'm', 'A', 'D', 'R', 'L', 'r'] {
             let cmds = update(&mut state, ch(c), NOW_MS);
             assert!(cmds.is_empty(), "{c}: {cmds:?}");
             let toast = state.toast.as_ref().unwrap();
@@ -804,7 +843,7 @@ mod tests {
             assert!(refused(&state), "{screen:?}");
             assert!(state.running.is_none() && state.overlay.is_none());
         }
-        for c in ['s', 'b', 'n', 'e', 'x', 'a', 'm', 'R', 'A'] {
+        for c in ['s', 'b', 'n', 'e', 'x', 'a', 'm', 'R', 'L', 'A'] {
             let mut state = upgraded(loaded(2));
             let cmds = update(&mut state, ch(c), NOW_MS);
             assert!(cmds.is_empty(), "{c}: {cmds:?}");
@@ -841,7 +880,7 @@ mod tests {
     fn with_no_accounts_only_add_doctor_and_help_do_anything() {
         let mut state = fresh(Screen::Accounts);
         state.accounts.apply(snapshot(vec![]));
-        for c in ['s', 'b', 'n', 'e', 'a', 'm', 'x', 'R'] {
+        for c in ['s', 'b', 'n', 'e', 'a', 'm', 'x', 'R', 'L'] {
             let cmds = update(&mut state, ch(c), NOW_MS);
             assert!(cmds.is_empty(), "{c}: {cmds:?}");
             assert!(state.overlay.is_none() && state.toast.is_none() && state.running.is_none());
@@ -1675,6 +1714,30 @@ mod tests {
             assert!(state.overlay.is_none() && state.running.is_none(), "{exit}");
             assert!(!state.on_terminal, "{exit}");
         }
+        for (exit, want) in [
+            (0, (ToastKind::Done, "login finished".to_owned())),
+            (
+                1,
+                (
+                    ToastKind::Failed,
+                    "login failed · its output is above in your terminal's scrollback".to_owned(),
+                ),
+            ),
+        ] {
+            let mut state = loaded(1);
+            update(&mut state, ch('L'), NOW_MS);
+            update(&mut state, key(KeyCode::Enter), NOW_MS);
+            state.screen = Screen::History;
+            let cmds = on_done(
+                &mut state,
+                Action::Login(sel(1)),
+                done(exit, "", ""),
+                NOW_MS,
+            );
+            reread(&cmds, "login");
+            assert_eq!(toast(&state), want, "{exit}");
+            assert!(state.running.is_none() && !state.on_terminal, "{exit}");
+        }
         // A hand-over for another action: `s` finds the keychain locked and asks for the
         // terminal, then runs again suspended.
         for (exit, want) in [
@@ -1711,16 +1774,14 @@ mod tests {
 
     #[test]
     fn a_suspended_run_that_asks_again_is_not_asked_about() {
-        let mut state = loaded(1);
-        update(&mut state, ch('R'), NOW_MS);
-        update(&mut state, key(KeyCode::Enter), NOW_MS);
-        let cmds = on_done(
-            &mut state,
-            Action::Run(sel(1)),
-            ActionOutcome::NeedsTerminal,
-            NOW_MS,
-        );
-        assert!(cmds.is_empty() && state.overlay.is_none() && state.running.is_none());
+        for (key_char, action) in [('R', Action::Run(sel(1))), ('L', Action::Login(sel(1)))] {
+            let mut state = loaded(1);
+            update(&mut state, ch(key_char), NOW_MS);
+            update(&mut state, key(KeyCode::Enter), NOW_MS);
+            let cmds = on_done(&mut state, action, ActionOutcome::NeedsTerminal, NOW_MS);
+            assert!(cmds.is_empty() && state.overlay.is_none() && state.running.is_none());
+            assert!(!state.on_terminal, "the next action's outcome is its own");
+        }
     }
 
     #[test]
@@ -2130,7 +2191,7 @@ mod tests {
     fn help_lists_the_keys_and_closes() {
         let mut state = loaded(1);
         update(&mut state, ch('?'), NOW_MS);
-        let drawn = draw(&state, 80, 24);
+        let drawn = draw(&state, 80, 26);
         assert!(drawn.iter().any(|l| l.contains("Everywhere")), "{drawn:?}");
         assert!(
             drawn
