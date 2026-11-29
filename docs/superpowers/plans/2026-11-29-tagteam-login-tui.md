@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** In progress
+**Status:** Implemented — #74
 
 **Goal:** `L` on the TUI's Accounts screen logs the selected account in again: the TUI steps
 aside, `tagteam login N` runs on the real terminal, and the TUI returns on Enter, as `R` does.
