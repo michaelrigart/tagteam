@@ -380,6 +380,18 @@ mod tests {
     }
 
     #[test]
+    fn accounts_help_lists_the_login_key() {
+        let has_login = |screen| {
+            draw(&open(screen), 80, 70).iter().any(|l| {
+                let row = inner(l);
+                row.starts_with('L') && row.contains("log in again here (confirm)")
+            })
+        };
+        assert!(has_login(Screen::Accounts));
+        assert!(!has_login(Screen::Tokens));
+    }
+
+    #[test]
     fn help_has_two_columns_from_100_columns_and_scrolls_to_its_end() {
         let state = open(Screen::Accounts);
         let buf = draw_buffer(&state, 120, 40, NOW_MS);

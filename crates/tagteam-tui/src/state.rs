@@ -370,6 +370,7 @@ impl State {
             | Action::ClearAlias(a)
             | Action::Remove(a)
             | Action::Run(a)
+            | Action::Login(a)
             | Action::SetAlias { account: a, .. }
             | Action::Move { account: a, .. } => Some(&a.provider),
             Action::SwitchBy { provider, .. }

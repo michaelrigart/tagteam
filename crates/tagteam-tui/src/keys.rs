@@ -500,6 +500,14 @@ pub(crate) const KEYS: &[KeyRow] = &[
         probes: &[shifted('R')],
     },
     KeyRow {
+        screen: Some(Screen::Accounts),
+        keys: "L",
+        does: "log in again here (confirm)",
+        footer: Footer::No,
+        #[cfg(test)]
+        probes: &[shifted('L')],
+    },
+    KeyRow {
         screen: None,
         keys: "A",
         does: "add the current login",
@@ -737,7 +745,7 @@ mod tests {
             (None, Char('P' | 'r' | 'A' | 'D' | 'w'), false) => vec![accounts(2)],
             (
                 Some(Accounts),
-                Char('j' | 'k' | 's' | 'b' | 'n' | 'e' | 'a' | 'm' | 'x' | 'R' | 'v')
+                Char('j' | 'k' | 's' | 'b' | 'n' | 'e' | 'a' | 'm' | 'x' | 'R' | 'L' | 'v')
                 | Down
                 | Up
                 | PageDown
