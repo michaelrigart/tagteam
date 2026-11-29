@@ -37,8 +37,10 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
 - **The empty state.** S§3.9 says the "No accounts yet" sentence changes with the key, but
   S§3.10's key logs in the *selected* account, and with no accounts none is selected. The
   sentence therefore names the command, as the CLI's own "No accounts yet" does, and keeps `A`:
-  ``Run `tagteam login` in a terminal, or press A to add the login <launch> holds now.``
+  ``Run `tagteam login`, or press A to add the login <launch> holds now.``
   A key that logs in a new account from the TUI would be a spec change and is not built.
+- **The remedy says to select the account.** The full list draws a remedy under every account
+  that needs a login, selected or not, and `L` acts on the selected one.
 - **Left as they are:** the one-account hint (`add_hint`) and the unmanaged-login banner. Both
   describe `A`, which stays, and the path they describe works.
 - **An API-key account** gets no special case: `L` runs `tagteam login N`, which refuses it in
@@ -114,9 +116,10 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
     and `then` is `ProceedThen::Start(Action::Login(sel(1)))`; `⏎` then returns
     `[Cmd::Suspend(Action::Login(sel(1)))]`, with `state.running == Some(Action::Login(sel(1)))`
     and `state.on_terminal`.
-  - Add `'L'` to the key lists of the existing tests at `actions.rs:766` (no account selected:
-    nothing) and `actions.rs:807` (store newer than the build: refused), and to whichever test
-    pins the busy toast for the account keys.
+  - Add `'L'` to the key lists of the existing loops at `actions.rs:766` (another action runs:
+    the busy toast, nothing started) and `actions.rs:807` (store newer than the build: refused).
+  - Extend `with_no_accounts_only_add_doctor_and_help_do_anything` (`actions.rs:844`) with `L`:
+    no command, no overlay.
   - Extend `a_suspended_run_that_asks_again_is_not_asked_about` with `Action::Login(sel(1))`:
     `ActionOutcome::NeedsTerminal` opens no dialog and leaves nothing running.
   - Extend `a_suspended_action_s_outcome_toasts_from_its_exit_code` with `Login`: exit 0 is a
@@ -126,6 +129,10 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
   In `update.rs`, extend the test of the post-overlay guard (T2-18) with `L`, if one lists the
   keys. `keys.rs`'s `every_key_the_table_lists_is_handled` covers the new row once `states` has
   its arm.
+
+  In `overlay/help.rs`, a test that does not iterate `KEYS`:
+  `accounts_help_lists_the_login_key`: the help drawn on Accounts at 80 columns has a line that
+  holds `L` followed by `log in again here (confirm)`, and the help drawn on Tokens has none.
 
 - [ ] **Step 2: Run them and see them fail**
 
@@ -166,8 +173,14 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
 
 - [ ] **Step 1: Write the failing tests**
 
-  `tests/tui_host.rs`, by extending the `Run` tests over both actions (a loop over
-  `[(Action::Run(a), "run"), (Action::Login(a), "login")]`):
+  `tests/tui_host.rs`, by extending the `Run` tests over both actions (a loop over the two
+  constructors with `"run"` and `"login"`). Each iteration builds its own `Home`, stub, host,
+  signal token and sender: the `Run` case leaves its SIGTERM recorded and its `ready` line in
+  the stub's file. **These `Login` cases are never run before Step 3's change**, and get no
+  revert run either: without it the login runs inside the test process, where it looks for the
+  agent on the test runner's own `PATH` and then waits on the terminal. Their proof is what
+  they assert, arguments only a child process can record; the red run and the revert check of
+  this task are the pty tests', whose home has the fake `claude` first on `PATH`.
   - `run_starts_tagteam_run_on_the_account_and_a_sigterm_is_forwarded_and_kept`: for `Login`
     the stand-in records `["--provider", "claude-code", "--expect-account", <id>, "login", "1"]`,
     the exit is 143, the stand-in caught `["15"]` once, and `signal.requested()` is
@@ -189,8 +202,9 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
   - `under_l_a_sigterm_to_the_tui_ends_the_login_and_both_exit`: the login held; once its call
     is `ready`, SIGTERM to the TUI. Exit 143, terminal restored, the output never contains the
     return prompt, the login call caught `[15]`, no `login` event, `<data_dir>/login/` empty.
-  - `under_l_ctrl_c_cancels_the_login_and_the_tui_carries_on`: the login held; `\x03`; the
-    return prompt; no `login` event; `<data_dir>/login/` empty; `⏎` brings the table back with
+  - `under_l_ctrl_c_cancels_the_login_and_the_tui_carries_on`: the login held; once its call
+    is `ready`, `\x03`; the return prompt; the login call's `(signals, exit)` is
+    `([2], Some(130))`, the terminal's Ctrl-C, once; no `login` event; `<data_dir>/login/` empty; `⏎` brings the table back with
     `login failed · its output is above in your terminal's scrollback`; `q` exits 0.
   - `login_on_an_account_moved_elsewhere_is_refused_and_starts_no_login`: as
     `run_on_an_account_moved_elsewhere_is_refused_and_launches_nothing`, with `kL`: the
@@ -199,9 +213,10 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
 
 - [ ] **Step 2: Run them and see them fail**
 
-  `mise exec -- cargo test -p tagteam --features test-support --test tui_host`: the `Login`
-  cases fail (the action runs in-process: the stand-in records nothing). The pty tests need an
-  unsandboxed run; say so in the hand-back if the sandbox refused `openpty`, with the output.
+  Only the pty tests, outside the sandbox (`--test tui_pty under_l`):
+  `under_l_a_sigterm_to_the_tui_ends_the_login_and_both_exit` fails, because the in-process
+  login forgets the SIGTERM and the TUI waits for Enter. If the sandbox refuses `openpty`, say
+  so in the hand-back with the output; the controller runs them.
 
 - [ ] **Step 3: Implement**
 
@@ -242,11 +257,15 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
 - [ ] **Step 1: Change the tests to the new sentences**
 
   - The remedy for `NeedsLogin`, `LoginExpired` and `NoLogin`:
-    `Press L here to log in to <display name> as <email>.`
-    (`Press L here to log in to Claude Code as alex@example.com.`)
+    `Select it, then press L to log in to <display name> as <email>.`
+    (`Select it, then press L to log in to Claude Code as alex@example.com.`)
   - The empty state:
-    ``Run `tagteam login` in a terminal, or press A to add the login <launch> holds now.``
-    (`claude` and `fakeagent` in the two tests.)
+    ``Run `tagteam login`, or press A to add the login <launch> holds now.``
+    (`claude` and `fakeagent` in the two tests; 69 columns with `fakeagent`. If a test's block
+    still wraps it, the test joins the wrapped rows; the sentence is not cut further.)
+  - One new case in `screens/accounts.rs`, in the full list with two accounts, the second
+    selected and the first needing a new login: the first's block shows the remedy above, which
+    names selecting it.
 
 - [ ] **Step 2: Run them and see them fail**
 
@@ -279,6 +298,7 @@ to Michael (design-records); heading past it is reported to him as soon as it sh
    non-test code stops the run.
 4. The whole-branch review (`sp-architect`), its fix wave, then Codex's pre-merge review against
    `origin/main...feat/tagteam-login-tui`.
-5. Draft PR into `main` with the merge state; then the Status-only commit citing it, on the
-   login spec's Status line and this plan's, with its own Codex round.
-   `Implemented` only if #73 has merged by then; otherwise `In progress`, said in the PR.
+5. Draft PR into `main` with the merge state; then the Status-only commit citing it, with its
+   own Codex round. This plan becomes `Implemented` with the PR's number. The login spec's line
+   gains the PR, and reads `Implemented` only if #73 has merged by then; otherwise it stays
+   `In progress`, said in the PR.
