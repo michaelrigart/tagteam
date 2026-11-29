@@ -437,16 +437,10 @@ fn conclude(report: &mut Report, token: &Cancel, scratch: Option<&Path>, store_l
             done.join(", ")
         ),
     };
-    let opened_store = !store_less
-        && report
-            .teardown
-            .as_deref()
-            .and_then(<[_]>::last)
-            .is_none_or(|last| *last != TEARDOWN_NO_STORE);
-    let locked = if opened_store {
-        ", and the vault is locked again"
-    } else {
+    let locked = if store_less {
         ""
+    } else {
+        ", and the vault is locked again"
     };
     report.harness_error = Some(format!("{signal}: {torn}{locked}{kept}{also}"));
 }
@@ -1477,13 +1471,15 @@ mod tests {
         };
         let done = concluded(
             Some(vec!["scratch directory deleted", TEARDOWN_NO_STORE]),
-            false,
+            true,
         );
         assert!(done.contains("teardown had finished"), "{done}");
         assert!(!done.contains("vault"), "{done}");
         let early = concluded(None, true);
         assert!(early.contains("nothing was torn down"), "{early}");
         assert!(!early.contains("vault"), "{early}");
+        let finished = concluded(Some(vec!["daemons stopped", TEARDOWN_LAST]), false);
+        assert!(finished.contains("the vault is locked again"), "{finished}");
         let full = concluded(None, false);
         assert!(full.contains("the vault is locked again"), "{full}");
     }

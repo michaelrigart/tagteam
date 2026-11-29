@@ -282,7 +282,8 @@ mod tests {
     /// `tagteam login` waits for `bin/go` (5 s at most) when `bin/wait` exists, says so in
     /// `bin/ready`, and exits `login_exit`; on 0 it makes the store's database and the account's
     /// row (`bin/row-oauth`), and its vault file when `vault`. `add-token` and `remove` make and
-    /// delete the setup token's row (`bin/row-setup`), and `list --json` names the rows that
+    /// delete the setup token's row (`bin/row-setup`), `add-token` also makes its vault file when
+    /// `vault` unless `bin/no-setup-vault` exists, and `list --json` names the rows that
     /// exist. A row and a vault file are separate files (the Linux file vault: these tests run
     /// with `macos` false). `claude setup-token` leaves a directory it cannot delete when
     /// `bin/stuck` exists, and exits 1 when `bin/no-token` exists.
@@ -327,7 +328,10 @@ login)
         mkdir -p "$XDG_DATA_HOME/tagteam" && : > "$XDG_DATA_HOME/tagteam/tagteam.db" && : > @row_oauth@ && @store1@
     fi
     exit @login_exit@ ;;
-add-token) : > @row_setup@; @store2@; exit 0 ;;
+add-token)
+    : > @row_setup@
+    if [ ! -e @no_setup_vault@ ]; then @store2@; fi
+    exit 0 ;;
 remove) rm -f @row_setup@; exit 0 ;;
 list)
     rows=''
@@ -347,6 +351,7 @@ exit 0
             .replace("@login_exit@", &login_exit.to_string())
             .replace("@row_oauth@", &at("row-oauth"))
             .replace("@row_setup@", &at("row-setup"))
+            .replace("@no_setup_vault@", &at("no-setup-vault"))
             .replace("@store1@", &store("1"))
             .replace("@store2@", &store("2")),
         );
@@ -543,7 +548,27 @@ exit 0
         let message = done.clone().unwrap_err().0;
         assert!(
             message.contains("compat's vault does not hold compat-oauth")
+                && !message.contains("compat-setup-token")
                 && message.contains("default keychain"),
+            "{message}"
+        );
+        assert!(!scratch.exists());
+        assert_eq!(finish(done, &token), EXIT_HARNESS);
+        fs::remove_dir_all(&bin).unwrap();
+    }
+
+    #[test]
+    fn a_setup_token_the_vault_does_not_hold_fails_though_the_login_is_kept() {
+        let _serial = crate::compat::sys::serial();
+        let bin = temp("bin");
+        fs::write(bin.join("no-setup-vault"), "").unwrap();
+        let token = Cancel::new();
+        let (done, scratch) = login_with(&bin, 0, true, &token);
+        assert!(bin.join("row-oauth").exists() && bin.join("row-setup").exists());
+        let message = done.clone().unwrap_err().0;
+        assert!(
+            message.contains("compat's vault does not hold compat-setup-token")
+                && !message.contains("compat-oauth"),
             "{message}"
         );
         assert!(!scratch.exists());
