@@ -498,11 +498,7 @@ impl Engine {
         hint: Option<&OracleHint>,
     ) -> Result<Reconciled, EngineError> {
         let fp = |b: &[u8]| p.fingerprint(b);
-        let relogin = || EngineError::NeedsRelogin {
-            position: row.position,
-            label: row.label.clone(),
-            launch: p.launch_command(),
-        };
+        let relogin = || self.needs_relogin(p, row);
         let live_fp = fp(live).ok_or_else(relogin)?;
         let vault = match self.vault.read(&row.id) {
             Read::Present(v) => Some(v),

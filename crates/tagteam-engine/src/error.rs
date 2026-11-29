@@ -88,12 +88,12 @@ pub enum EngineError {
     /// quarantined), or spent by a refresh whose successor could be stored nowhere (§7.3
     /// step 6, `Unpersisted`). Only a new login brings it back.
     #[error(
-        "{label} (position {position}) needs a new login: its stored refresh token can no longer be used; log in with `{launch}`, then run `tagteam add`"
+        "{label} (position {position}) needs a new login: its stored refresh token can no longer be used; {remedy}"
     )]
     NeedsRelogin {
         position: u32,
         label: String,
-        launch: &'static str,
+        remedy: String,
     },
     #[error("{0}")]
     InvalidInput(String),
@@ -183,9 +183,13 @@ pub enum EngineError {
     /// last agreed, so the vault's generation may be consumed. An explicit replacement resolves
     /// it.
     #[error(
-        "position {position} ({label})'s session profile and the vault both moved since they last agreed; log in again with `tagteam add` to resolve it"
+        "position {position} ({label})'s session profile and the vault both moved since they last agreed; {remedy}"
     )]
-    ProfileConflict { position: u32, label: String },
+    ProfileConflict {
+        position: u32,
+        label: String,
+        remedy: String,
+    },
     /// §12.2: the profile holds a must-share entry as a real copy, or as a link that resolves
     /// elsewhere, where tagteam's link to the shared one belongs. Splitting memory or history
     /// silently is never an option, so the launch refuses until the user merges the two, or,
@@ -954,7 +958,7 @@ mod tests {
                 EngineError::NeedsRelogin {
                     position: 1,
                     label: "a@b.co".into(),
-                    launch: "claude",
+                    remedy: "run `tagteam login 1`".into(),
                 },
                 "relogin-required",
             ),
@@ -1057,6 +1061,7 @@ mod tests {
                 EngineError::ProfileConflict {
                     position: 1,
                     label: "a".into(),
+                    remedy: "run `tagteam login 1` to resolve it".into(),
                 },
                 "profile-conflict",
             ),

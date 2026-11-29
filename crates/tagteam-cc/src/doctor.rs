@@ -610,7 +610,7 @@ fn auth(
     if !status.logged_in || status.auth_method == "none" {
         out.push(
             Check::info("cc.auth", "`claude` started here is not logged in")
-                .fix("log in with `claude`, or `tagteam switch` to a stored account"),
+                .fix("log an account in with `tagteam login`, then make it live with the `tagteam switch N` it names; or `tagteam switch` to an account already stored"),
         );
         return;
     }

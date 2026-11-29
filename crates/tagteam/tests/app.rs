@@ -351,11 +351,11 @@ fn an_empty_list_says_how_to_start() {
     let h = H::new();
     assert_eq!(
         h.ok(&["list"]),
-        "No accounts yet. Log in with `claude`, then run `tagteam add`.\n"
+        "No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `claude` holds now.\n"
     );
     assert_eq!(
         h.ok(&[]),
-        "No accounts yet. Log in with `claude`, then run `tagteam add`.\n"
+        "No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `claude` holds now.\n"
     );
     // Review Focus 4: a command that changes nothing creates nothing (§5).
     assert!(!h.env.data_dir().exists());

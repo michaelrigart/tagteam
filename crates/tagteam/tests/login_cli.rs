@@ -390,6 +390,35 @@ fn login_n_replaces_the_login_in_place_and_leaves_the_live_store_alone() {
 }
 
 #[test]
+fn the_printed_login_remedy_renews_that_account() {
+    let h = Home::new();
+    FileKeychain::new(h.root().join("keychain"))
+        .delete(SERVICE, &h.a)
+        .unwrap();
+    let out = cmd(h.root()).args(["switch", "1"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let text = stderr(&out);
+    let remedy = text
+        .trim_end()
+        .strip_suffix('`')
+        .and_then(|t| t.rsplit_once('`'))
+        .map(|(_, command)| command)
+        .unwrap_or_else(|| panic!("no command named: {text}"));
+    let words: Vec<&str> = remedy.split(' ').collect();
+    assert_eq!(words, ["tagteam", "login", "1"], "{text}");
+    let before = h.list()["accounts"].as_array().unwrap().len();
+
+    let out = h.run("a@x.co", &words[1..], &[("FAKE_CLAUDE_LOGIN_RT", "rt-a2")]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    let list = h.list();
+    assert_eq!(list["accounts"].as_array().unwrap().len(), before);
+    assert_eq!(list["accounts"][0]["id"], json!(h.a));
+    assert_eq!(list["accounts"][0]["position"], json!(1));
+    assert_eq!(h.vault_rt(&h.a), "rt-a2");
+}
+
+#[test]
 fn the_child_runs_auth_login_for_the_stored_email_in_a_login_home() {
     let h = Home::new();
     let cc = ClaudeCode::new(Arc::new(FakeKeychain::new()), Platform::MacOs);

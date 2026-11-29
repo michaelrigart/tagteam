@@ -1583,7 +1583,7 @@ fn a_conflict_at_exit_is_one_notice_ending_with_its_remedy_and_the_merge_back_an
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(
         notices[0].starts_with("exit handling for position 1 did not finish")
-            && notices[0].ends_with("log in again with `tagteam add` to resolve it"),
+            && notices[0].ends_with("run `tagteam login 1` to resolve it"),
         "{}",
         notices[0]
     );
@@ -1628,7 +1628,7 @@ fn a_merge_back_that_fails_after_the_capture_failed_is_logged_by_its_kind() {
 
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(
-        notices[0].ends_with("log in again with `tagteam add` to resolve it"),
+        notices[0].ends_with("run `tagteam login 1` to resolve it"),
         "{}",
         notices[0]
     );
@@ -1972,13 +1972,13 @@ mod hooked {
             ),
             (
                 "unpersisted",
-                "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; log in with `claude`, then run `tagteam add`",
+                "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; run `tagteam login 1`",
             ),
             // Built in the loop: it names the planted file.
             ("rescue unreadable", ""),
             (
                 "conflict",
-                "position 1 (a@x.co)'s session profile and the vault both moved since they last agreed; log in again with `tagteam add` to resolve it",
+                "position 1 (a@x.co)'s session profile and the vault both moved since they last agreed; run `tagteam login 1` to resolve it",
             ),
         ];
         for (case, refusal) in cases {

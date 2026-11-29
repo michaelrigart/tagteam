@@ -20,7 +20,7 @@ use tagteam_engine::transfer::ImportRecord;
 use tagteam_engine::vault::SERVICE;
 use tagteam_engine::views::StatuslineView;
 use tagteam_provider::http::{HttpError, Method};
-use tagteam_provider::{Clock, TransientKind};
+use tagteam_provider::{Clock, Provider, TransientKind};
 
 /// One test at a time: each captures through a subscriber of its own, and `tracing` caches
 /// whether a call site is enabled across every subscriber alive in the process, so a test
@@ -1324,4 +1324,34 @@ fn a_marker_whose_outer_home_cannot_be_applied_is_logged_by_a_fixed_phrase() {
     assert_eq!(field(line[0], "account"), None, "{}", line[0]);
     assert!(!line[0].contains("outer record"), "{}", line[0]);
     none_named(&logs);
+}
+
+#[test]
+fn a_provenance_conflict_s_warning_names_tagteam_login() {
+    let _serial = one_at_a_time();
+    let fx = Fx::new();
+    let a = fx.add("a@x.co", "rt-a");
+    fx.add("b@x.co", "rt-b");
+    let dir = fx.make_profile(&a);
+    let row = fx.engine.store().unwrap().account(&a).unwrap().unwrap();
+    let seed = fx
+        .cc
+        .fingerprint(&common::credential("a@x.co", "rt-seed"))
+        .unwrap();
+    fx.write_seed(&dir, row.login_epoch, seed.as_str());
+    fx.set_profile_credential(&dir, &common::credential("a@x.co", "rt-profile"));
+    let (err, logs) = capture_logs(|| fx.switch_to(&a, false).unwrap_err());
+    assert_eq!(err.kind(), "profile-conflict", "{err}");
+    let line = at(
+        &logs,
+        "WARN",
+        "the session profile and the vault both moved since they last agreed",
+    );
+    assert_eq!(line.len(), 1, "{logs:#?}");
+    assert!(
+        line[0].contains("until `tagteam login 1` replaces the login"),
+        "{}",
+        line[0]
+    );
+    no_email(&logs);
 }

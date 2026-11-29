@@ -222,11 +222,18 @@ impl Run<'_> {
         }
         let mut stale_unread = None;
         for row in &rows {
-            let add = command(
-                self.engine,
-                &id,
-                &format!("add --position {}", row.position),
-            );
+            let relogin = |p: &dyn Provider| match self.engine.relogin_command(p, row) {
+                Some(login) => format!("`{login}` logs it in again"),
+                None => format!(
+                    "log in as that account with `{}`, then `{}`",
+                    p.launch_command(),
+                    command(
+                        self.engine,
+                        &id,
+                        &format!("add --position {}", row.position)
+                    )
+                ),
+            };
             if let Some(reason) = &row.quarantine_reason {
                 found.push(
                     Check::warn(
@@ -237,10 +244,7 @@ impl Run<'_> {
                             quarantine_words(reason)
                         ),
                     )
-                    .fix(format!(
-                        "log in as that account with `{}`, then `{add}`",
-                        p.launch_command()
-                    )),
+                    .fix(relogin(p)),
                 );
             }
             if let Some(at) = row.login_expires_at {
@@ -256,10 +260,7 @@ impl Run<'_> {
                             Id::ACCOUNTS_LOGIN_EXPIRY,
                             format!("account {}'s login {when}", row.position),
                         )
-                        .fix(format!(
-                            "log in as that account with `{}`, then `{add}`",
-                            p.launch_command()
-                        )),
+                        .fix(relogin(p)),
                     );
                 }
             }

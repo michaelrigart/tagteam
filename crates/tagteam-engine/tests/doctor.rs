@@ -511,10 +511,7 @@ fn a_quarantined_account_warns_with_its_reason_and_the_relogin_fix() {
     let c = one(&r, "accounts.quarantined");
     assert_eq!(c.status, CheckStatus::Warn);
     assert!(c.message.contains("invalid_grant"), "{}", c.message);
-    assert_eq!(
-        fix(c),
-        "log in as that account with `claude`, then `tagteam add --position 1`"
-    );
+    assert_eq!(fix(c), "`tagteam login 1` logs it in again");
     assert!(
         !c.message.contains("a@x.co"),
         "doctor names no email (§4.4)"
@@ -532,6 +529,7 @@ fn a_login_within_seven_days_of_its_expiry_warns() {
     let c = one(&doctor(&fx), "accounts.login-expiry").clone();
     assert_eq!(c.status, CheckStatus::Warn);
     assert!(c.message.contains("expires in 2d00h"), "{}", c.message);
+    assert_eq!(fix(&c), "`tagteam login 1` logs it in again");
     store
         .set_login_expires_at(&id, Some(now_s(&fx) * 1000 + 30 * 86_400_000))
         .unwrap();
@@ -1818,7 +1816,7 @@ fn a_provenance_conflict_fails_naming_the_account_and_the_explicit_replacement()
     assert_eq!(c.status, CheckStatus::Fail);
     assert_eq!(
         fix(c),
-        "log in as account 1 with `claude`, then `tagteam add --position 1`: an explicit replacement settles it"
+        "`tagteam login 1`: an explicit replacement settles it"
     );
     assert!(!r.ok());
     assert_eq!(
@@ -1991,7 +1989,7 @@ fn an_account_s_profile_without_a_marker_warns_and_its_splits_are_still_judged()
     );
     assert!(
         fix(c).starts_with("move any real `projects/`")
-            && fix(c).ends_with("log in again and run `tagteam add --position 1`"),
+            && fix(c).ends_with("if account 1's login then stops working, run `tagteam login 1`"),
         "never deletion first: {c:?}"
     );
     let split = one(&r, "sessions.split");

@@ -52,9 +52,15 @@ impl Run<'_> {
                         ),
                     )
                     .fix(format!(
-                        "{}; if account {n}'s login then stops working, log in again and run `{}`",
+                        "{}; if account {n}'s login then stops working, {}",
                         Self::move_then_delete(&dir),
-                        command(self.engine, &id, &format!("add --position {n}"))
+                        match self.engine.relogin_command(p, row) {
+                            Some(login) => format!("run `{login}`"),
+                            None => format!(
+                                "log in again and run `{}`",
+                                command(self.engine, &id, &format!("add --position {n}"))
+                            ),
+                        }
                     )),
                 );
                 self.profile(p, row, &dir, None, &mut found);

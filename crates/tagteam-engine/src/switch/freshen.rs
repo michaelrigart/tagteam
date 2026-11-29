@@ -14,9 +14,7 @@ use crate::rescue::RescueFile;
 use crate::store::{AccountRow, Store};
 
 use super::plan::{Ask, Plan, Planned};
-use super::support::{
-    cannot_refresh, needs_relogin, profile_conflict, session_owned, works_until_expiry,
-};
+use super::support::{cannot_refresh, session_owned, works_until_expiry};
 use super::{SwitchRequest, SwitchTarget};
 
 /// §7.2: a target whose access token expires within this many milliseconds is refreshed
@@ -190,7 +188,7 @@ impl Engine {
             return match (due, chosen) {
                 (false, _) => Ok(Freshened::Go(vec![works_until_expiry(target)])),
                 (true, true) => Ok(Freshened::Replan),
-                (true, false) => Err(needs_relogin(p, target)),
+                (true, false) => Err(self.needs_relogin(p, target)),
             };
         }
         if !due {
@@ -273,7 +271,7 @@ impl Engine {
             }
             (GateOutcome::Conflict, Auto) => GateVerdict::Skip,
             (GateOutcome::Conflict, Manual { .. } | Launch) => {
-                GateVerdict::Refuse(profile_conflict(row))
+                GateVerdict::Refuse(self.profile_conflict(p, row))
             }
             (GateOutcome::Dead(_), Auto) => GateVerdict::Quarantined,
             // The gate has quarantined the account. It answers a quarantine before it asks who
@@ -282,14 +280,14 @@ impl Engine {
             (GateOutcome::Dead(_), Launch) => GateVerdict::Proceed,
             (GateOutcome::Dead(_), Manual { chosen: true }) => GateVerdict::Replan,
             (GateOutcome::Dead(_), Manual { chosen: false }) => {
-                GateVerdict::Refuse(needs_relogin(p, row))
+                GateVerdict::Refuse(self.needs_relogin(p, row))
             }
             // The successor is lost and the vault's generation is spent (§7.3 step 6): no
             // retry helps, and activating would hand CC a used refresh token. The gate's
             // `successor_lost` quarantine is best effort, so a launch carries the refusal itself.
             (GateOutcome::Unpersisted, Auto) => GateVerdict::Quarantined,
             (GateOutcome::Unpersisted, Manual { .. } | Launch) => {
-                GateVerdict::Refuse(needs_relogin(p, row))
+                GateVerdict::Refuse(self.needs_relogin(p, row))
             }
             // The vault's generation is spent and its successor waits in `rescue/`: activating
             // it would hand the agent a used refresh token. For an automatic switch, a later tick
