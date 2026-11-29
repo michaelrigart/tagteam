@@ -41,20 +41,43 @@ pub fn login_root(env: &Env) -> PathBuf {
     env.data_dir().join("login")
 }
 
-/// `login/` checked without following it: `None` when absent, the path when it is a real
-/// directory; a link or anything else is `EngineError::Io` naming it, and nothing in it is read.
-pub(crate) fn real_login_root(env: &Env) -> Result<Option<PathBuf>, EngineError> {
+/// What `login/` is, read without following it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LoginRoot {
+    Absent,
+    Real(PathBuf),
+    /// A link or anything else that is no directory: what it is, as a sentence.
+    NotADirectory(String),
+}
+
+/// `login/` checked without following it: an `Err` only when it could not be looked at, so what
+/// it is is not known; a link or a file is `NotADirectory`, and nothing in it is read.
+pub(crate) fn login_root_state(env: &Env) -> Result<LoginRoot, EngineError> {
     let root = login_root(env);
-    match fs::symlink_metadata(&root) {
-        Ok(meta) if meta.is_dir() => Ok(Some(root)),
-        Ok(meta) => Err(io::Error::other(format!(
+    classify_root(root.clone(), fs::symlink_metadata(&root)).map_err(|e| at(&root, e).into())
+}
+
+fn classify_root(root: PathBuf, lstat: io::Result<fs::Metadata>) -> io::Result<LoginRoot> {
+    match lstat {
+        Ok(meta) if meta.is_dir() => Ok(LoginRoot::Real(root)),
+        Ok(meta) => Ok(LoginRoot::NotADirectory(format!(
             "{} is {}, not a directory",
             root.display(),
             what(&meta)
-        ))
-        .into()),
-        Err(e) if absent(&e) => Ok(None),
-        Err(e) => Err(at(&root, e).into()),
+        ))),
+        Err(e) if absent(&e) => Ok(LoginRoot::Absent),
+        Err(e) => Err(e),
+    }
+}
+
+/// `login/` checked without following it: `None` when absent, the path when it is a real
+/// directory; a link or anything else, or one that could not be looked at, is
+/// `EngineError::Io` naming it, and nothing in it is read.
+pub(crate) fn real_login_root(env: &Env) -> Result<Option<PathBuf>, EngineError> {
+    match login_root_state(env)? {
+        LoginRoot::Absent => Ok(None),
+        LoginRoot::Real(root) => Ok(Some(root)),
+        LoginRoot::NotADirectory(why) => Err(io::Error::other(why).into()),
     }
 }
 
@@ -1022,5 +1045,37 @@ impl Engine {
             self.env.cancel.restore(signal);
         }
         cleaned.map_err(|unclean| unclean.failed(end))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn login_root_is_told_apart_from_what_could_not_be_looked_at() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("dir");
+        let file = tmp.path().join("file");
+        let link = tmp.path().join("link");
+        fs::create_dir(&dir).unwrap();
+        fs::write(&file, b"").unwrap();
+        symlink(&dir, &link).unwrap();
+        let state = |path: &Path| classify_root(path.to_path_buf(), fs::symlink_metadata(path));
+
+        assert_eq!(state(&dir).unwrap(), LoginRoot::Real(dir.clone()));
+        assert_eq!(state(&tmp.path().join("none")).unwrap(), LoginRoot::Absent);
+        for path in [&file, &link] {
+            assert!(matches!(
+                state(path).unwrap(),
+                LoginRoot::NotADirectory(why) if why.contains("not a directory")
+            ));
+        }
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::TimedOut] {
+            let err = classify_root(dir.clone(), Err(io::Error::from(kind))).unwrap_err();
+            assert_eq!(err.kind(), kind);
+        }
     }
 }

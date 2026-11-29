@@ -27,7 +27,8 @@ use crate::hooks;
 use crate::lifecycle::{PendingLaunches, UnlistedRescues};
 use crate::live_guard::{LiveGuardError, live_files, refuse_inside};
 use crate::login::dir::{
-    EntryState, Leftover, inspect_entry, login_entries, login_root, real_login_root,
+    EntryState, Leftover, LoginRoot, inspect_entry, login_entries, login_root, login_root_state,
+    real_login_root,
 };
 use crate::rescue::RescueUnlisted;
 use crate::session::{SessionState, session_owned_error};
@@ -111,7 +112,7 @@ struct Spared {
 enum LoginDirs {
     /// There is none, or the purge leaves it alone (`--provider`).
     Absent,
-    /// `login/` is no real directory: what it is, and why nothing in it was read.
+    /// `login/` is a link or a file: what it is, and why nothing in it was read.
     Unusable { what: String, message: String },
     /// `login/` itself and every entry of it.
     Listed {
@@ -423,13 +424,13 @@ impl Engine {
     /// `login/` or an entry that cannot be read, since a purge deletes nothing until it knows no
     /// login runs.
     fn login_dirs(&self) -> Result<LoginDirs, EngineError> {
-        let root = match real_login_root(&self.env) {
-            Ok(Some(root)) => root,
-            Ok(None) => return Ok(LoginDirs::Absent),
-            Err(e) => {
+        let root = match login_root_state(&self.env)? {
+            LoginRoot::Real(root) => root,
+            LoginRoot::Absent => return Ok(LoginDirs::Absent),
+            LoginRoot::NotADirectory(why) => {
                 return Ok(LoginDirs::Unusable {
                     what: login_root(&self.env).display().to_string(),
-                    message: format!("{e}, so no directory `tagteam login` left was cleaned up"),
+                    message: format!("{why}, so no directory `tagteam login` left was cleaned up"),
                 });
             }
         };
