@@ -15,8 +15,8 @@ with the one before, so any release may contain breaking changes. Each section s
   login and never switches: `tagteam switch` activates. With an account it replaces that
   account's login, which must be for that account, and clears its quarantine; without one it
   stores whichever account the browser logs in as. The directory and its credential are removed
-  on every path, and a later `login` sweeps the leftovers of a killed one. `--json` prints
-  `add`'s object.
+  when the login ends; what a failed cleanup or a killed `login` leaves is retried by the next
+  `login` or `purge`, and `doctor` reports it. `--json` prints `add`'s object.
 - `[provider.<id>.login]` in `config.toml`: `browser`, and a `browsers` table keyed by an
   account's alias or email, hold the command `login` opens the URL with, one per browser
   profile. They are read forgivingly and are not registry keys.

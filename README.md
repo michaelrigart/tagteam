@@ -105,8 +105,11 @@ directory and stores the result without touching the login Claude Code holds:
 ```sh
 tagteam login                    # log in as your first account in the browser
 tagteam switch 1                 # make it Claude Code's login
-tagteam login --alias work       # log in as your second account
+tagteam login --email you@work.example --alias work   # your second account
 ```
+
+The browser logs in as whoever claude.ai has signed in, so give each account its own browser
+profile first (see [Logging in](#logging-in)); `--email` refuses any other account.
 
 If Claude Code already holds a login you want to keep, `tagteam add` stores it instead.
 
@@ -183,7 +186,9 @@ tagteam login --email me@example.com --alias work
 Code's own browser login in a throwaway config directory under tagteam's data directory, so the
 live login, and any Claude Code running on it, never sees a half-finished one. The login must be
 for account N: a login for another account is refused and nothing is stored. The throwaway
-directory and its credential are removed whatever happens. `login` only stores; `tagteam switch`
+directory and its credential are removed when the login ends. What a failed cleanup or a killed
+tagteam leaves is retried by the next `tagteam login` or `tagteam purge`, and `tagteam doctor`
+reports it. `login` only stores; `tagteam switch`
 activates, and `login` tells you when the live login is the one just replaced
 (`tagteam switch N --force`). Claude Code prints the login URL on the terminal, and you can paste
 its code there if the browser cannot reach it.
