@@ -7,12 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{FakeFx, Fx, add, crashed_switch, credential, held_guard, journal, vault_fp};
+use common::{
+    FakeFx, Fx, add, crashed_switch, credential, held_guard, journal, log_in, set_up, vault_fp,
+};
 use serde_json::json;
 use tagteam_cc::live::Platform;
 use tagteam_core::tokens::TokenCounts;
 use tagteam_core::{AccountId, ProviderId};
 use tagteam_engine::EngineError;
+use tagteam_engine::login::dir::login_root;
 use tagteam_engine::purge::{KEYCHAIN_LEFTOVERS, PurgeAccount, PurgePlan};
 use tagteam_engine::store::{
     DisplacedRow, JournalRow, SightingRow, SightingSource, Store, TokenFileRow, UsageRow, usage_key,
@@ -141,6 +144,7 @@ fn planning_creates_nothing_and_names_what_a_full_purge_deletes() {
             orphan_profiles: vec![],
             rescues: 0,
             displaced: 0,
+            logins: vec![],
             store_and_log: true,
             keychain_orphans: false,
         }
@@ -165,6 +169,7 @@ fn planning_creates_nothing_and_names_what_a_full_purge_deletes() {
             orphan_profiles: vec![gone],
             rescues: 1,
             displaced: 1,
+            logins: vec![],
             store_and_log: true,
             keychain_orphans: false,
         }
@@ -2624,4 +2629,96 @@ fn a_purge_forgets_pending_launches_and_a_store_that_refuses_them_never_stops_it
     assert_eq!(report.failures, Vec::<(String, String)>::new());
     assert!(!profile.exists(), "the profile and its pending file go");
     assert!(report.store_emptied);
+}
+
+fn gone(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err()
+}
+
+#[test]
+fn a_full_purge_cleans_up_login_directories_and_refuses_while_one_runs() {
+    let fx = Fx::new();
+    let a = fx.add("a@x.co", "rt-a");
+    let b = fx.add("b@x.co", "rt-b");
+    let running = set_up(&fx);
+    let left = set_up(&fx);
+    let left_dir = left.dir.path().to_path_buf();
+    let left_items = log_in(&fx, &left);
+    drop(left);
+    let running_dir = running.dir.path().to_path_buf();
+
+    let plan = full_plan(&fx);
+    let mut listed = plan.logins.clone();
+    listed.sort();
+    let mut both = vec![left_dir.clone(), running_dir.clone()];
+    both.sort();
+    assert_eq!(listed, both, "the plan lists every entry of `login/`");
+
+    let err = fx.engine.purge(&plan).unwrap_err();
+    assert_eq!(err.kind(), "login-running", "{err}");
+    assert!(err.to_string().contains(&running_dir.display().to_string()));
+    for id in [&a, &b] {
+        assert!(
+            fx.vault_bytes(id).is_some(),
+            "every account is still stored"
+        );
+    }
+    assert!(left_dir.is_dir(), "nothing was deleted");
+    assert!(
+        left_items
+            .iter()
+            .all(|i| fx.kc.get(&i.service, &i.account).is_some())
+    );
+
+    let narrowed = fx.engine.purge_plan(Some(&fx.provider())).unwrap();
+    assert!(narrowed.logins.is_empty());
+    let report = fx.engine.purge(&narrowed).unwrap();
+    assert_eq!(report.logins, 0);
+    assert!(left_dir.is_dir() && running_dir.is_dir(), "`login/` stays");
+    assert!(
+        left_items
+            .iter()
+            .all(|i| fx.kc.get(&i.service, &i.account).is_some())
+    );
+
+    drop(running);
+    let plan = full_plan(&fx);
+    let report = fx.engine.purge(&plan).unwrap();
+    assert_eq!(report.logins, 2);
+    assert_eq!(report.failures, Vec::<(String, String)>::new());
+    assert!(gone(&left_dir) && gone(&running_dir));
+    assert!(
+        left_items
+            .iter()
+            .all(|i| fx.kc.get(&i.service, &i.account).is_none())
+    );
+    assert!(gone(&login_root(&fx.env)), "and `login/` itself");
+}
+
+#[test]
+fn a_login_started_between_the_plan_and_the_purge_refuses_it() {
+    let fx = Fx::new();
+    let a = fx.add("a@x.co", "rt-a");
+    let plan = full_plan(&fx);
+    assert!(plan.logins.is_empty());
+
+    let started = set_up(&fx);
+    let dir = started.dir.path().to_path_buf();
+    let err = fx.engine.purge(&plan).unwrap_err();
+    assert_eq!(err.kind(), "login-running", "{err}");
+    assert!(err.to_string().contains(&dir.display().to_string()));
+    assert!(fx.vault_bytes(&a).is_some());
+    assert!(fx.engine.store().unwrap().account(&a).unwrap().is_some());
+    assert!(dir.is_dir());
+
+    let items = log_in(&fx, &started);
+    drop(started);
+    let report = fx.engine.purge(&plan).unwrap();
+    assert_eq!(report.logins, 1);
+    assert!(gone(&dir));
+    assert!(
+        items
+            .iter()
+            .all(|i| fx.kc.get(&i.service, &i.account).is_none())
+    );
 }

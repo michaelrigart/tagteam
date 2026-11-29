@@ -207,6 +207,16 @@ pub(crate) fn inspect_entry(entry: &Path) -> io::Result<EntryState> {
     })
 }
 
+/// Every entry of `root`, which `real_login_root` found to be a real directory, sorted: only
+/// the listing, nothing in an entry is opened.
+pub(crate) fn login_entries(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut entries = fs::read_dir(root)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    entries.sort();
+    Ok(entries)
+}
+
 /// A login directory whose `lock` this process holds, fixed when it was taken.
 #[derive(Debug)]
 pub struct HeldDir {
@@ -394,6 +404,14 @@ pub(crate) enum Taken {
     Ours(HeldDir),
     Running,
     Left(String),
+}
+
+/// What became of one entry of `login/` (`Engine::clean_leftover`): its login still running,
+/// cleaned up, or left as it is, naming `dir` and saying why in `said`.
+pub(crate) enum Leftover {
+    Running,
+    Cleaned,
+    Stopped { dir: PathBuf, said: String },
 }
 
 /// What a cleanup has done so far, for the `Unclean` that stops it.
@@ -668,11 +686,7 @@ impl Engine {
                 )];
             }
         };
-        let mut entries = match fs::read_dir(&root).and_then(|listing| {
-            listing
-                .map(|e| e.map(|e| e.path()))
-                .collect::<io::Result<Vec<_>>>()
-        }) {
+        let entries = match login_entries(&root) {
             Ok(entries) => entries,
             Err(e) => {
                 tracing::warn!("tagteam's login directories could not be listed");
@@ -682,32 +696,48 @@ impl Engine {
                 )];
             }
         };
-        entries.sort();
         let mut warnings = Vec::new();
         for entry in entries {
-            let warning = match self.take_leftover(&entry, guard) {
-                Taken::Running => continue,
-                Taken::Left(why) => format!(
-                    "{}: a directory `tagteam login` left could not be cleaned up ({why}); it is left as it is",
-                    entry.display()
-                ),
-                Taken::Ours(dir) => match self.clean_login_dir(dir, guard) {
-                    Ok(()) => {
-                        tracing::info!("removed a directory a login left");
-                        continue;
-                    }
-                    Err(unclean) => format!(
-                        "{}: a directory `tagteam login` left could not be cleaned up ({}); {}",
-                        unclean.dir.display(),
-                        unclean.detail,
-                        unclean.left()
-                    ),
-                },
-            };
-            tracing::warn!("a directory a login left could not be cleaned up");
-            warnings.push(warning);
+            match self.clean_leftover(&entry, guard) {
+                Leftover::Running | Leftover::Cleaned => {}
+                Leftover::Stopped { dir, said } => {
+                    warnings.push(format!("{}: {said}", dir.display()));
+                }
+            }
         }
         warnings
+    }
+
+    /// One entry of `login/` taken and cleaned up, under `guard`: the step the sweep and a full
+    /// purge share.
+    pub(crate) fn clean_leftover(&self, entry: &Path, guard: &MutationGuard) -> Leftover {
+        let stopped = |dir: PathBuf, said: String| {
+            tracing::warn!("a directory a login left could not be cleaned up");
+            Leftover::Stopped { dir, said }
+        };
+        match self.take_leftover(entry, guard) {
+            Taken::Running => Leftover::Running,
+            Taken::Left(why) => stopped(
+                entry.to_path_buf(),
+                format!(
+                    "a directory `tagteam login` left could not be cleaned up ({why}); it is left as it is"
+                ),
+            ),
+            Taken::Ours(dir) => match self.clean_login_dir(dir, guard) {
+                Ok(()) => {
+                    tracing::info!("removed a directory a login left");
+                    Leftover::Cleaned
+                }
+                Err(unclean) => {
+                    let said = format!(
+                        "a directory `tagteam login` left could not be cleaned up ({}); {}",
+                        unclean.detail,
+                        unclean.left()
+                    );
+                    stopped(unclean.dir, said)
+                }
+            },
+        }
     }
 
     /// The items no login may take or delete: each registered provider's live store

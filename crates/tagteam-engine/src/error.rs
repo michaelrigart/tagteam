@@ -317,6 +317,13 @@ pub enum EngineError {
         detail: String,
         left: String,
     },
+    /// Login spec §3.7: a full purge found a `tagteam login` running in `dir`, whose `lock` is
+    /// held, and deleted nothing.
+    #[error(
+        "a `tagteam login` is running in {}; let it finish, then run `tagteam purge` again",
+        dir.display()
+    )]
+    LoginRunning { dir: PathBuf },
     /// Login spec §3.1: the provider has no login tagteam can run. `flag` is the provider's
     /// ` --provider <id>`, empty for the default.
     #[error("{app} has no login tagteam can run; log in with it, then run `tagteam add{flag}`")]
@@ -728,6 +735,7 @@ impl EngineError {
             }
             EngineError::Interrupted(_) => "interrupted",
             EngineError::LoginCleanupFailed { .. } => "login-cleanup-failed",
+            EngineError::LoginRunning { .. } => "login-running",
             EngineError::LoginUnsupported { .. } => "login-unsupported",
             EngineError::VaultUnwritable { .. } => "vault-unwritable",
             EngineError::ApiKeyLogin { .. } => "api-key-account",
@@ -1247,6 +1255,12 @@ mod tests {
                     left: "l".into(),
                 },
                 "login-cleanup-failed",
+            ),
+            (
+                EngineError::LoginRunning {
+                    dir: PathBuf::from("x"),
+                },
+                "login-running",
             ),
             (
                 EngineError::LoginUnsupported {

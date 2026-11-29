@@ -229,6 +229,8 @@ pub struct FakeKeychain {
     refuse_unlock: AtomicBool,
     unlock_attempts: AtomicUsize,
     lock_state_calls: AtomicUsize,
+    /// How often each service was named by a `Keychain` call.
+    calls: Mutex<BTreeMap<String, usize>>,
     /// Decision 7: its secret reads, by how they ended.
     counts: Arc<ReadCounts>,
 }
@@ -300,6 +302,24 @@ impl FakeKeychain {
     pub fn lock_state_calls(&self) -> usize {
         self.lock_state_calls.load(Ordering::SeqCst)
     }
+    /// How many `Keychain` calls named `service`: `find`, `exists`, `upsert`, `delete`,
+    /// `delete_service` and `service_has_items`, whatever they answered.
+    pub fn calls_naming(&self, service: &str) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .get(service)
+            .copied()
+            .unwrap_or(0)
+    }
+    fn called(&self, service: &str) {
+        *self
+            .calls
+            .lock()
+            .unwrap()
+            .entry(service.to_owned())
+            .or_default() += 1;
+    }
 }
 
 #[cfg(any(test, feature = "test-doubles"))]
@@ -310,6 +330,7 @@ impl Keychain for FakeKeychain {
     /// same way, and not counted. A secret returned is counted as answered; an absent item is
     /// not counted.
     fn find(&self, s: &str, a: &str) -> Read<Vec<u8>> {
+        self.called(s);
         if let Some(signal) = crate::cancel::scoped().and_then(|c| c.requested()) {
             return Read::Unreadable(ReadError::interrupted("keychain", signal));
         }
@@ -338,6 +359,7 @@ impl Keychain for FakeKeychain {
     /// rc 0 when the item is there and rc 44 when it is not, locked or not (L342). Only an
     /// item marked unreadable fails, which is how a test injects a failing `exists`.
     fn exists(&self, s: &str, a: &str) -> Read<()> {
+        self.called(s);
         if self.unreadable.lock().unwrap().contains(&key(s, a)) {
             return Read::Unreadable(ReadError::new(
                 "keychain",
@@ -350,6 +372,7 @@ impl Keychain for FakeKeychain {
         }
     }
     fn upsert(&self, s: &str, a: &str, d: &[u8]) -> Result<(), KeychainError> {
+        self.called(s);
         if self.locked.load(Ordering::SeqCst) {
             return Err(locked_err());
         }
@@ -363,6 +386,7 @@ impl Keychain for FakeKeychain {
         Ok(())
     }
     fn delete(&self, s: &str, a: &str) -> Result<(), KeychainError> {
+        self.called(s);
         if self.panic_delete.lock().unwrap().contains(s) {
             panic!("injected panic deleting {s}");
         }
@@ -396,6 +420,7 @@ impl Keychain for FakeKeychain {
     }
     /// A locked keychain and an injected delete failure fail it, as `delete` does.
     fn delete_service(&self, s: &str) -> Result<u32, KeychainError> {
+        self.called(s);
         if s.is_empty() {
             return Err(empty_service_err());
         }
@@ -419,6 +444,7 @@ impl Keychain for FakeKeychain {
     /// Attributes only, locked or not, like `exists` (L342). An item of the service marked
     /// unreadable fails it, as it fails `exists`.
     fn service_has_items(&self, s: &str) -> Read<bool> {
+        self.called(s);
         if s.is_empty() {
             return empty_service_read();
         }
@@ -609,6 +635,22 @@ mod tests {
         k.delete("s", "a").unwrap();
         k.delete("s", "a").unwrap();
         assert!(matches!(k.find("s", "a"), Read::Absent));
+    }
+
+    #[test]
+    fn fake_keychain_counts_every_call_by_the_service_it_names() {
+        let k = FakeKeychain::new();
+        k.put("s", "a", b"v");
+        k.get("s", "a");
+        assert_eq!(k.calls_naming("s"), 0, "the test helpers are no calls");
+        let _ = k.find("s", "a");
+        let _ = k.exists("s", "a");
+        k.upsert("s", "a", b"w").unwrap();
+        k.delete("s", "a").unwrap();
+        let _ = k.service_has_items("s");
+        k.delete_service("s").unwrap();
+        assert_eq!(k.calls_naming("s"), 6);
+        assert_eq!(k.calls_naming("other"), 0);
     }
 
     #[test]

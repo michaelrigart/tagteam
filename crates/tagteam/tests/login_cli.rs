@@ -24,7 +24,9 @@ use tagteam_core::AccountId;
 use tagteam_engine::store::Store;
 use tagteam_engine::vault::SERVICE;
 use tagteam_provider::mock_server::MockServer;
-use tagteam_provider::{Env, FakeKeychain, FileKeychain, Identity, Keychain, Provider, Read};
+use tagteam_provider::{
+    Env, FakeKeychain, FileKeychain, Identity, Keychain, LockProbe, Provider, Read, probe_lock,
+};
 
 const LONG: Duration = Duration::from_secs(20);
 
@@ -280,6 +282,34 @@ impl Home {
 
     fn login_dirs(&self) -> usize {
         fs::read_dir(self.login_root()).map_or(0, Iterator::count)
+    }
+
+    /// `login 1 --json`, its child held until `hold` exists, started and waited for until the
+    /// child has logged in: tagteam, and the fake's record of that call.
+    fn start_held_login(
+        &self,
+        server: &MockServer,
+        hold: &Path,
+    ) -> (std::process::Child, FakeCall) {
+        let mut child = self
+            .tagteam(server, "a@x.co")
+            .args(["login", "1", "--json"])
+            .env("FAKE_CLAUDE_HOLD", hold)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + LONG;
+        let call = loop {
+            if let Some(call) = self.calls().into_iter().find(|c| c.ready) {
+                break call;
+            }
+            assert!(child.try_wait().unwrap().is_none(), "tagteam ended early");
+            assert!(Instant::now() < deadline, "the login never got ready");
+            thread::sleep(Duration::from_millis(10));
+        };
+        (child, call)
     }
 }
 
@@ -563,25 +593,7 @@ fn a_signal_during_the_child_cleans_up_and_exits_with_its_code() {
     let _release = Release(hold.clone());
     let server = MockServer::start();
     profile_reply(&server, "a@x.co", "");
-    let mut child = h
-        .tagteam(&server, "a@x.co")
-        .args(["login", "1", "--json"])
-        .env("FAKE_CLAUDE_HOLD", &hold)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    let deadline = Instant::now() + LONG;
-    let call = loop {
-        if let Some(call) = h.calls().into_iter().find(|c| c.ready) {
-            break call;
-        }
-        assert!(child.try_wait().unwrap().is_none(), "tagteam ended early");
-        assert!(Instant::now() < deadline, "the login never got ready");
-        thread::sleep(Duration::from_millis(10));
-    };
+    let (mut child, call) = h.start_held_login(&server, &hold);
     let spelling = call.env.get("CLAUDE_CONFIG_DIR").unwrap().clone();
     let item = cc_item_file(h.root(), Some(&spelling), "tester");
     assert!(item.exists(), "the login wrote its item");
@@ -607,6 +619,62 @@ fn a_signal_during_the_child_cleans_up_and_exits_with_its_code() {
     assert_eq!(h.vault_rt(&h.a), "rt-a");
     assert_eq!(h.login_dirs(), 0);
     assert!(!item.exists(), "the home's item is gone");
+}
+
+#[test]
+fn a_login_whose_tagteam_was_killed_is_left_until_its_child_exits() {
+    let h = Home::new();
+    let hold = h.root().join("hold");
+    let _release = Release(hold.clone());
+    let server = MockServer::start();
+    profile_reply(&server, "a@x.co", "");
+    let (mut child, call) = h.start_held_login(&server, &hold);
+    let spelling = call.env.get("CLAUDE_CONFIG_DIR").unwrap().clone();
+    let name = Path::new(&spelling).parent().unwrap().file_name().unwrap();
+    let first = h.login_root().join(name);
+    let item = cc_item_file(h.root(), Some(&spelling), "tester");
+    assert!(item.exists() && first.is_dir());
+
+    // SAFETY: kill(2) reads no memory of ours; the pid is a child this test has not reaped.
+    assert_eq!(
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGKILL) },
+        0
+    );
+    child.wait().unwrap();
+
+    let out = h.run("a@x.co", &["purge", "--yes", "--json"], &[]);
+    assert!(!out.status.success(), "{}", stdout(&out));
+    assert_eq!(error_kind(&out), "login-running");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(first.to_str().unwrap()),
+        "{v}"
+    );
+    assert_eq!(h.vault_rt(&h.a), "rt-a", "the purge deleted nothing");
+
+    let out = h.run("b@x.co", &["login", "2"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        first.is_dir() && item.exists(),
+        "the sweep left a running login"
+    );
+
+    fs::write(&hold, b"").unwrap();
+    let deadline = Instant::now() + LONG;
+    while probe_lock(&first.join("lock")).unwrap() != LockProbe::Free {
+        assert!(
+            Instant::now() < deadline,
+            "the child never let go of its lock"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let out = h.run("b@x.co", &["login", "2"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!first.exists(), "the next login removed it");
+    assert!(!item.exists(), "and its item");
 }
 
 #[test]
