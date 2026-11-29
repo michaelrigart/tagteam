@@ -227,10 +227,15 @@ fn settle_homes(
                 .and_then(|found| Ok((found, snapshot(&ctx.layout.live())?)))
                 .map(|(found, after)| {
                     let moved = changes(before, &after);
+                    let count = |verb: &str| moved.iter().filter(|c| c.starts_with(verb)).count();
                     probe.expect(
                         "the default home did not change",
                         found.is_empty() && moved.is_empty(),
-                        json!({"found": found, "changes": moved}),
+                        json!({"found": found, "changes": {
+                            "created": count("created "),
+                            "changed": count("changed "),
+                            "removed": count("removed "),
+                        }}),
                     );
                 }),
         );
@@ -406,7 +411,8 @@ fn judge(recorded: &[u8]) -> Option<Opened> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::cell::Cell;
+    use std::sync::{Arc, mpsc};
 
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
@@ -583,14 +589,22 @@ mod tests {
         writer.join().unwrap();
 
         let (path, file) = fifo(&dir, "b.fifo");
-        let writer = write_later(&path, Duration::from_millis(600), b"1\0abc\0");
+        let (returned, released) = mpsc::channel::<()>();
+        let writer = {
+            let path = path.clone();
+            thread::spawn(move || {
+                released.recv().unwrap();
+                let mut end = OpenOptions::new().write(true).open(path).unwrap();
+                end.write_all(b"1\0abc\0").unwrap();
+            })
+        };
         let started = Instant::now();
         assert_eq!(read_recording(&file, within(300), &token, never), Ok(None));
-        let waited = started.elapsed();
         assert!(
-            waited >= Duration::from_millis(250) && waited < Duration::from_millis(550),
-            "{waited:?}"
+            started.elapsed() >= Duration::from_millis(250),
+            "not before the cutoff"
         );
+        returned.send(()).unwrap();
         writer.join().unwrap();
 
         let (path, file) = fifo(&dir, "c.fifo");
@@ -599,12 +613,15 @@ mod tests {
         writer.join().unwrap();
 
         let (_, file) = fifo(&dir, "d.fifo");
-        let started = Instant::now();
+        let asked = Cell::new(0);
         assert_eq!(
-            read_recording(&file, within(5000), &token, || true),
+            read_recording(&file, within(5000), &token, || {
+                asked.set(asked.get() + 1);
+                true
+            }),
             Ok(None)
         );
-        assert!(started.elapsed() < Duration::from_secs(1), "at once");
+        assert_eq!(asked.get(), 1, "gone is asked once, and that ends it");
 
         let (_, file) = fifo(&dir, "e.fifo");
         (&file).write_all(b"1\0abc\0").unwrap();
@@ -786,7 +803,7 @@ mod tests {
         assert!(!home.join(".credentials.json").exists(), "forgotten");
         done(&ctx, &tools);
 
-        let (mut ctx, tools) = rig(&format!("echo '{{}}' > @LIVE@/.credentials.json\n{opens}"));
+        let (mut ctx, tools) = rig(&format!(": > @LIVE@/SECRETSTATE.txt\n{opens}"));
         let outcome = check(&mut ctx).unwrap();
         assert_eq!(outcome.status, Status::Fail);
         assert!(
@@ -794,7 +811,13 @@ mod tests {
             "{}",
             outcome.summary
         );
-        assert!(!ctx.layout.live().join(".credentials.json").exists());
+        assert!(
+            !format!("{outcome:?}").contains("SECRETSTATE"),
+            "the outcome holds a name the child chose"
+        );
+        let counts = &note(&outcome, "the default home did not change").unwrap()["changes"];
+        assert_eq!(counts["created"], 1, "{counts}");
+        assert_eq!(counts["removed"], 0, "{counts}");
         done(&ctx, &tools);
     }
 

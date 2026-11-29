@@ -271,6 +271,11 @@ impl Ctx {
                 "{spelling} was never claimed: nothing was deleted"
             )));
         }
+        if fs::symlink_metadata(spelling).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(harness(format!(
+                "{spelling} is no longer the directory this run made: nothing was deleted"
+            )));
+        }
         self.forget(spelling)
     }
 
@@ -1053,6 +1058,31 @@ mod tests {
         ctx.claim(&home).unwrap();
         assert_eq!(ctx.forget_claimed(&home), Ok(()));
         assert!(!file.exists());
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_claimed_home_replaced_by_a_link_is_not_forgotten() {
+        let scratch = crate::compat::layout::make_scratch().unwrap();
+        let mut ctx = offline_ctx(
+            &scratch,
+            PathBuf::from("/nonexistent/tagteam"),
+            Redactor::default(),
+        );
+        ctx.items = Shelf::new(Ok(false), Ok(false)).lookup();
+        let x = ctx.claimed_home("x").unwrap();
+        let other = ctx.new_home("other").unwrap();
+        let file = Path::new(&other).join(".credentials.json");
+        fs::write(&file, b"{}").unwrap();
+        fs::remove_dir(&x).unwrap();
+        std::os::unix::fs::symlink(&other, &x).unwrap();
+
+        let e = ctx.forget_claimed(&x).unwrap_err();
+        assert_eq!(
+            e.0,
+            format!("{x} is no longer the directory this run made: nothing was deleted")
+        );
+        assert!(file.exists(), "nothing was deleted");
         fs::remove_dir_all(&scratch).unwrap();
     }
 

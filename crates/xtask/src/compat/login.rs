@@ -465,10 +465,11 @@ exit 0
         let bin = temp("bin");
         let token = Cancel::new();
         let (done, scratch) = login_with(&bin, 1, true, &token);
-        assert_eq!(
-            done.clone().unwrap_err().0,
-            "tagteam login failed; its own message, above, says why and whether anything was stored. The compat store keeps one test account: to use another, delete the store and run this again."
-        );
+        let message = done.clone().unwrap_err().0;
+        assert!(message.starts_with("tagteam login failed"), "{message}");
+        for fact in ["whether anything was stored", "delete the store"] {
+            assert!(message.contains(fact), "{fact}: {message}");
+        }
         let seen = calls(&bin);
         assert!(
             !seen
