@@ -213,7 +213,11 @@ fn log_in_steps(ctx: &Ctx, live: &str) -> Result<(), HarnessError> {
     }
 
     eprintln!("{SETUP_TOKEN_WARNING}");
-    ctx.claude(live, &["setup-token"]).attached(&ctx.roots)?;
+    if ctx.claude(live, &["setup-token"]).attached(&ctx.roots)? != Some(0) {
+        return Err(harness(
+            "claude setup-token failed; the stored setup token was not touched",
+        ));
+    }
     let _ = ctx.tagteam(&["remove", ALIAS_SETUP_TOKEN]).run(&ctx.roots);
     eprintln!("\nPaste the token at tagteam's prompt; it is not echoed.\n");
     if ctx
@@ -281,7 +285,7 @@ mod tests {
     /// delete the setup token's row (`bin/row-setup`), and `list --json` names the rows that
     /// exist. A row and a vault file are separate files (the Linux file vault: these tests run
     /// with `macos` false). `claude setup-token` leaves a directory it cannot delete when
-    /// `bin/stuck` exists.
+    /// `bin/stuck` exists, and exits 1 when `bin/no-token` exists.
     fn fakes(bin: &Path, login_exit: i32, vault: bool) -> (PathBuf, PathBuf) {
         let store = |id: &str| {
             if vault {
@@ -300,10 +304,14 @@ mod tests {
 if [ "$1" = setup-token ] && [ -e '@stuck@' ]; then
     mkdir -p "$CLAUDE_CONFIG_DIR/kept" && : > "$CLAUDE_CONFIG_DIR/kept/file" && chmod 0500 "$CLAUDE_CONFIG_DIR/kept"
 fi
+if [ "$1" = setup-token ] && [ -e '@no_token@' ]; then
+    exit 1
+fi
 exit 0
 "#
             .replace("@calls@", &at("calls"))
-            .replace("@stuck@", &at("stuck")),
+            .replace("@stuck@", &at("stuck"))
+            .replace("@no_token@", &at("no-token")),
         );
         let tagteam = script(
             bin,
@@ -490,6 +498,37 @@ exit 0
         for dir in [bin, waiting] {
             fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_failed_setup_token_keeps_the_stored_one() {
+        let _serial = crate::compat::sys::serial();
+        let bin = temp("bin");
+        let token = Cancel::new();
+        let (done, _) = login_with(&bin, 0, true, &token);
+        assert_eq!(done, Ok(()));
+        let first = calls(&bin).len();
+        assert!(bin.join("row-setup").exists());
+
+        fs::write(bin.join("no-token"), "").unwrap();
+        let (done, scratch) = login_with(&bin, 0, true, &token);
+        let message = done.clone().unwrap_err().0;
+        assert!(message.contains("claude setup-token failed"), "{message}");
+        let second = calls(&bin)[first..].to_vec();
+        assert!(
+            second.iter().any(|l| l == "claude setup-token"),
+            "{second:?}"
+        );
+        assert!(
+            !second
+                .iter()
+                .any(|l| l.contains("remove") || l.contains("add-token")),
+            "{second:?}"
+        );
+        assert!(bin.join("row-setup").exists(), "the stored token is kept");
+        assert!(!scratch.exists());
+        assert_eq!(finish(done, &token), EXIT_HARNESS);
+        fs::remove_dir_all(&bin).unwrap();
     }
 
     #[test]
