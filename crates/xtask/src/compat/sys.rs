@@ -1195,9 +1195,11 @@ impl Cmd {
                 .chain(inner)
                 .collect()
         } else {
-            let line = inner
-                .iter()
-                .map(|a| shell_quote(&a.to_string_lossy()))
+            // `exec`, so the shell `script -c` starts is replaced by the command: left in the
+            // terminal's foreground group, it would die of a typed Ctrl-C and its 130 would be
+            // reported in place of the command's own exit.
+            let line = std::iter::once("exec".to_owned())
+                .chain(inner.iter().map(|a| shell_quote(&a.to_string_lossy())))
                 .collect::<Vec<_>>()
                 .join(" ");
             vec![
