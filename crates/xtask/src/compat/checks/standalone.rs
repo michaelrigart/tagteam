@@ -412,7 +412,7 @@ fn judge(recorded: &[u8]) -> Option<Opened> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::sync::{Arc, mpsc};
+    use std::sync::Arc;
 
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
@@ -588,28 +588,25 @@ mod tests {
         );
         writer.join().unwrap();
 
-        let (path, file) = fifo(&dir, "b.fifo");
-        let (returned, released) = mpsc::channel::<()>();
-        let writer = {
-            let path = path.clone();
-            thread::spawn(move || {
-                released.recv().unwrap();
-                let mut end = OpenOptions::new().write(true).open(path).unwrap();
-                end.write_all(b"1\0abc\0").unwrap();
-            })
+        let (_, file) = fifo(&dir, "b.fifo");
+        let cutoff = within(300);
+        let after = || {
+            while Instant::now() < cutoff + Duration::from_millis(50) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            (&file).write_all(b"1\0abc\0").unwrap();
+            true
         };
+        assert_eq!(read_recording(&file, cutoff, &token, after), Ok(None));
+
+        let (path, file) = fifo(&dir, "c.fifo");
+        let writer = write_later(&path, Duration::ZERO, b"1\0");
         let started = Instant::now();
         assert_eq!(read_recording(&file, within(300), &token, never), Ok(None));
         assert!(
             started.elapsed() >= Duration::from_millis(250),
             "not before the cutoff"
         );
-        returned.send(()).unwrap();
-        writer.join().unwrap();
-
-        let (path, file) = fifo(&dir, "c.fifo");
-        let writer = write_later(&path, Duration::ZERO, b"1\0");
-        assert_eq!(read_recording(&file, within(300), &token, never), Ok(None));
         writer.join().unwrap();
 
         let (_, file) = fifo(&dir, "d.fifo");
@@ -818,6 +815,22 @@ mod tests {
         let counts = &note(&outcome, "the default home did not change").unwrap()["changes"];
         assert_eq!(counts["created"], 1, "{counts}");
         assert_eq!(counts["removed"], 0, "{counts}");
+        done(&ctx, &tools);
+
+        let (mut ctx, tools) = rig(&format!(
+            "echo '{{}}' > \"@LIVE@/.credentials.json\"\n{opens}"
+        ));
+        let outcome = check(&mut ctx).unwrap();
+        assert_eq!(outcome.status, Status::Fail);
+        assert!(
+            outcome.summary.contains("the default home did not change"),
+            "{}",
+            outcome.summary
+        );
+        assert!(
+            !ctx.layout.live().join(".credentials.json").exists(),
+            "forgotten"
+        );
         done(&ctx, &tools);
     }
 
