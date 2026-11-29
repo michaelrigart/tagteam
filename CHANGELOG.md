@@ -39,9 +39,14 @@ with the one before, so any release may contain breaking changes. Each section s
   refused in a session that cannot write the Keychain.
 - `tagteam doctor` runs the check `cc.keychain-fallback` while `keychain.file_fallback` is off:
   a warning when `.credentials.json` holds a login or `primaryApiKey` a key.
+- `L` on the TUI's Accounts screen logs the selected account in again, running `tagteam login N`
+  on the terminal after a confirm. The help overlay lists it, and an account that needs a new
+  login says to select it and press `L`.
 
 ### Changed
 
+- The TUI's "No accounts yet" names `tagteam login`, and `A` adds the login Claude Code holds
+  now.
 - Every message that told you to log in with `claude` and run `tagteam add` for a new login now
   says to run `tagteam login N`, and "No accounts yet" offers `tagteam login` and then
   `tagteam switch`, keeping `tagteam add` for a login Claude Code already holds.

@@ -805,8 +805,9 @@ A suspended action writes to the terminal as the CLI does.
 - **A failed view read** keeps the last good data on screen and shows a banner with the error
   in the CLI's wording. The next refresh retries.
 - **No store, or no accounts:** the Accounts body shows the title `No accounts yet` and the
-  sentence `Log in with <launch command>, then press A to add that login.` *(Amended by the
-  TUI redesign spec §5.7.)*
+  sentence ``Run `tagteam login`, or press A to add the login <launch command> holds now.``
+  *(Amended by the TUI redesign spec §5.7, then by the [login spec](2026-11-28-tagteam-login-design.md)
+  §3.10.)*
 - **A failed collection** shows per account in its row (`usageStatus`, core §13.2), as in
   `list`.
 - **A lane that died**, or a terminal that can no longer be written, is fatal. The TUI shuts

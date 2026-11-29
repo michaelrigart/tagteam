@@ -193,6 +193,8 @@ activates, and `login` tells you when the live login is the one just replaced
 (`tagteam switch N --force`). Claude Code prints the login URL on the terminal, and you can paste
 its code there if the browser cannot reach it.
 
+In the TUI, `L` on the Accounts screen runs the same login for the selected account.
+
 The browser logs in as whoever claude.ai has signed in, so a second account normally means
 logging out of the first in the browser. To avoid that, give each account its own browser
 profile in `config.toml`. Each value is a command, run without a shell, with the login URL added

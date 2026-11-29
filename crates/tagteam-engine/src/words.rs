@@ -837,7 +837,8 @@ pub fn problem_sentence(problem: Problem, v: &AccountView, when: Option<&str>) -
     format!("{}: {cause}.", capitalised(head))
 }
 
-/// §11.2's remedy (T3-13): `Log in to <display name> as alex@example.com, then press A here.`
+/// §11.2's remedy (T3-13):
+/// `Select it, then press L to log in to <display name> as alex@example.com.`
 pub fn remedy(
     problem: Problem,
     v: &AccountView,
@@ -849,7 +850,7 @@ pub fn remedy(
     let display = names.display_name;
     Some(match problem {
         Problem::NeedsLogin | Problem::LoginExpired | Problem::NoLogin => format!(
-            "Log in to {display} as {}, then press A here.",
+            "Select it, then press L to log in to {display} as {}.",
             email(&v.row)
         ),
         Problem::Keychain => "Unlock it (security unlock-keychain), then press r.".into(),
@@ -2437,7 +2438,7 @@ mod tests {
     #[test]
     fn every_problem_has_its_sentence_and_remedy() {
         use Problem::*;
-        let login = "Log in to Claude Code as alex@example.com, then press A here.";
+        let login = "Select it, then press L to log in to Claude Code as alex@example.com.";
         let expected = [
             (
                 NeedsLogin,
@@ -2671,7 +2672,7 @@ mod tests {
         token.row.label = "a1@x.co".into();
         assert_eq!(
             remedy(Problem::NoLogin, &token, &NAMES, NOW).as_deref(),
-            Some("Log in to Claude Code as a1@x.co, then press A here.")
+            Some("Select it, then press L to log in to Claude Code as a1@x.co.")
         );
     }
 }

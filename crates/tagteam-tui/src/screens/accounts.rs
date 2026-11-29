@@ -439,7 +439,8 @@ pub fn render(state: &State, frame: &mut Frame, area: Rect, now_ms: i64) {
     };
     if st.rows().is_empty() {
         let launch = state.names_of(&daemon::focus(state)).launch_command;
-        let sentence = format!("Log in with {launch}, then press A to add that login.");
+        let sentence =
+            format!("Run `tagteam login`, or press A to add the login {launch} holds now.");
         centred_block(frame, area, NO_ACCOUNTS, Some(&sentence), state.theme);
         return;
     }
@@ -1319,7 +1320,10 @@ mod tests {
         let rows = card_rows(&state, 80, 24).1;
         assert_eq!(rows.len(), 5, "{rows:?}");
         assert!(rows[2].starts_with("  ✕ Needs a new login"), "{rows:?}");
-        assert!(rows[3].starts_with("    Log in to Claude Code"), "{rows:?}");
+        assert!(
+            rows[3].starts_with("    Select it, then press L to log in to Claude Code"),
+            "{rows:?}"
+        );
     }
 
     #[test]
@@ -1377,7 +1381,7 @@ mod tests {
                     "SELECTED  3 spare  alex@personal.example",
                     "          not in use",
                     "  ✕ Needs a new login: its stored login was refused (invalid_grant), Sat 09:02.",
-                    "    Log in to Claude Code as alex@personal.example, then press A here.",
+                    "    Select it, then press L to log in to Claude Code as alex@personal.example.",
                     "          s switch   ⏎ history   e disable   a alias   x remove",
                 ],
                 "{theme:?}"
@@ -1393,7 +1397,7 @@ mod tests {
                 card[2..4],
                 [
                     "  ✕ Needs a new login: its stored login was refused (invalid_grant), Sat 09:02.",
-                    "    Log in to Claude Code as alex@personal.example, then press A here.",
+                    "    Select it, then press L to log in to Claude Code as alex@personal.example.",
                 ],
                 "{theme:?}"
             );
@@ -1681,7 +1685,7 @@ mod tests {
                 "SELECTED  3 spare  alex@personal.example",
                 "          not in use",
                 "  ✕ Needs a new login: its stored login was refused (invalid_grant).",
-                "    Log in to Claude Code as alex@personal.example, then press A here.",
+                "    Select it, then press L to log in to Claude Code as alex@personal.example.",
                 "          s switch   ⏎ history   e disable   a alias   x remove",
             ]
         );
@@ -2489,7 +2493,7 @@ mod tests {
         let lines = draw(&state, 80, 24);
         for text in [
             "No accounts yet",
-            "Log in with claude, then press A to add that login.",
+            "Run `tagteam login`, or press A to add the login claude holds now.",
         ] {
             assert!(lines.iter().any(|l| l.trim() == text), "{text}: {lines:?}");
         }
@@ -2588,9 +2592,8 @@ mod tests {
         state.accounts.apply(empty);
         let lines = draw(&state, 80, 24);
         assert!(
-            lines
-                .iter()
-                .any(|l| l.trim() == "Log in with fakeagent, then press A to add that login."),
+            lines.iter().any(|l| l.trim()
+                == "Run `tagteam login`, or press A to add the login fakeagent holds now."),
             "{lines:?}"
         );
     }
@@ -3432,7 +3435,7 @@ mod tests {
 
     const NEEDS_LOGIN_ROWS: [&str; 2] = [
         "  ✕ Needs a new login: its stored login was refused (invalid_grant).",
-        "    Log in to Claude Code as sam@corp.example, then press A here.",
+        "    Select it, then press L to log in to Claude Code as sam@corp.example.",
     ];
 
     #[test]
@@ -3790,6 +3793,31 @@ mod tests {
     }
 
     #[test]
+    fn an_unselected_block_that_needs_a_login_says_to_select_it_and_press_l() {
+        let mut relogin = account(
+            1,
+            "a1@x.co",
+            unread(UsageStatus::ReloginRequired, None, None),
+        );
+        relogin.row.quarantine_reason = Some("invalid_grant".into());
+        let mut accounts = many(2);
+        accounts[0] = relogin;
+        let mut state = loaded(accounts);
+        update(&mut state, key(KeyCode::End), NOW_MS);
+        update(&mut state, ch('v'), NOW_MS);
+        let rows = draw(&state, 80, 24);
+        let at = rows
+            .iter()
+            .position(|r| r.contains("a1@x.co"))
+            .unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(rows[at + 2].contains("Needs a new login"), "{rows:#?}");
+        assert!(
+            rows[at + 3].contains("Select it, then press L to log in to Claude Code as a1@x.co."),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn blocks_without_windows_match_the_compact_card() {
         // An ApiKey account and a ReloginRequired one: the first block is exactly title, facts and
         // `api key · has no usage limits to show` from column 7; the second is exactly title, facts
@@ -3816,7 +3844,7 @@ mod tests {
         assert_eq!(rows[14], format!("▌    {}", card[2]));
         assert_eq!(rows[15], format!("▌    {}", card[3]));
         assert_eq!(col(&rows[14], "✕"), 7);
-        assert_eq!(col(&rows[15], "Log in"), 9);
+        assert_eq!(col(&rows[15], "Select it"), 9);
         assert_eq!(rows[16], "");
     }
 
@@ -4152,7 +4180,7 @@ mod tests {
         let at = hint(&rows).unwrap_or_else(|| panic!("{rows:#?}"));
         assert_eq!(rows[at], format!("▌      J K: windows 1–{} of 24", at - 8));
         assert!(rows[at + 1].contains("Needs a new login"), "{rows:?}");
-        assert!(rows[22].contains("Log in to"), "{}", rows[22]);
+        assert!(rows[22].contains("press L to log in to"), "{}", rows[22]);
         let problems = rows[at + 1..23].to_vec();
         update(&mut state, ch('J'), NOW_MS);
         let rows = draw(&state, 80, 24);
