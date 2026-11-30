@@ -64,9 +64,10 @@ with the one before, so any release may contain breaking changes. Each section s
   below the threshold: it no longer has to beat the live account by
   `autoswitch.hysteresis_pct`, which made auto skip the soonest reset and move to it one
   cooldown later. So auto now also leaves an account above the threshold for one just below
-  it, where it stayed before. Which accounts qualify has not changed otherwise, and `best` is unchanged.
-  When auto leaves a full account or fails over, accounts at or above the threshold come after
-  the ones below it, the emptiest first, so accounts at or above the ceiling still come last.
+  it, where it stayed before. Which accounts qualify has not changed otherwise, and `best` is
+  unchanged. When auto leaves a full account or fails over, accounts at or above the threshold
+  come after the ones below it, the emptiest first, so accounts at or above the ceiling still
+  come last.
   When every account is above the threshold, the `proactive` order by recovery time is
   unchanged.
 
