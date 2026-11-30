@@ -708,6 +708,10 @@ fn gated(r: &Ranking, oauth: &[Rated], bar: Option<&AccountId>) -> Vec<AccountId
                     doubles_headroom(h, active_h)
                 }
             }
+            // The landing is below the threshold here (`landing_ok`). `consume-first` asks no
+            // more of it, as its own trigger does not: a candidate the hysteresis held back
+            // would be that trigger's next move.
+            _ if r.cfg.effective_strategy() == AutoStrategy::ConsumeFirst => true,
             _ => beats_by_hysteresis(h, active_h, r.cfg.hysteresis_pct),
         }
     });
@@ -1435,6 +1439,19 @@ mod tests {
             ..with_keys()
         };
         assert_eq!(switched(&run(&s, &st, &consuming)).0, Trigger::Proactive);
+        // The way back takes the strategy's order: 3 resets first, 2 is the emptiest.
+        let two = snap(
+            1,
+            vec![api_key(1), resets_in(2, 10.0, 3), resets_in(3, 50.0, 1)],
+        );
+        assert_eq!(
+            switched(&run(&two, &st, &consuming)),
+            (Trigger::Proactive, vec![3, 2])
+        );
+        assert_eq!(
+            switched(&run(&two, &st, &with_keys())),
+            (Trigger::Proactive, vec![2, 3])
+        );
         assert_eq!(
             stopped(&run(&s, &switched_at(NOW - 10), &with_keys())).0,
             Cooldown,
@@ -2292,6 +2309,34 @@ mod tests {
             switched(&run(&s, &AutoState::default(), &cfg())),
             (Trigger::Proactive, vec![4, 2, 3]),
             "`best` keeps most headroom first"
+        );
+    }
+
+    #[test]
+    fn consume_first_takes_a_proactive_landing_below_the_threshold_inside_the_hysteresis() {
+        // 2 resets first and is below the threshold, but beats 1 by 7 points, under the
+        // hysteresis of 10.
+        let s = snap(
+            1,
+            vec![at(1, 92.0), resets_in(2, 85.0, 1), resets_in(3, 50.0, 4)],
+        );
+        assert_eq!(
+            switched(&run(&s, &AutoState::default(), &consume_first())),
+            (Trigger::Proactive, vec![2, 3])
+        );
+        assert_eq!(
+            switched(&run(&s, &AutoState::default(), &cfg())),
+            (Trigger::Proactive, vec![3]),
+            "`best` keeps the hysteresis"
+        );
+        let no_long_window = AutoConfig {
+            long_window: None,
+            ..consume_first()
+        };
+        assert_eq!(
+            switched(&run(&s, &AutoState::default(), &no_long_window)),
+            (Trigger::Proactive, vec![3]),
+            "and so does `consume-first` without a long window"
         );
     }
 
