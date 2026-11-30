@@ -7,6 +7,8 @@ with the one before, so any release may contain breaking changes. Each section s
 
 ## [Unreleased]
 
+## [20261130.1234.0] - 2026-11-30
+
 ### Added
 
 - `tagteam login [ACCOUNT] [--email E] [--alias A] [--position N] [--yes]` logs an account in
@@ -14,9 +16,10 @@ with the one before, so any release may contain breaking changes. Each section s
   data directory, and stores the result in the vault. It never touches Claude Code's live
   login and never switches: `tagteam switch` activates. With an account it replaces that
   account's login, which must be for that account, and clears its quarantine; without one it
-  stores whichever account the browser logs in as. The directory and its credential are removed
-  when the login ends; what a failed cleanup or a killed `login` leaves is retried by the next
-  `login` or `purge`, and `doctor` reports it. `--json` prints `add`'s object.
+  stores whichever account the browser logs in as. An account that holds an API key is refused.
+  The directory and its credential are removed when the login ends; what a failed cleanup or a
+  killed `login` leaves is retried by the next `login` or `purge`, and `doctor` reports it.
+  `--json` prints `add`'s object.
 - `[provider.<id>.login]` in `config.toml`: `browser`, and a `browsers` table keyed by an
   account's alias or email, hold the command `login` opens the URL with, one per browser
   profile. They are read forgivingly and are not registry keys.
@@ -412,7 +415,8 @@ First release. tagteam is a multi-account switcher for Claude Code on macOS and 
   `tagteam` crate on crates.io (`cargo install tagteam --locked`) with the internal
   `tagteam-*` crates it depends on.
 
-[Unreleased]: https://github.com/michaelrigart/tagteam/compare/v20261111.1935.0...HEAD
+[Unreleased]: https://github.com/michaelrigart/tagteam/compare/v20261130.1234.0...HEAD
+[20261130.1234.0]: https://github.com/michaelrigart/tagteam/compare/v20261111.1935.0...v20261130.1234.0
 [20261111.1935.0]: https://github.com/michaelrigart/tagteam/compare/v20261031.2215.0...v20261111.1935.0
 [20261031.2215.0]: https://github.com/michaelrigart/tagteam/compare/v20261023.738.0...v20261031.2215.0
 [20261023.738.0]: https://github.com/michaelrigart/tagteam/compare/v20261016.2230.0...v20261023.738.0
