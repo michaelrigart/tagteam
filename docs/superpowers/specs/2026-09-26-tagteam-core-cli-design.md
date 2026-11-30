@@ -2013,10 +2013,12 @@ stores the result in the vault. It never writes the provider's live login and ne
      (§8.3) and re-rank; the target's reading must be ≤ 180 s old, else `stale-usage`.
      *(Amended by michaelrigart/tagteam#65: under `consume-first`, `proactive` takes this order
      too, soonest reset, an unknown reset last, then most headroom, where it ordered by most
-     headroom. Only the order: the re-check stays with the `consume-first` trigger, and when
-     every account is above the threshold the rule below still orders `proactive`. `at-limit`
-     and `failover` take the order for the candidates below the threshold; see their bullet
-     below.)*
+     headroom. It also drops `best`'s `hysteresis_pct` requirement there: the landing rule is
+     the only headroom gate of a `proactive` move under `consume-first`, because a candidate
+     the hysteresis held back would be the `consume-first` trigger's next move. The re-check
+     stays with the `consume-first` trigger, and when every account is above the threshold
+     the rule below still gates and orders `proactive`. `at-limit` and `failover` take the
+     order for the candidates below the threshold; see their bullet below.)*
    - **Every account above the threshold:** for each pair, pick the recovery axis when both the
      active account and the candidate are within 3 points of headroom, or either one resets
      within 4 h. Otherwise use the headroom axis.
@@ -4065,7 +4067,8 @@ Each is a one-liner, and each gets at least one test.
 23. Auto-switch never acts on an unmanaged live login. No switch, manual or automatic, activates
     a session-owned account, even with `--force`.
 24. `at-limit` and `failover` bypass the anti-flap gates; `proactive` requires a landing below
-    the threshold and the hysteresis margin.
+    the threshold and the hysteresis margin. *(Amended by michaelrigart/tagteam#65: under
+    `consume-first` it requires the landing below the threshold only, §11.2 step 8.)*
 25. The cooldown is re-checked under the mutation lock before the switch's first write, and the
     switch's commit records the auto-switch state in the same transaction as the switch
     (§11.2 step 11).
