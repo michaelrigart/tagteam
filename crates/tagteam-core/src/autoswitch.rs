@@ -709,8 +709,8 @@ fn gated(r: &Ranking, oauth: &[Rated], bar: Option<&AccountId>) -> Vec<AccountId
                 }
             }
             // The landing is below the threshold here (`landing_ok`). `consume-first` asks no
-            // more of it, as its own trigger does not: a candidate the hysteresis held back
-            // would be that trigger's next move.
+            // more of it, as its own trigger does not: where another candidate passed the
+            // hysteresis, the one it held back was that trigger's next move.
             _ if r.cfg.effective_strategy() == AutoStrategy::ConsumeFirst => true,
             _ => beats_by_hysteresis(h, active_h, r.cfg.hysteresis_pct),
         }
@@ -2166,14 +2166,14 @@ mod tests {
     fn with_every_account_above_and_recoveries_far_off_a_candidate_needs_twice_the_headroom() {
         let st = AutoState::default();
         let s = |pct| snap(1, vec![at(1, 96.0), at(2, pct)]);
-        assert_eq!(
-            switched(&run(&s(92.0), &st, &cfg())),
-            (Trigger::Proactive, vec![2])
-        );
-        assert_eq!(
-            stopped(&run(&s(92.1), &st, &cfg())).0,
-            NoQualifyingCandidate
-        );
+        // `consume-first` keeps this gate: it drops the hysteresis only below the threshold.
+        for cfg in [cfg(), consume_first()] {
+            assert_eq!(
+                switched(&run(&s(92.0), &st, &cfg)),
+                (Trigger::Proactive, vec![2])
+            );
+            assert_eq!(stopped(&run(&s(92.1), &st, &cfg)).0, NoQualifyingCandidate);
+        }
     }
 
     #[test]
@@ -2203,6 +2203,22 @@ mod tests {
             switched(&run(&s, &AutoState::default(), &cfg())),
             (Trigger::Proactive, vec![4, 3, 2, 5])
         );
+        // 2 recovers first, on its 5h window, and its long window resets last: `consume-first`
+        // keeps the recovery order here too.
+        let s = snap(
+            1,
+            vec![
+                at(1, 98.0),
+                reset(oauth(2, 97.0, 0.0), "7d", Some(NOW + 5 * 86_400)),
+                reset(at(3, 97.0), "7d", Some(NOW + 7_200)),
+            ],
+        );
+        for cfg in [cfg(), consume_first()] {
+            assert_eq!(
+                switched(&run(&s, &AutoState::default(), &cfg)),
+                (Trigger::Proactive, vec![2, 3])
+            );
+        }
     }
 
     #[test]

@@ -2014,8 +2014,10 @@ stores the result in the vault. It never writes the provider's live login and ne
      *(Amended by michaelrigart/tagteam#65: under `consume-first`, `proactive` takes this order
      too, soonest reset, an unknown reset last, then most headroom, where it ordered by most
      headroom. It also drops `best`'s `hysteresis_pct` requirement there: the landing rule is
-     the only headroom gate of a `proactive` move under `consume-first`, because a candidate
-     the hysteresis held back would be the `consume-first` trigger's next move. The re-check
+     the only headroom gate of a `proactive` move under `consume-first`. Where another
+     candidate passed the hysteresis, the one it held back was the `consume-first` trigger's
+     next move; where none passed, `proactive` now moves when it stayed before, so accounts
+     just below the threshold are used one after the other, a cooldown apart. The re-check
      stays with the `consume-first` trigger, and when every account is above the threshold
      the rule below still gates and orders `proactive`. `at-limit` and `failover` take the
      order for the candidates below the threshold; see their bullet below.)*
@@ -4068,7 +4070,9 @@ Each is a one-liner, and each gets at least one test.
     a session-owned account, even with `--force`.
 24. `at-limit` and `failover` bypass the anti-flap gates; `proactive` requires a landing below
     the threshold and the hysteresis margin. *(Amended by michaelrigart/tagteam#65: under
-    `consume-first` it requires the landing below the threshold only, §11.2 step 8.)*
+    `consume-first` it requires the landing below the threshold only. Under either strategy,
+    when every account is above the threshold, step 8's rule for that case takes the place
+    of both requirements, §11.2 step 8.)*
 25. The cooldown is re-checked under the mutation lock before the switch's first write, and the
     switch's commit records the auto-switch state in the same transaction as the switch
     (§11.2 step 11).
