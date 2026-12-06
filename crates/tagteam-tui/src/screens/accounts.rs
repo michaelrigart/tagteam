@@ -516,10 +516,11 @@ mod tests {
     use crossterm::event::KeyCode;
     use ratatui::buffer::Buffer;
     use ratatui::style::{Color, Modifier};
-    use tagteam_core::{Pace, ProviderId, WindowKind};
+    use tagteam_core::{Pace, ProviderId, Window, WindowKind};
     use tagteam_engine::switch::LiveLogin;
     use tagteam_engine::timeline::Scope;
-    use tagteam_engine::views::{ProviderAccounts, UsageStatus, UsageView};
+    use tagteam_engine::views::{HistoryWindow, ProviderAccounts, UsageStatus, UsageView};
+    use tagteam_engine::words;
 
     use super::*;
     use crate::msg::Msg;
@@ -765,6 +766,7 @@ mod tests {
             account(4, "a4@x.co", limited),
             off,
         ];
+        let rate_limited = format!("! {}", words::RATE_LIMITED);
         for theme in TIERS {
             let mut state = loaded(accounts.clone());
             state.theme = theme;
@@ -776,7 +778,7 @@ mod tests {
                 ("1m", "m", "best"),
                 ("14m", "w", "! old reading"),
                 ("14m", "w", "! retrying"),
-                ("1m", "m", "! rate-limited"),
+                ("1m", "m", rate_limited.as_str()),
                 // M-8: disabled over the old reading, its age still in warn.
                 ("14m", "w", "○ disabled"),
             ];
@@ -860,6 +862,7 @@ mod tests {
         }
         // Each problem comes before this session, in use and best. Disabled comes after the
         // `✕` problems and before every `!` one (M-8).
+        let rate_limited = format!("! {}", words::RATE_LIMITED);
         let problems = [
             (
                 unread(UsageStatus::ReloginRequired, None, None),
@@ -875,7 +878,7 @@ mod tests {
             ),
             (
                 unread(UsageStatus::Unavailable, Some("http-429"), None),
-                Some(("! rate-limited", Role::Warn)),
+                Some((rate_limited.as_str(), Role::Warn)),
             ),
             (
                 unread(UsageStatus::KeychainUnavailable, None, None),
@@ -985,7 +988,8 @@ mod tests {
             assert_eq!(
                 body[1],
                 format!(
-                    "▌   1   alex@example.com   ! usage check failed (a-token-from-a-newer-build)   {:>7}  ! retrying",
+                    "▌   1   alex@example.com   ! {}   {:>7}  ! retrying",
+                    words::usage_words(&v.usage, NOW_S),
                     "—"
                 ),
                 "{theme:?}"
@@ -1022,11 +1026,12 @@ mod tests {
             ),
             account(5, "a5@x.co", unread(UsageStatus::Unavailable, None, None)),
         ];
+        let needs_login = format!("✕ {}", words::NEEDS_LOGIN);
         let said = [
-            ("✕ needs a new login", "c"),
+            (needs_login.as_str(), "c"),
             ("api key · has no usage limits to show", "m"),
             ("! can't read the Keychain · retry in 2m", "w"),
-            ("not checked yet", "m"),
+            (words::NOT_CHECKED, "m"),
         ];
         for theme in TIERS {
             let mut state = loaded(accounts.clone());
@@ -1160,6 +1165,16 @@ mod tests {
         (got, canon(theme, &want))
     }
 
+    /// The engine's projection clause for a fixture window and its pace, read at `NOW_S`.
+    fn clause_of((window, pace): &(Window, Pace), short: bool) -> String {
+        let hw = HistoryWindow {
+            window: window.clone(),
+            samples: vec![],
+            pace: *pace,
+        };
+        words::projection_clause(&hw, NOW_S, short)
+    }
+
     #[test]
     fn the_selected_card_shows_its_facts_windows_problem_and_keys() {
         let mut accounts = three();
@@ -1175,15 +1190,26 @@ mod tests {
                 card,
                 [
                     "SELECTED  3 spare  alex@personal.example".to_owned(),
-                    "          not in use · updated 14m ago · next update in 2m".to_owned(),
+                    format!(
+                        "          not in use · {} · {}",
+                        words::updated(840),
+                        words::next_update(NOW_S + 120, NOW_S)
+                    ),
                     format!("  5h    {}   0%    resets in 2h40m", track.repeat(26)),
                     format!(
                         "  7d    {}{}  31%    resets in 3d09h",
                         "━".repeat(8),
                         track.repeat(18)
                     ),
-                    "  ! Old reading: too old to pick the best account by.".to_owned(),
-                    "    tagteam checks it within 2m.".to_owned(),
+                    format!(
+                        "  ! {}",
+                        words::problem_sentence(words::Problem::OldReading, &accounts[2], None)
+                    ),
+                    format!(
+                        "    {}",
+                        words::remedy(words::Problem::OldReading, &accounts[2], &CC_NAMES, NOW_S)
+                            .unwrap()
+                    ),
                     "          s switch   ⏎ history   e disable   a alias   x remove".to_owned(),
                 ],
                 "{theme:?}"
@@ -1198,8 +1224,8 @@ mod tests {
             check(0, "alex@personal.example", 'm');
             // The facts: muted, the old reading's age in warn.
             check(1, "not in use", 'm');
-            check(1, "updated 14m ago", 'w');
-            check(1, "next update in 2m", 'm');
+            check(1, &words::updated(840), 'w');
+            check(1, &words::next_update(NOW_S + 120, NOW_S), 'm');
             // The windows: the fill in accent on a faint track, the reset in text.
             check(3, &"━".repeat(8), 'a');
             check(3, &track.repeat(18), 'f');
@@ -1207,10 +1233,17 @@ mod tests {
             // The problem in its role, its remedy in text.
             check(
                 4,
-                "! Old reading: too old to pick the best account by.",
+                &format!(
+                    "! {}",
+                    words::problem_sentence(words::Problem::OldReading, &accounts[2], None)
+                ),
                 'w',
             );
-            check(5, "tagteam checks it within 2m.", 't');
+            check(
+                5,
+                &words::remedy(words::Problem::OldReading, &accounts[2], &CC_NAMES, NOW_S).unwrap(),
+                't',
+            );
             // The keys accent, their labels muted.
             for (key, label) in [
                 ("s", "switch"),
@@ -1315,13 +1348,23 @@ mod tests {
         let mut accounts = three();
         accounts[2].usage = unread(UsageStatus::ReloginRequired, None, None);
         accounts[2].row.quarantine_reason = Some("invalid_grant".into());
-        let mut state = loaded(accounts);
+        let mut state = loaded(accounts.clone());
         update(&mut state, key(KeyCode::End), NOW_MS);
         let rows = card_rows(&state, 80, 24).1;
         assert_eq!(rows.len(), 5, "{rows:?}");
-        assert!(rows[2].starts_with("  ✕ Needs a new login"), "{rows:?}");
+        let relogin = &accounts[2];
         assert!(
-            rows[3].starts_with("    Select it, then press L to log in to Claude Code"),
+            rows[2].starts_with(&format!(
+                "  ✕ {}",
+                words::problem_sentence(words::Problem::NeedsLogin, relogin, None)
+            )),
+            "{rows:?}"
+        );
+        assert!(
+            rows[3].starts_with(&format!(
+                "    {}",
+                words::remedy(words::Problem::NeedsLogin, relogin, &CC_NAMES, NOW_S).unwrap()
+            )),
             "{rows:?}"
         );
     }
@@ -1345,7 +1388,10 @@ mod tests {
         accounts[0].usage.next_poll_at = Some(NOW_S + 60);
         let mut state = loaded(accounts);
         update(&mut state, key(KeyCode::Home), NOW_MS);
-        assert!(card_rows(&state, 120, 40).1[1].ends_with("· next update in 1m"));
+        assert!(
+            card_rows(&state, 120, 40).1[1]
+                .ends_with(&format!("· {}", words::next_update(NOW_S + 60, NOW_S)))
+        );
         assert!(!card_rows(&state, 80, 24).1[1].contains("next update"));
     }
 
@@ -1375,14 +1421,26 @@ mod tests {
             state.theme = theme;
             update(&mut state, key(KeyCode::End), NOW_MS);
             let (y, card) = card_rows(&state, 120, 40);
+            let sentence = format!(
+                "  ✕ {}",
+                words::problem_sentence(
+                    words::Problem::NeedsLogin,
+                    &accounts[2],
+                    Some("Sat 09:02")
+                )
+            );
+            let remedy = format!(
+                "    {}",
+                words::remedy(words::Problem::NeedsLogin, &accounts[2], &CC_NAMES, NOW_S).unwrap()
+            );
             assert_eq!(
                 card,
                 [
-                    "SELECTED  3 spare  alex@personal.example",
-                    "          not in use",
-                    "  ✕ Needs a new login: its stored login was refused (invalid_grant), Sat 09:02.",
-                    "    Select it, then press L to log in to Claude Code as alex@personal.example.",
-                    "          s switch   ⏎ history   e disable   a alias   x remove",
+                    "SELECTED  3 spare  alex@personal.example".to_owned(),
+                    "          not in use".to_owned(),
+                    sentence.clone(),
+                    remedy.clone(),
+                    "          s switch   ⏎ history   e disable   a alias   x remove".to_owned(),
                 ],
                 "{theme:?}"
             );
@@ -1393,14 +1451,7 @@ mod tests {
             assert_eq!(got, want, "{theme:?}");
             // At 80 columns the sentence, from column 2, still fits one row.
             let (y, card) = card_rows(&state, 80, 24);
-            assert_eq!(
-                card[2..4],
-                [
-                    "  ✕ Needs a new login: its stored login was refused (invalid_grant), Sat 09:02.",
-                    "    Select it, then press L to log in to Claude Code as alex@personal.example.",
-                ],
-                "{theme:?}"
-            );
+            assert_eq!(card[2..4], [sentence, remedy], "{theme:?}");
             let buf = draw_buffer(&state, 80, 24, NOW_MS);
             let (got, want) = role_of(&buf, theme, y + 2, "09:02.", 'c');
             assert_eq!(got, want, "{theme:?}");
@@ -1412,20 +1463,27 @@ mod tests {
         spare.usage.status = UsageStatus::Unavailable;
         spare.usage.error = Some("http-429".into());
         spare.usage.retry_at = Some(NOW_S + 900);
+        let limited = spare.clone();
         let mut state = loaded(accounts);
         update(&mut state, key(KeyCode::End), NOW_MS);
         let body = table_of(&state, 120, 40, NOW_MS);
         assert!(body[3].ends_with("  ○ disabled"), "{}", body[3]);
         let card = card_rows(&state, 120, 40).1;
         assert!(
-            card[1].ends_with("not in use · disabled · updated 14m ago"),
+            card[1].ends_with(&format!("not in use · disabled · {}", words::updated(840))),
             "{card:?}"
         );
         assert_eq!(
             card[4..6],
             [
-                "  ! Rate-limited: the usage check was turned away for now.",
-                "    tagteam tries again in 15m.",
+                format!(
+                    "  ! {}",
+                    words::problem_sentence(words::Problem::RateLimited, &limited, None)
+                ),
+                format!(
+                    "    {}",
+                    words::remedy(words::Problem::RateLimited, &limited, &CC_NAMES, NOW_S).unwrap()
+                ),
             ]
         );
         assert_eq!(
@@ -1456,13 +1514,13 @@ mod tests {
         let card = card_rows(&state, 120, 40).1;
         assert!(card[2].ends_with("   9%    not started"), "{card:?}");
         // `▲` puts what it means last in the tail, when the row has room: it has at 80 too.
-        let pace = " 77% ▲  resets in 3d09h · 62% expected by now";
-        assert!(card[3].ends_with(pace), "{card:?}");
+        let pace = format!(" 77% ▲  resets in 3d09h · {}", words::expected_words(62.0));
+        assert!(card[3].ends_with(&pace), "{card:?}");
         // A scoped window without a reset has none to say; one whose reset passed says so.
         assert!(card[4].ends_with(" 40%"), "{card:?}");
         assert!(card[5].ends_with(" 10%    reset"), "{card:?}");
         let narrow = card_rows(&state, 80, 24).1;
-        assert!(narrow[3].ends_with(pace), "{narrow:?}");
+        assert!(narrow[3].ends_with(&pace), "{narrow:?}");
     }
 
     #[test]
@@ -1474,7 +1532,10 @@ mod tests {
         assert!(card[0].starts_with("SELECTED  1 aaaa"), "{}", card[0]);
         assert!(card[0].ends_with('…'), "{}", card[0]);
         assert_eq!(width_of(&card[0]), 80);
-        assert_eq!(card[1], "          not in use · updated 2m ago");
+        assert_eq!(
+            card[1],
+            format!("          not in use · {}", words::updated(120))
+        );
     }
 
     #[test]
@@ -1489,7 +1550,10 @@ mod tests {
         assert_eq!(width_of(&card[0]), 80);
         assert_eq!(
             card[1],
-            "          not in use · in a session · updated 1m ago"
+            format!(
+                "          not in use · in a session · {}",
+                words::updated(60)
+            )
         );
     }
 
@@ -1618,7 +1682,14 @@ mod tests {
             exhaustion_at: Some(NOW_S + 187_200),
             will_last_to_reset: Some(false),
         };
-        accounts[0].row.login_expires_at = Some((NOW_S + 6 * 86_400 + 3 * HOUR) * 1000);
+        let expires_ms = (NOW_S + 6 * 86_400 + 3 * HOUR) * 1000;
+        accounts[0].row.login_expires_at = Some(expires_ms);
+        let seven = accounts[0].usage.windows.as_ref().unwrap()[1].clone();
+        let facts = format!(
+            "          not in use · {} · {}",
+            words::updated(120),
+            words::login_valid(expires_ms, NOW_S)
+        );
         for theme in TIERS {
             let mut state = loaded(accounts.clone());
             state.theme = theme;
@@ -1629,12 +1700,18 @@ mod tests {
                 card,
                 [
                     "SELECTED  1 alex@example.com".to_owned(),
-                    "          not in use · updated 2m ago · login valid 6 more days · log in again before then".to_owned(),
-                    format!("  5h    {}{}   9%    resets in 2h40m", "━".repeat(2), track.repeat(24)),
+                    format!("{facts} · log in again before then"),
                     format!(
-                        "  7d    {}{}  77% ▲  resets in 3d09h · +1.2%/h · full in 2d04h · 62% expected by now",
+                        "  5h    {}{}   9%    resets in 2h40m",
+                        "━".repeat(2),
+                        track.repeat(24)
+                    ),
+                    format!(
+                        "  7d    {}{}  77% ▲  resets in 3d09h · +1.2%/h · {} · {}",
                         "━".repeat(20),
-                        track.repeat(6)
+                        track.repeat(6),
+                        clause_of(&seven, false),
+                        words::expected_words(62.0)
                     ),
                     "          s switch   ⏎ history   e disable   a alias   x remove".to_owned(),
                 ],
@@ -1642,7 +1719,8 @@ mod tests {
             );
             // The window fills before it resets: its projection is warn, as `▲` is.
             let buf = draw_buffer(&state, 120, 40, NOW_MS);
-            let (got, want) = role_of(&buf, theme, y + 3, "+1.2%/h · full in 2d04h", 'w');
+            let projection = format!("+1.2%/h · {}", clause_of(&seven, false));
+            let (got, want) = role_of(&buf, theme, y + 3, &projection, 'w');
             assert_eq!(got, want, "{theme:?}");
             let (got, want) = role_of(&buf, theme, y + 3, "▲", 'w');
             assert_eq!(got, want, "{theme:?}");
@@ -1658,13 +1736,13 @@ mod tests {
             card,
             [
                 "SELECTED  1 alex@example.com".to_owned(),
-                "          not in use · updated 2m ago · login valid 6 more days · log in again …"
-                    .to_owned(),
+                format!("{facts} · log in again …"),
                 format!("  5h    {}{}   9%    resets in 2h40m", "━", "·".repeat(15)),
                 format!(
-                    "  7d    {}{}  77% ▲  resets in 3d09h · +1.2%/h · full in 2d04h",
+                    "  7d    {}{}  77% ▲  resets in 3d09h · +1.2%/h · {}",
                     "━".repeat(12),
-                    "·".repeat(4)
+                    "·".repeat(4),
+                    clause_of(&seven, true)
                 ),
                 "          s switch   ⏎ history   e disable   a alias   x remove".to_owned(),
             ]
@@ -1676,17 +1754,24 @@ mod tests {
         let mut accounts = three();
         accounts[2].usage = unread(UsageStatus::ReloginRequired, None, None);
         accounts[2].row.quarantine_reason = Some("invalid_grant".into());
-        let mut state = loaded(accounts);
+        let mut state = loaded(accounts.clone());
         update(&mut state, key(KeyCode::End), NOW_MS);
         // No quarantine time: the sentence ends at its reason.
         assert_eq!(
             card_rows(&state, 80, 24).1,
             [
-                "SELECTED  3 spare  alex@personal.example",
-                "          not in use",
-                "  ✕ Needs a new login: its stored login was refused (invalid_grant).",
-                "    Select it, then press L to log in to Claude Code as alex@personal.example.",
-                "          s switch   ⏎ history   e disable   a alias   x remove",
+                "SELECTED  3 spare  alex@personal.example".to_owned(),
+                "          not in use".to_owned(),
+                format!(
+                    "  ✕ {}",
+                    words::problem_sentence(words::Problem::NeedsLogin, &accounts[2], None)
+                ),
+                format!(
+                    "    {}",
+                    words::remedy(words::Problem::NeedsLogin, &accounts[2], &CC_NAMES, NOW_S)
+                        .unwrap()
+                ),
+                "          s switch   ⏎ history   e disable   a alias   x remove".to_owned(),
             ]
         );
     }
@@ -1695,24 +1780,39 @@ mod tests {
     fn the_card_counts_down_to_the_next_update_while_one_is_planned() {
         let mut accounts = three();
         accounts[0].usage.next_poll_at = Some(NOW_S + 60);
-        accounts[0].row.login_expires_at = Some((NOW_S + 6 * 86_400) * 1000);
+        let expires_ms = (NOW_S + 6 * 86_400) * 1000;
+        accounts[0].row.login_expires_at = Some(expires_ms);
         let mut state = loaded(accounts);
         update(&mut state, key(KeyCode::Home), NOW_MS);
         // `next update` is the last fact.
         assert_eq!(
             card_rows(&state, 140, 40).1[1],
-            "          not in use · updated 2m ago · login valid 6 more days · log in again before then · next update in 1m"
+            format!(
+                "          not in use · {} · {} · log in again before then · {}",
+                words::updated(120),
+                words::login_valid(expires_ms, NOW_S),
+                words::next_update(NOW_S + 60, NOW_S)
+            )
         );
         // Once it has come, a frame drawn before the update lands says it is close.
         assert_eq!(
             card_at(&state, 140, 40, NOW_MS + 60_000).1[1],
-            "          not in use · updated 3m ago · login valid 5 more days · log in again before then · next update in <1m"
+            format!(
+                "          not in use · {} · {} · log in again before then · {}",
+                words::updated(180),
+                words::login_valid(expires_ms, NOW_S + 60),
+                words::next_update(NOW_S + 60, NOW_S + 60)
+            )
         );
         // Below 120 columns it is not said, and the facts give way from their end.
         let facts = card_rows(&state, 80, 24).1[1].clone();
         assert_eq!(
             facts,
-            "          not in use · updated 2m ago · login valid 6 more days · log in again …"
+            format!(
+                "          not in use · {} · {} · log in again …",
+                words::updated(120),
+                words::login_valid(expires_ms, NOW_S)
+            )
         );
     }
 
@@ -1736,14 +1836,21 @@ mod tests {
         backed_off.error = Some("http-429".into());
         backed_off.retry_at = Some(NOW_S + 900);
         backed_off.next_poll_at = Some(NOW_S + 120);
-        let state = loaded(vec![account(1, "alex@example.com", backed_off)]);
+        let limited = account(1, "alex@example.com", backed_off);
+        let state = loaded(vec![limited.clone()]);
         let card = card_rows(&state, 80, 24).1;
         assert!(!card.iter().any(|l| l.contains("next update")), "{card:?}");
         assert_eq!(
             card[4..6],
             [
-                "  ! Rate-limited: the usage check was turned away for now.",
-                "    tagteam tries again in 15m.",
+                format!(
+                    "  ! {}",
+                    words::problem_sentence(words::Problem::RateLimited, &limited, None)
+                ),
+                format!(
+                    "    {}",
+                    words::remedy(words::Problem::RateLimited, &limited, &CC_NAMES, NOW_S).unwrap()
+                ),
             ]
         );
     }
@@ -1781,8 +1888,8 @@ mod tests {
         assert_eq!(
             card_rows(&state, 80, 24).1[..2],
             [
-                "SELECTED  3 spare  alex@personal.example",
-                "          not in use · not checked yet"
+                "SELECTED  3 spare  alex@personal.example".to_owned(),
+                format!("          not in use · {}", words::NOT_CHECKED)
             ]
         );
     }
@@ -1796,14 +1903,15 @@ mod tests {
             state.theme = theme;
             update(&mut state, key(KeyCode::Home), NOW_MS);
             let (y, card) = card_rows(&state, 120, 40);
+            let expired = words::login_valid((NOW_S - HOUR) * 1000, NOW_S);
             assert_eq!(
                 card[1],
-                "          not in use · updated 2m ago · login expired"
+                format!("          not in use · {} · {expired}", words::updated(120))
             );
             let buf = draw_buffer(&state, 120, 40, NOW_MS);
-            let (got, want) = role_of(&buf, theme, y + 1, "login expired", 'w');
+            let (got, want) = role_of(&buf, theme, y + 1, &expired, 'w');
             assert_eq!(got, want, "{theme:?}");
-            let (got, want) = role_of(&buf, theme, y + 1, "updated 2m ago", 'm');
+            let (got, want) = role_of(&buf, theme, y + 1, &words::updated(120), 'm');
             assert_eq!(got, want, "{theme:?}");
         }
     }
@@ -1877,12 +1985,19 @@ mod tests {
         // A wide terminal has room for each window whole, bar `expected by now`, which only
         // joins the tail when the whole row still fits.
         let wide = card_rows(&state, 120, 40).1;
+        let windows = widest().windows.unwrap();
         assert!(
-            wide[3].ends_with(" 77% ▲  resets in 3d09h · +1.2%/h · full in 2d04h"),
+            wide[3].ends_with(&format!(
+                " 77% ▲  resets in 3d09h · +1.2%/h · {}",
+                clause_of(&windows[1], false)
+            )),
             "{wide:?}"
         );
         assert!(
-            wide[5].ends_with(" 41% ▲  resets in 3d09h · +1.5%/h · full in 1d00h"),
+            wide[5].ends_with(&format!(
+                " 41% ▲  resets in 3d09h · +1.5%/h · {}",
+                clause_of(&windows[3], false)
+            )),
             "{wide:?}"
         );
         assert!(wide.iter().all(|l| !l.contains('…')), "{wide:?}");
@@ -1928,7 +2043,8 @@ mod tests {
         usage.error = Some("http-429".into());
         usage.retry_at = Some(NOW_S + 300);
         usage.windows.as_mut().unwrap()[2].0.label = thousand();
-        let mut state = loaded(vec![account(1, "alex@example.com", usage)]);
+        let limited = account(1, "alex@example.com", usage);
+        let mut state = loaded(vec![limited.clone()]);
         let mut locked = daemon_job("claude-code", "auto", true);
         locked.backoff = Some(tagteam_daemon::protocol::StatusBackoff {
             reason: "keychain".into(),
@@ -1981,7 +2097,7 @@ mod tests {
         assert!(
             lines[21..].iter().all(|l| l.contains("(position 1)")
                 || l.starts_with("1) Switched")
-                || l.contains("Switched to alex")),
+                || l.contains("alex@example.com")),
             "{lines:?}"
         );
         let row = lines
@@ -1989,13 +2105,20 @@ mod tests {
             .find(|l| l.starts_with("  Claude Claude"))
             .unwrap_or_else(|| panic!("{lines:?}"));
         assert!(row.contains(" 40% ▲  resets in 3d09h"), "{lines:?}");
+        let sentence = format!(
+            "  ! {}",
+            words::problem_sentence(words::Problem::RateLimited, &limited, None)
+        );
         let problem = lines
             .iter()
-            .position(|l| l == "  ! Rate-limited: the usage check was turned away for now.")
+            .position(|l| *l == sentence)
             .unwrap_or_else(|| panic!("{lines:?}"));
         assert_eq!(
             lines[problem + 1],
-            "    tagteam tries again in 5m.",
+            format!(
+                "    {}",
+                words::remedy(words::Problem::RateLimited, &limited, &CC_NAMES, NOW_S).unwrap()
+            ),
             "{lines:?}"
         );
     }
@@ -2028,7 +2151,8 @@ mod tests {
         usage.status = UsageStatus::Unavailable;
         usage.error = Some("http-429".into());
         usage.windows.as_mut().unwrap().push((w, p));
-        let mut state = loaded(vec![account(1, "alex@example.com", usage)]);
+        let limited = account(1, "alex@example.com", usage);
+        let mut state = loaded(vec![limited.clone()]);
         for (width, height) in [(80, 24), (120, 40)] {
             let card = card_rows(&state, width, height).1;
             let rows: Vec<&String> = card
@@ -2067,8 +2191,11 @@ mod tests {
             "{card:?}"
         );
         assert!(
-            card.iter()
-                .any(|l| l == "  ! Rate-limited: the usage check was turned away for now."),
+            card.iter().any(|l| *l
+                == format!(
+                    "  ! {}",
+                    words::problem_sentence(words::Problem::RateLimited, &limited, None)
+                )),
             "{card:?}"
         );
     }
@@ -2113,12 +2240,15 @@ mod tests {
                 "{w}×{h}"
             );
         }
+        let haiku = with_windows(&["Opus", "Sonnet", "Haiku"]).windows.unwrap()[4].clone();
         let card = card_rows(&state, 120, 40).1;
         assert!(card[6].starts_with("  Haiku  "), "{card:?}");
         assert!(
-            card[6].ends_with(
-                " 42% ▲  resets in 3d09h · +1.5%/h · full in 1d00h · 20% expected by now"
-            ),
+            card[6].ends_with(&format!(
+                " 42% ▲  resets in 3d09h · +1.5%/h · {} · {}",
+                clause_of(&haiku, false),
+                words::expected_words(20.0)
+            )),
             "{card:?}"
         );
     }
@@ -3056,7 +3186,11 @@ mod tests {
             wide[0]
         );
         assert!(wide[2].ends_with("  ○ disabled"), "{}", wide[2]);
-        assert!(wide[3].ends_with("  ! rate-limited"), "{}", wide[3]);
+        assert!(
+            wide[3].ends_with(&format!("  ! {}", words::RATE_LIMITED)),
+            "{}",
+            wide[3]
+        );
     }
 
     #[test]
@@ -3067,16 +3201,17 @@ mod tests {
         accounts[2].usage.windows = None;
         let lines = draw(&loaded(accounts.clone()), 80, 24);
         assert!(lines.iter().all(|l| width_of(l) <= 80), "{lines:?}");
-        let body = table_of(&loaded(accounts), 80, 24, NOW_MS);
+        let body = table_of(&loaded(accounts.clone()), 80, 24, NOW_MS);
         let from = col(&body[0], "5H");
         let to = col(&body[0], "UPDATED") - 3;
         let group = columns(&body[3], from, to);
         assert!(group.ends_with('…'), "{}", body[3]);
-        assert!(
-            group.starts_with("! usage check failed (xxx"),
-            "{}",
-            body[3]
-        );
+        // The status cut to the group's columns, its last one the ellipsis.
+        let said: String = format!("! {}", words::usage_words(&accounts[2].usage, NOW_S))
+            .chars()
+            .take(to - from - 1)
+            .collect();
+        assert!(group.starts_with(&said), "{}", body[3]);
         assert!(body[3].ends_with("      — !"), "{}", body[3]);
     }
 
@@ -3311,14 +3446,14 @@ mod tests {
         let mut state = loaded(quarantined_in_use(three()));
         let strip = draw(&state, 80, 24)[2].clone();
         assert!(
-            strip.starts_with(" ● 2 work   ✕ needs a new login"),
+            strip.starts_with(&format!(" ● 2 work   ✕ {}", words::NEEDS_LOGIN)),
             "{strip}"
         );
         assert!(!strip.contains("see Accounts"), "{strip}");
         state.screen = Screen::Tokens;
         let strip = draw(&state, 80, 24)[2].clone();
         assert!(
-            strip.contains("✕ needs a new login · see Accounts"),
+            strip.contains(&format!("✕ {} · see Accounts", words::NEEDS_LOGIN)),
             "{strip}"
         );
     }
@@ -3327,33 +3462,36 @@ mod tests {
     fn a_login_under_seven_days_is_warn_and_says_to_log_in_again() {
         // Ports the lead card's: on the card's facts, which 160 columns hold whole.
         let mut accounts = three();
-        accounts[1].row.login_expires_at = Some((NOW_S + 3 * 86_400 + HOUR) * 1000);
+        let expires_ms = (NOW_S + 3 * 86_400 + HOUR) * 1000;
+        accounts[1].row.login_expires_at = Some(expires_ms);
+        let valid = words::login_valid(expires_ms, NOW_S);
         for theme in TIERS {
             let mut state = loaded(accounts.clone());
             state.theme = theme;
             let (y, card) = card_rows(&state, 160, 40);
             assert!(
-                card[1].contains("login valid 3 more days · log in again before then"),
+                card[1].contains(&format!("{valid} · log in again before then")),
                 "{}",
                 card[1]
             );
             let buf = draw_buffer(&state, 160, 40, NOW_MS);
-            for needle in ["login valid 3 more days", "log in again before then"] {
+            for needle in [valid.as_str(), "log in again before then"] {
                 let (got, want) = role_of(&buf, theme, y + 1, needle, 'w');
                 assert_eq!(got, want, "{theme:?} {needle}");
             }
         }
         // Once passed: `login expired` in warn, and nothing to do before then.
+        let expired = words::login_valid((NOW_S - HOUR) * 1000, NOW_S);
         accounts[1].row.login_expires_at = Some((NOW_S - HOUR) * 1000);
         let state = loaded(accounts);
         let (y, card) = card_rows(&state, 160, 40);
-        assert!(card[1].contains("login expired"), "{}", card[1]);
+        assert!(card[1].contains(&expired), "{}", card[1]);
         assert!(!card[1].contains("log in again"), "{}", card[1]);
         let (got, want) = role_of(
             &draw_buffer(&state, 160, 40, NOW_MS),
             state.theme,
             y + 1,
-            "login expired",
+            &expired,
             'w',
         );
         assert_eq!(got, want);
@@ -3371,13 +3509,25 @@ mod tests {
                 card[2..5].iter().all(|l| l.contains("resets in")),
                 "{w}: {card:?}"
             );
-            let state = loaded(quarantined_in_use(mock()));
+            let accounts = quarantined_in_use(mock());
+            let needs_login = [
+                format!(
+                    "  ✕ {}",
+                    words::problem_sentence(words::Problem::NeedsLogin, &accounts[1], None)
+                ),
+                format!(
+                    "    {}",
+                    words::remedy(words::Problem::NeedsLogin, &accounts[1], &CC_NAMES, NOW_S)
+                        .unwrap()
+                ),
+            ];
+            let state = loaded(accounts);
             let card = card_rows(&state, w, h).1;
             assert!(
                 card[2..5].iter().all(|l| l.contains("resets in")),
                 "{w}: {card:?}"
             );
-            assert_eq!(card[5..7], NEEDS_LOGIN_ROWS, "{w}: {card:?}");
+            assert_eq!(card[5..7], needs_login, "{w}: {card:?}");
         }
     }
 
@@ -3432,11 +3582,6 @@ mod tests {
         accounts[1].row.quarantine_reason = Some("invalid_grant".into());
         accounts
     }
-
-    const NEEDS_LOGIN_ROWS: [&str; 2] = [
-        "  ✕ Needs a new login: its stored login was refused (invalid_grant).",
-        "    Select it, then press L to log in to Claude Code as sam@corp.example.",
-    ];
 
     #[test]
     fn the_strip_drops_the_best_pick_rather_than_cut_its_left_part() {
@@ -3681,7 +3826,7 @@ mod tests {
                 }
                 check(y, "SELECTED", 'm');
                 check(y + 1, "IN USE", 'a');
-                check(y + 1, "updated 1m ago", 'm');
+                check(y + 1, &words::updated(60), 'm');
                 check(y + 2, "53%", 't');
                 check(y + 2, "resets in 2h40m", 't');
                 check(y + 4, "history", 'm');
@@ -3801,7 +3946,7 @@ mod tests {
         );
         relogin.row.quarantine_reason = Some("invalid_grant".into());
         let mut accounts = many(2);
-        accounts[0] = relogin;
+        accounts[0] = relogin.clone();
         let mut state = loaded(accounts);
         update(&mut state, key(KeyCode::End), NOW_MS);
         update(&mut state, ch('v'), NOW_MS);
@@ -3810,9 +3955,18 @@ mod tests {
             .iter()
             .position(|r| r.contains("a1@x.co"))
             .unwrap_or_else(|| panic!("{rows:#?}"));
-        assert!(rows[at + 2].contains("Needs a new login"), "{rows:#?}");
         assert!(
-            rows[at + 3].contains("Select it, then press L to log in to Claude Code as a1@x.co."),
+            rows[at + 2].contains(&words::problem_sentence(
+                words::Problem::NeedsLogin,
+                &relogin,
+                None
+            )),
+            "{rows:#?}"
+        );
+        assert!(
+            rows[at + 3].contains(
+                &words::remedy(words::Problem::NeedsLogin, &relogin, &CC_NAMES, NOW_S).unwrap()
+            ),
             "{rows:#?}"
         );
     }
@@ -4170,7 +4324,7 @@ mod tests {
         let mut quarantined = account(1, "alex@example.com", usage);
         quarantined.row.quarantine_reason = Some("invalid_grant".into());
         let mut accounts = many(2);
-        accounts[0] = quarantined;
+        accounts[0] = quarantined.clone();
         let mut state = loaded(accounts);
         update(&mut state, ch('v'), NOW_MS);
         let hint = |rows: &[String]| rows.iter().position(|l| l.contains("J K: windows"));
@@ -4179,8 +4333,21 @@ mod tests {
         assert!(rows[7].contains("not in use"), "{}", rows[7]);
         let at = hint(&rows).unwrap_or_else(|| panic!("{rows:#?}"));
         assert_eq!(rows[at], format!("▌      J K: windows 1–{} of 24", at - 8));
-        assert!(rows[at + 1].contains("Needs a new login"), "{rows:?}");
-        assert!(rows[22].contains("press L to log in to"), "{}", rows[22]);
+        assert!(
+            rows[at + 1].contains(&words::problem_sentence(
+                words::Problem::NeedsLogin,
+                &quarantined,
+                None
+            )),
+            "{rows:?}"
+        );
+        assert!(
+            rows[22].contains(
+                &words::remedy(words::Problem::NeedsLogin, &quarantined, &CC_NAMES, NOW_S).unwrap()
+            ),
+            "{}",
+            rows[22]
+        );
         let problems = rows[at + 1..23].to_vec();
         update(&mut state, ch('J'), NOW_MS);
         let rows = draw(&state, 80, 24);

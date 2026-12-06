@@ -636,6 +636,16 @@ mod tests {
         }
     }
 
+    /// The engine's projection clause for a window and its pace, read at `NOW_S`.
+    fn clause(window: &Window, pace: &Pace, short: bool) -> String {
+        let hw = HistoryWindow {
+            window: window.clone(),
+            samples: vec![],
+            pace: *pace,
+        };
+        words::projection_clause(&hw, NOW_S, short)
+    }
+
     /// The card's layout at `width`: indent 2, the label column 7 wide, values in 4.
     fn layout(width: u16) -> RowLayout {
         RowLayout {
@@ -694,7 +704,10 @@ mod tests {
         );
         // The rate is kept at 80.
         assert!(
-            text.contains("resets in 5d04h · +2.3%/h · full in 7h47m"),
+            text.contains(&format!(
+                "resets in 5d04h · +2.3%/h · {}",
+                clause(&long, &ahead(26.0, 2.3), true)
+            )),
             "{text}"
         );
         // 75 + 22 > 80.
@@ -711,7 +724,11 @@ mod tests {
         // 26 cells.
         assert_eq!(col(&text, "82%"), 37);
         assert!(
-            text.ends_with("+2.3%/h · full in 7h47m · 26% expected by now"),
+            text.ends_with(&format!(
+                "+2.3%/h · {} · {}",
+                clause(&long, &ahead(26.0, 2.3), false),
+                words::expected_words(26.0)
+            )),
             "{text}"
         );
     }
@@ -730,14 +747,23 @@ mod tests {
         };
         let text = row(&long, no_rate);
         assert!(
-            text.ends_with("82% ▲  resets in 5d04h · 26% expected by now"),
+            text.ends_with(&format!(
+                "82% ▲  resets in 5d04h · {}",
+                words::expected_words(26.0)
+            )),
             "{text}"
         );
         assert_eq!(width_of(&text), 71);
-        assert!(!text.contains("not enough data yet"), "{text}");
+        assert!(!text.contains(&clause(&long, &no_rate, true)), "{text}");
         // With a rate the row would reach 97 columns, so the words go and the rate stays.
         let text = row(&long, ahead(26.0, 2.3));
-        assert!(text.contains("· +2.3%/h · full in 7h47m"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "· +2.3%/h · {}",
+                clause(&long, &ahead(26.0, 2.3), true)
+            )),
+            "{text}"
+        );
         assert!(!text.contains("expected"), "{text}");
         // The same pace on a short window, and on a spend one: no `▲`, no words.
         let short = window("5h", "5h", WindowKind::Short, 82.0, reset);
@@ -769,7 +795,10 @@ mod tests {
         ));
         // The reset's column, with no ` · ` before the rate.
         assert_eq!(col(&text, "+0.9%/h"), 34, "{text}");
-        assert!(text.ends_with("  +0.9%/h · full in 3d08h"), "{text}");
+        assert!(
+            text.ends_with(&format!("  +0.9%/h · {}", clause(&scoped, &pace, true))),
+            "{text}"
+        );
         let text = line_text(window_line(
             &scoped,
             &Pace::default(),

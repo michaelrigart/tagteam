@@ -191,7 +191,7 @@ pub fn acquire_storage_write(
 mod tests {
     use super::*;
     use std::fs;
-    use tagteam_provider::Env;
+    use tagteam_provider::{Env, TimedOut};
 
     fn paths(root: &std::path::Path) -> CcPaths {
         let env = Env::for_test(root);
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn each_lock_names_its_role_and_only_the_config_lock_says_it_frees_itself() {
         let timed_out = |r: Result<(), LockError>| match r {
-            Err(LockError::Timeout(t)) => t.to_string(),
+            Err(LockError::Timeout(t)) => t,
             other => panic!("expected a timeout, got {other:?}"),
         };
         for legacy in [false, true] {
@@ -223,10 +223,10 @@ mod tests {
             );
             assert_eq!(
                 timed_out(acquire_credentials(&p, Duration::ZERO, &cancel).map(drop)),
-                format!(
-                    "timed out waiting for the lock {}",
-                    p.refresh_lock.display()
-                )
+                TimedOut {
+                    path: p.refresh_lock.clone(),
+                    hint: None
+                }
             );
             drop(creds);
             let config = acquire_config(&p, ACQUIRE_TIMEOUT, &cancel).unwrap();
@@ -235,13 +235,15 @@ mod tests {
                 "Claude Code's config lock",
                 "legacy {legacy}"
             );
-            let frees = format!(
-                "timed out waiting for the lock {}; Claude Code may have left it behind after a short command, and it frees itself within about 11 s, so retry",
-                p.config_lock.display()
-            );
+            let frees = TimedOut {
+                path: p.config_lock.clone(),
+                hint: Some(
+                    "Claude Code may have left it behind after a short command, and it frees itself within about 11 s, so retry",
+                ),
+            };
             assert_eq!(
                 timed_out(acquire_config(&p, Duration::ZERO, &cancel).map(drop)),
-                frees
+                frees.clone()
             );
             assert_eq!(
                 timed_out(wait_config_idle(&p, Duration::ZERO, &cancel)),

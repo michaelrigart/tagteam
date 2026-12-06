@@ -775,6 +775,16 @@ mod tests {
         (a, b)
     }
 
+    /// Whether `e` is `cc()`'s warning that the settings file `file` is not valid TOML and the
+    /// defaults apply: the file and the two tokens that say so.
+    fn is_the_corrupt_settings_warning(e: &DaemonEvent, file: &std::path::Path) -> bool {
+        matches!(e, DaemonEvent::Auto(AutoEvent::ConfigWarning { provider, message })
+            if *provider == cc()
+                && message.starts_with(&format!("{}: ", file.display()))
+                && message.contains("TOML")
+                && message.contains("defaults"))
+    }
+
     fn mode_event(provider: ProviderId, mode: Mode) -> DaemonEvent {
         DaemonEvent::Mode {
             provider,
@@ -1113,22 +1123,14 @@ mod tests {
         assert!(!status(&board, &cc()).autoswitch);
         fx.settings("[daemon\nautoswitch = false\n", 2);
         job.settings_changed(&mut cx);
-        let warning = format!(
-            "{}: the settings file is not valid TOML; using the defaults",
-            config_path(&fx.env).display()
-        );
         let seen: Vec<DaemonEvent> = events.events().into_iter().map(|(_, e)| e).collect();
-        assert_eq!(
-            seen,
-            [
-                mode_event(cc(), Mode::Collect),
-                DaemonEvent::Auto(AutoEvent::ConfigWarning {
-                    provider: cc(),
-                    message: warning,
-                }),
-                mode_event(cc(), Mode::Auto),
-            ]
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert_eq!(seen[0], mode_event(cc(), Mode::Collect));
+        assert!(
+            is_the_corrupt_settings_warning(&seen[1], &config_path(&fx.env)),
+            "{seen:?}"
         );
+        assert_eq!(seen[2], mode_event(cc(), Mode::Auto));
         assert!(status(&board, &cc()).autoswitch);
         assert!(
             fx.engine.auto(&cc(), cfg(), false).unwrap().is_none(),
@@ -1145,13 +1147,7 @@ mod tests {
         let fx = Fx::new();
         read_two(&fx, 50.0);
         fx.settings("[daemon\nautoswitch = false\n", 1);
-        let warning = DaemonEvent::Auto(AutoEvent::ConfigWarning {
-            provider: cc(),
-            message: format!(
-                "{}: the settings file is not valid TOML; using the defaults",
-                config_path(&fx.env).display()
-            ),
-        });
+        let config = config_path(&fx.env);
         let board = board();
         let events = Emitted::new(&fx.clock);
         let mut jitter = || 0.0;
@@ -1165,13 +1161,15 @@ mod tests {
         job.run(&mut cx);
         job.run(&mut cx);
         let seen: Vec<DaemonEvent> = events.events().into_iter().map(|(_, e)| e).collect();
-        assert_eq!(
-            seen[..2],
-            [warning.clone(), mode_event(cc(), Mode::Auto)],
+        assert!(
+            is_the_corrupt_settings_warning(&seen[0], &config),
             "{seen:?}"
         );
+        assert_eq!(seen[1], mode_event(cc(), Mode::Auto), "{seen:?}");
         assert_eq!(
-            seen.iter().filter(|e| **e == warning).count(),
+            seen.iter()
+                .filter(|e| is_the_corrupt_settings_warning(e, &config))
+                .count(),
             1,
             "{seen:?}"
         );

@@ -286,22 +286,27 @@ mod tests {
 
     #[test]
     fn the_text_shows_each_windows_rate_and_projection() {
+        let v = view();
+        let said = |window: usize| words::projection_text(&v.windows[window], NOW);
         assert_eq!(
-            human(&view(), None, "7d", NOW),
-            concat!(
-                "b@x.co (position 2), last 7d\n",
-                "\n",
-                "5h  9%  resets in 2h40m\n",
-                "  ▁▁▂  3 samples\n",
-                "  not enough data yet\n",
-                "\n",
-                "7d  30%  resets in 3d02h\n",
-                "  ▂▂▃  3 samples\n",
-                "  +5.0%/h · full in 12h00m\n",
-                "\n",
-                "Fable  2%  resets in 3d02h\n",
-                "  no samples\n",
-                "  +0.3%/h · lasts until it resets\n",
+            human(&v, None, "7d", NOW),
+            format!(
+                "b@x.co (position 2), last 7d\n\
+                 \n\
+                 5h  9%  resets in 2h40m\n\
+                 \x20 ▁▁▂  3 samples\n\
+                 \x20 {}\n\
+                 \n\
+                 7d  30%  resets in 3d02h\n\
+                 \x20 ▂▂▃  3 samples\n\
+                 \x20 {}\n\
+                 \n\
+                 Fable  2%  resets in 3d02h\n\
+                 \x20 no samples\n\
+                 \x20 {}\n",
+                said(0),
+                said(1),
+                said(2)
             )
         );
     }

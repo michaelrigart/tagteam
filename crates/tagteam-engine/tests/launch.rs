@@ -278,11 +278,15 @@ fn an_unreadable_rescue_refuses_a_due_launch_naming_the_damaged_files() {
 
         fx.kc.set_fail_write(SERVICE, false);
         let err = refused(result);
+        assert_eq!(err.kind(), "rescue-pending", "{case}");
         assert_eq!(
             err.to_string(),
-            format!(
-                "a@x.co (position 1) has a refreshed token that is not in the vault yet: {detail}; retry once the vault can be written"
-            ),
+            EngineError::RescuePending {
+                position: 1,
+                label: "a@x.co".into(),
+                detail,
+            }
+            .to_string(),
             "{case}"
         );
         assert_eq!(token_requests(&fx), 0, "{case}");
@@ -1968,17 +1972,27 @@ mod hooked {
         let cases = [
             (
                 "rescued",
-                "a@x.co (position 1) has a refreshed token that is not in the vault yet: the refresh succeeded, but the vault could not be written; the new token is in rescue/; retry once the vault can be written",
+                EngineError::RescuePending {
+                    position: 1,
+                    label: "a@x.co".into(),
+                    detail: "the refresh succeeded, but the vault could not be written; the new token is in rescue/".into(),
+                }
+                .to_string(),
             ),
             (
                 "unpersisted",
-                "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; run `tagteam login 1`",
+                EngineError::NeedsRelogin {
+                    position: 1,
+                    label: "a@x.co".into(),
+                    remedy: "run `tagteam login 1`".into(),
+                }
+                .to_string(),
             ),
             // Built in the loop: it names the planted file.
-            ("rescue unreadable", ""),
+            ("rescue unreadable", String::new()),
             (
                 "conflict",
-                "position 1 (a@x.co)'s session profile and the vault both moved since they last agreed; run `tagteam login 1` to resolve it",
+                "position 1 (a@x.co)'s session profile and the vault both moved since they last agreed; run `tagteam login 1` to resolve it".to_owned(),
             ),
         ];
         for (case, refusal) in cases {
@@ -1994,10 +2008,12 @@ mod hooked {
                         fs::create_dir_all(&dir).unwrap();
                         let planted = dir.join(format!("{a}-0-000000000000.json"));
                         fs::write(&planted, "{ torn").unwrap();
-                        refusal = format!(
-                            "a@x.co (position 1) has a refreshed token that is not in the vault yet: {} cannot be read; retry once the vault can be written",
-                            planted.display()
-                        );
+                        refusal = EngineError::RescuePending {
+                            position: 1,
+                            label: "a@x.co".into(),
+                            detail: format!("{} cannot be read", planted.display()),
+                        }
+                        .to_string();
                     }
                     "conflict" => {
                         fx.rotate_profile(&profile, "rt-a-2");

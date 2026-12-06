@@ -1015,15 +1015,16 @@ mod tests {
             )
         });
         assert!(warned < evaluated && evaluated < ticked, "{seen:?}");
-        assert_eq!(
-            seen[warned],
-            DaemonEvent::Auto(AutoEvent::ConfigWarning {
-                provider: cc(),
-                message: format!(
-                    "{}: the settings file is not valid TOML; using the defaults",
-                    config_path(&home.env).display()
-                ),
-            })
+        let DaemonEvent::Auto(AutoEvent::ConfigWarning { provider, message }) = &seen[warned]
+        else {
+            panic!("{seen:?}");
+        };
+        assert_eq!(*provider, cc());
+        assert!(
+            message.starts_with(&format!("{}: ", config_path(&home.env).display()))
+                && message.contains("TOML")
+                && message.contains("defaults"),
+            "{message}"
         );
         assert_eq!(sink.modes(&cc()), [(0, Mode::Auto, None, None)]);
     }

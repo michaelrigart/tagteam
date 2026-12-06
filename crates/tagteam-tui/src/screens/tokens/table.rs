@@ -1737,6 +1737,32 @@ mod tests {
         crate::view::areas(state, Rect::new(0, 0, w, h)).body.y + n
     }
 
+    /// The footnotes the engine writes for the report `state` holds, with the TUI's `≥` and the
+    /// unreadable files.
+    fn footnotes(state: &State) -> Vec<words::Footnote> {
+        let report = state.tokens.levels[0].report.as_ref().expect("a report");
+        words::token_footnotes(report, "≥", true)
+    }
+
+    /// The six rows of the five footnotes of a report with an unpriced model, skipped lines,
+    /// unreadable files and a price override, at 80 columns: the TUI's indent and marks round
+    /// the engine's words, and the price note's sentence broken after its first 66 characters.
+    fn note_rows(state: &State) -> Vec<String> {
+        let notes = footnotes(state);
+        let [unpriced, lower, skipped, unreadable, price] = &notes[..] else {
+            panic!("{notes:?}");
+        };
+        let (head, tail) = price.text.split_at(66);
+        vec![
+            format!("   {}", unpriced.text),
+            format!(" ≥ {}", lower.text),
+            format!("   {}", skipped.text),
+            format!("   {}", unreadable.text),
+            format!(" $ {head}"),
+            format!("   {}", tail.trim_start()),
+        ]
+    }
+
     #[test]
     fn a_day_report_at_80_columns() {
         // Spec §5.3: period, account, input, output, total and cost; the period once per day;
@@ -1744,6 +1770,10 @@ mod tests {
         // notes, each after a blank row (T5-23, T5-24).
         let state = showing(days(), |_| {});
         let lines = body_of(&state, 80, 24, NOW_MS);
+        let notes = footnotes(&state);
+        let [lower, price] = &notes[..] else {
+            panic!("{notes:?}");
+        };
         assert_eq!(lines[0], bar_row(DAY_BAR, "indexed 14:12", 80));
         assert_eq!(
             lines[1..16],
@@ -1761,9 +1791,8 @@ mod tests {
                 "           412 responses · cache write 4.1M (5m 3.0M, 1h 1.1M)".to_owned(),
                 "           cache read 88.0M".to_owned(),
                 String::new(),
-                " ≥ at least: 2 subagent responses are still being counted".to_owned(),
-                " $ what this would cost on the API at list prices of 2026-10-01; not your bill"
-                    .to_owned(),
+                format!(" ≥ {}", lower.text),
+                format!(" $ {}", price.text),
             ]
         );
         assert_eq!(
@@ -1781,6 +1810,10 @@ mod tests {
         // `Enter` opens, then its numbers, all `DETAIL_INDENT` in.
         let mut state = showing(days(), |_| {});
         let lines = body_of(&state, 80, 24, NOW_MS);
+        let notes = footnotes(&state);
+        let [lower, price] = &notes[..] else {
+            panic!("{notes:?}");
+        };
         assert_eq!(
             lines[9..16],
             [
@@ -1789,8 +1822,8 @@ mod tests {
                 "           412 responses · cache write 4.1M (5m 3.0M, 1h 1.1M)",
                 "           cache read 88.0M",
                 "",
-                " ≥ at least: 2 subagent responses are still being counted",
-                " $ what this would cost on the API at list prices of 2026-10-01; not your bill",
+                &format!(" ≥ {}", lower.text),
+                &format!(" $ {}", price.text),
             ]
         );
         let numbers = "412 responses · cache write 4.1M (5m 3.0M, 1h 1.1M)";
@@ -1875,14 +1908,7 @@ mod tests {
         });
         let lines = body_of(&state, 80, 40, NOW_MS);
         let total = lines.iter().position(|l| l.starts_with(" TOTAL")).unwrap();
-        let notes = [
-            "   No price for claude-test-9: counted without cost (≥ marks a partial cost).",
-            " ≥ at least: 2 subagent responses are still being counted",
-            "   12 transcript lines could not be read, so these totals may be low.",
-            "   3 transcript files could not be read; the next refresh tries again.",
-            " $ what this would cost on the API at list prices of 2026-10-01, with",
-            "   config.toml's for claude-opus-5-5; not your bill",
-        ];
+        let notes = note_rows(&state);
         // The detail is a blank row and three more, then a blank row.
         let at = total + 5;
         assert_eq!(lines[at], "", "{lines:?}");
@@ -1893,7 +1919,7 @@ mod tests {
             let text: String = notes[n].chars().skip(3).collect();
             letters(&[(" ", 't'), (&mark, role), (" ", 't'), (&text, 'm')])
         };
-        let plain = |n: usize| letters(&[(notes[n], 'm')]);
+        let plain = |n: usize| letters(&[(&notes[n], 'm')]);
         let rows = [
             (0, plain(0)),
             (1, mark(1, 'w')),
@@ -2399,6 +2425,10 @@ mod tests {
             ],
         );
         let lines = body_of(&sessions, 80, 24, NOW_MS);
+        let notes = footnotes(&sessions);
+        let [price] = &notes[..] else {
+            panic!("{notes:?}");
+        };
         assert_eq!(
             lines[0],
             bar_row(
@@ -2423,8 +2453,7 @@ mod tests {
                 "           /Users/alex/Code/tagteam · 2026-09-20 09:12 – 2026-09-20 11:40"
                     .to_owned(),
                 String::new(),
-                " $ what this would cost on the API at list prices of 2026-10-01; not your bill"
-                    .to_owned(),
+                format!(" $ {}", price.text),
             ]
         );
         let month = PeriodKey::Month {
@@ -3027,20 +3056,10 @@ mod tests {
             r.index.unreadable_files = 3;
             r.price_overrides = vec!["claude-opus-5-5".into()];
         });
+        let mut want = vec![String::new()];
+        want.extend(note_rows(&state));
         let seen = scrolled_below(&mut state);
-        assert_eq!(
-            seen[seen.len() - 7..],
-            [
-                "",
-                "   No price for claude-test-9: counted without cost (≥ marks a partial cost).",
-                " ≥ at least: 2 subagent responses are still being counted",
-                "   12 transcript lines could not be read, so these totals may be low.",
-                "   3 transcript files could not be read; the next refresh tries again.",
-                " $ what this would cost on the API at list prices of 2026-10-01, with",
-                "   config.toml's for claude-opus-5-5; not your bill",
-            ],
-            "{seen:?}"
-        );
+        assert_eq!(seen[seen.len() - 7..], want[..], "{seen:?}");
     }
 
     #[test]
@@ -3162,7 +3181,7 @@ mod tests {
         let empty = showing(vec![], |_| {});
         let lines = body_of(&empty, 80, 24, NOW_MS);
         assert_eq!(lines[0], bar_row(DAY_BAR, "indexed 14:12", 80));
-        assert_eq!(lines[1], " No token usage in this range.");
+        assert_eq!(lines[1], format!(" {}", words::NO_TOKEN_USAGE));
         assert_eq!(lines[2], "");
     }
 
@@ -3189,7 +3208,7 @@ mod tests {
         let built = showing(vec![], |_| {});
         assert_eq!(
             body_of(&built, 80, 24, NOW_MS)[1],
-            " No token usage in this range."
+            format!(" {}", words::NO_TOKEN_USAGE)
         );
     }
 
@@ -3200,12 +3219,12 @@ mod tests {
             r.index.unreadable_files = 3;
         });
         let lines = body_of(&state, 80, 24, NOW_MS);
-        assert_eq!(lines[1], " No token usage in this range.");
+        assert_eq!(lines[1], format!(" {}", words::NO_TOKEN_USAGE));
         assert_eq!(
             lines[2..4],
             [
-                " 12 transcript lines could not be read, so these totals may be low.",
-                " 3 transcript files could not be read; the next refresh tries again.",
+                format!(" {}", words::skipped_transcript_lines(12)),
+                format!(" {}.", words::unreadable_transcripts(3)),
             ]
         );
         assert_eq!(lines[4], "");
@@ -3215,7 +3234,7 @@ mod tests {
     fn an_empty_report_without_warnings_shows_only_the_empty_message() {
         let state = showing(vec![], |_| {});
         let lines = body_of(&state, 80, 24, NOW_MS);
-        assert_eq!(lines[1], " No token usage in this range.");
+        assert_eq!(lines[1], format!(" {}", words::NO_TOKEN_USAGE));
         assert!(lines[2..].iter().all(|l| l.is_empty()), "{lines:?}");
     }
 
@@ -3956,15 +3975,14 @@ mod tests {
     }
 
     /// What the selected row's detail must let a person read (B25), as T5-23 lays it out: its
-    /// identity, its numbers, the rest; then the price table's note.
-    const DETAIL: [&str; 7] = [
+    /// identity, its numbers, the rest.
+    const DETAIL: [&str; 6] = [
         "SELECTED  session 3f2a9c1d · 1 a1@x.co   ⏎ its models",
         "412 responses · cache write 4.1M (5m 3.0M, 1h 1.1M)",
         "cache read 88.0M",
         "/Users/alex/Code/ExampleCorp/portal-feature-user-manuals",
         "2026-09-20 09:12 – 2026-09-20 11:40",
         "claude-opus-5-5, claude-sonnet-5-5",
-        "$ what this would cost on the API at list prices of 2026-10-01; not your bill",
     ];
 
     #[test]
@@ -3990,6 +4008,12 @@ mod tests {
         for value in DETAIL {
             assert!(reads(below, value), "{value}: {below:?}");
         }
+        let notes = footnotes(&state);
+        let [price] = &notes[..] else {
+            panic!("{notes:?}");
+        };
+        let value = format!("$ {}", price.text);
+        assert!(reads(below, &value), "{value}: {below:?}");
         assert!(
             !lines.iter().any(|l| l.contains("J K:")),
             "it all fits: {lines:?}"
@@ -4020,12 +4044,16 @@ mod tests {
         // R21 at 80×24 (`crowded`): the table keeps three rows; the detail and the notes below
         // it scroll (B25).
         let mut state = crowded();
+        let engine = footnotes(&state);
+        let [unpriced, lower, skipped, unreadable, price] = &engine[..] else {
+            panic!("{engine:?}");
+        };
         let notes = [
-            "No price for claude-test-1, claude-test-2, claude-test-3, claude-test-4, claude-test-5, claude-test-6, claude-test-7, claude-test-8, claude-test-9, claude-test-10, claude-test-11, claude-test-12: counted without cost (≥ marks a partial cost).",
-            "≥ at least: 1 subagent response is still being counted",
-            "12 transcript lines could not be read, so these totals may be low.",
-            "3 transcript files could not be read; the next refresh tries again.",
-            "$ what this would cost on the API at list prices of 2026-10-01, with config.toml's for claude-opus-5-5, claude-sonnet-5-5; not your bill",
+            unpriced.text.clone(),
+            format!("≥ {}", lower.text),
+            skipped.text.clone(),
+            unreadable.text.clone(),
+            format!("$ {}", price.text),
         ];
         let lines = draw(&state, 80, 24);
         let total = lines.iter().position(|l| l.starts_with(" TOTAL")).unwrap();
@@ -4044,7 +4072,11 @@ mod tests {
             let total = lines.iter().position(|l| l.starts_with(" TOTAL")).unwrap();
             seen.extend(lines[total + 1..21].iter().cloned());
         }
-        for value in DETAIL[..6].iter().chain(&notes) {
+        for value in DETAIL
+            .iter()
+            .copied()
+            .chain(notes.iter().map(String::as_str))
+        {
             assert!(reads(&seen, value), "{value}: {seen:?}");
         }
         for _ in 0..40 {
@@ -4175,13 +4207,16 @@ mod tests {
         assert!(lines[20].starts_with(" J K: lines 1–"), "{lines:?}");
         assert!(lines[21].starts_with("the store could not"), "{lines:?}");
         // Every line below the total, read by scrolling: each long piece whole.
+        let engine = footnotes(&state);
+        let [unpriced, price] = &engine[..] else {
+            panic!("{engine:?}");
+        };
         let seen = scrolled_below(&mut state);
         for value in [
             project.clone(),
             format!("{long}, claude-sonnet-5-5"),
-            format!("No price for {long}: counted without cost (≥ marks a partial cost)."),
-            "$ what this would cost on the API at list prices of 2026-10-01; not your bill"
-                .to_owned(),
+            unpriced.text.clone(),
+            format!("$ {}", price.text),
         ] {
             assert!(reads(&seen, &value), "{seen:?}");
         }
@@ -4269,11 +4304,12 @@ mod tests {
         assert_eq!(lines[total + 1], "", "{lines:?}");
         assert_eq!(lines[total + 2], format!(" {}", DETAIL[0]), "{lines:?}");
         assert!(lines[20].starts_with(" J K: lines 1–"), "{lines:?}");
+        let engine = footnotes(&state);
+        let [unpriced, _] = &engine[..] else {
+            panic!("{engine:?}");
+        };
         let seen = scrolled_below(&mut state);
-        for value in [
-            format!("{long}, claude-sonnet-5-5"),
-            format!("No price for {long}: counted without cost (≥ marks a partial cost)."),
-        ] {
+        for value in [format!("{long}, claude-sonnet-5-5"), unpriced.text.clone()] {
             assert!(reads(&seen, &value), "{seen:?}");
         }
         assert!(!seen.iter().any(|l| l.contains('…')), "{seen:?}");
@@ -4299,15 +4335,14 @@ mod tests {
         if let Some(report) = state.tokens.levels[0].report.as_mut() {
             report.unpriced_models = names.clone();
         }
-        let note = format!(
-            "No price for {}: counted without cost (≥ marks a partial cost).",
-            names.join(", ")
-        );
+        let engine = footnotes(&state);
+        let note = engine[0].text.clone();
+        assert!(note.contains(&names.join(", ")), "{note}");
         assert!(width_of(&note) > 3 * 79, "longer than three rows");
         let seen = scrolled_below(&mut state);
         assert!(reads(&seen, &note), "{seen:?}");
         let lines = draw(&state, 80, 24);
-        let tail = "claude-model-20: counted without cost (≥ marks a partial cost).";
+        let tail = &note[note.rfind("claude-model-20").unwrap()..];
         assert!(reads(&lines, tail), "the last window: {lines:?}");
     }
 

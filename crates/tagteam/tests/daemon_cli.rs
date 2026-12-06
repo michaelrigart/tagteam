@@ -20,11 +20,28 @@ use common::{
 };
 use serde_json::{Value, json};
 use tagteam_cc::CLAUDE_CODE;
+use tagteam_core::autoswitch::NoSwitchReason;
 use tagteam_core::{AccountId, ProviderId, WindowKind};
+use tagteam_engine::words::{self, NoSwitchFacts};
 use tagteam_provider::Env;
 use tagteam_provider::profile::{ProfileMarker, canonical_profile_path};
 
 const INSIDE: &str = "this command cannot run inside a `tagteam run` session";
+
+/// The no-switch sentence for b at 60 % (5h 10 %, 7d 60 %) under the default threshold.
+fn staying_words() -> String {
+    words::no_switch(
+        NoSwitchReason::BelowThreshold,
+        &NoSwitchFacts {
+            detail: "",
+            used_pct: None,
+            windows: Some("5h 10% · 7d 60%◂"),
+            threshold: 90.0,
+            frees_at: None,
+            display_name: "",
+        },
+    )
+}
 
 /// `a@x.co` at position 1 and `b@x.co` at 2, live. b is at 60 % of its 7d window and a at
 /// 20 %, read now, so a tick stays. Notifications are off.
@@ -146,7 +163,7 @@ fn human_output_has_auto_s_tick_lines_and_the_daemon_s_own() {
     staying(d.path());
     let mut running = Running::spawn(daemon(d.path(), &[]));
     running.wait_for(Duration::from_secs(20), "its first tick", |out| {
-        out.contains("no switch needed (5h 10% · 7d 60%◂, switches at 90%)")
+        out.contains("#2 b@x.co  60%")
     });
     let pid = running.child.id();
     running.signal(libc::SIGTERM);
@@ -154,15 +171,14 @@ fn human_output_has_auto_s_tick_lines_and_the_daemon_s_own() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(text(&out.stderr), "");
     let lines = untimed(&out.stdout);
-    assert_eq!(
-        lines[0],
-        format!("daemon started (pid {pid}); Ctrl-C stops it")
+    assert!(
+        lines[0].contains(&format!("pid {pid}")) && lines[0].contains("Ctrl-C"),
+        "{}",
+        lines[0]
     );
     assert!(lines.contains(&"mode auto".to_owned()), "{lines:?}");
     assert!(
-        lines.contains(
-            &"#2 b@x.co  60%  no switch needed (5h 10% · 7d 60%◂, switches at 90%)".to_owned()
-        ),
+        lines.contains(&format!("#2 b@x.co  60%  {}", staying_words())),
         "{lines:?}"
     );
     assert_eq!(lines.last().unwrap(), "stopped");
@@ -215,11 +231,15 @@ fn a_second_daemon_says_it_waits_and_takes_over_when_the_first_stops() {
         out.contains(r#""event":"no-switch""#)
     });
     let mut second = Running::spawn(daemon(d.path(), &["--json"]));
-    let notice = format!(
-        "note: a daemon already runs (pid {}); waiting for it to stop\n",
-        first.child.id()
+    let first_pid = format!("pid {}", first.child.id());
+    second.wait_for_stderr(Duration::from_secs(20), "its notice", |err| {
+        err.contains(&first_pid) && err.ends_with('\n')
+    });
+    let notice = second.stderr();
+    assert!(
+        notice.starts_with("note: ") && notice.matches('\n').count() == 1,
+        "{notice:?}"
     );
-    second.wait_for_stderr(Duration::from_secs(20), "its notice", |err| err == notice);
     assert_eq!(second.stdout(), "", "nothing ran while it waited");
     first.signal(libc::SIGTERM);
     assert_eq!(first.finish(Duration::from_secs(10)).status.code(), Some(0));

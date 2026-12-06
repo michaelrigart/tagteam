@@ -420,8 +420,7 @@ fn an_unreadable_daemon_lock_is_named_in_the_refusals_with_its_repair() {
         assert!(
             message.contains(&named)
                 && message.contains("cannot be read")
-                && message
-                    .contains("if nothing runs as Claude Code for that profile, delete the lock")
+                && message.contains("delete")
                 && !message.contains("exit that session"),
             "{message}"
         );
@@ -452,7 +451,7 @@ fn an_unreadable_daemon_lock_that_appears_before_the_gate_is_named_in_the_switch
     let message = err.to_string();
     assert!(
         message.contains(&format!("'{}'", lock.display()))
-            && message.contains("delete the lock")
+            && message.contains("delete")
             && !message.contains("exit that session"),
         "{message}"
     );

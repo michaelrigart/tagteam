@@ -15,7 +15,9 @@ use predicates::prelude::PredicateBooleanExt;
 use serde_json::{Value, json};
 use tagteam::prompt::ARGV_TOKEN_WARNING;
 use tagteam_core::AccountId;
+use tagteam_engine::error::{DeletionRefusal, EngineError, GuardScope};
 use tagteam_engine::store::Store;
+use tagteam_engine::words;
 use tagteam_provider::mock_server::{MockReply, MockServer};
 use tagteam_provider::{Env, FileKeychain, Keychain};
 
@@ -431,14 +433,23 @@ fn list_and_status_mark_quarantined_accounts() {
     let (a, b) = two_accounts(d.path());
     quarantine(d.path(), &a);
     quarantine(d.path(), &b);
-    offline(d.path()).arg("list").assert().success().stdout(
-        "    #  ACCOUNT\n    1  a@x.co   needs a new login\n *  2  b@x.co   needs a new login\n",
-    );
     offline(d.path())
-        .arg("status")
+        .arg("list")
         .assert()
         .success()
-        .stdout("Live: b@x.co (position 2 of 2), needs a new login\n");
+        .stdout(format!(
+            "    #  ACCOUNT\n    1  a@x.co   {0}\n *  2  b@x.co   {0}\n",
+            words::NEEDS_LOGIN
+        ));
+    let status = offline(d.path()).arg("status").output().unwrap();
+    assert!(status.status.success());
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(
+        status.lines().count() == 1
+            && status.contains("b@x.co (position 2 of 2)")
+            && status.ends_with(&format!(", {}\n", words::NEEDS_LOGIN)),
+        "{status}"
+    );
     let out = offline(d.path()).args(["list", "--json"]).output().unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["accounts"][0]["usageStatus"], "relogin_required");
@@ -448,7 +459,12 @@ fn list_and_status_mark_quarantined_accounts() {
 fn a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message() {
     // §7.2: a quarantined target is never refreshed; one that would need it is refused as
     // Dead is, before anything is locked or written.
-    const MESSAGE: &str = "a@x.co (position 1) needs a new login: its stored refresh token can no longer be used; run `tagteam login 1`";
+    let message = EngineError::NeedsRelogin {
+        position: 1,
+        label: "a@x.co".to_owned(),
+        remedy: "run `tagteam login 1`".to_owned(),
+    }
+    .to_string();
     let d = tempfile::tempdir().unwrap();
     let (a, _) = two_accounts(d.path());
     quarantine(d.path(), &a);
@@ -457,7 +473,7 @@ fn a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message()
         .args(["switch", "1"])
         .assert()
         .code(1)
-        .stderr(format!("tagteam: {MESSAGE}\n"));
+        .stderr(format!("tagteam: {message}\n"));
     let out = offline(d.path())
         .args(["switch", "1", "--json"])
         .assert()
@@ -467,7 +483,7 @@ fn a_quarantined_target_that_needs_a_refresh_is_refused_with_a_relogin_message()
         .clone();
     assert_eq!(
         serde_json::from_slice::<Value>(&out).unwrap(),
-        json!({"schemaVersion": 1, "error": {"type": "relogin-required", "message": MESSAGE}})
+        json!({"schemaVersion": 1, "error": {"type": "relogin-required", "message": message}})
     );
     assert_eq!(live_email(d.path()), "b@x.co");
 }
@@ -493,24 +509,13 @@ fn an_unreadable_rescue_blocks_the_switch_and_names_the_file() {
     let v: Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(v["error"]["type"], "rescue-pending");
     let message = v["error"]["message"].as_str().unwrap();
-    assert!(
-        message.starts_with(
-            "a@x.co (position 1) has a refreshed token that is not in the vault yet: "
-        ),
-        "{message}"
-    );
+    assert!(message.starts_with("a@x.co (position 1)"), "{message}");
     assert!(message.contains(&name), "{message}");
-    assert!(
-        message.ends_with("; retry once the vault can be written"),
-        "{message}"
-    );
     offline(d.path())
         .args(["switch", "1"])
         .assert()
         .code(1)
-        .stderr(predicates::str::starts_with(
-            "tagteam: a@x.co (position 1) has a refreshed token that is not in the vault yet: ",
-        ));
+        .stderr(predicates::str::starts_with("tagteam: a@x.co (position 1)"));
     assert_eq!(live_email(d.path()), "b@x.co");
 }
 
@@ -570,7 +575,7 @@ fn the_binary_names_the_live_item_from_the_secure_storage_dir_it_was_started_wit
         .assert()
         .code(1)
         .stderr(predicates::str::contains(
-            "there is no live login to add; log in with `claude` first",
+            EngineError::NoLiveLogin { launch: "claude" }.to_string(),
         ));
 }
 
@@ -593,7 +598,10 @@ fn remove_reports_deletion_refused_when_the_live_login_lives_in_the_profile() {
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "{\"schemaVersion\":1,\"error\":{\"type\":\"deletion-refused\",\"message\":\"the live login's files are inside what this would delete, since the environment names it; nothing was deleted (tagteam never deletes the live login)\"}}\n"
+        format!(
+            "{{\"schemaVersion\":1,\"error\":{{\"type\":\"deletion-refused\",\"message\":\"{}\"}}}}\n",
+            DeletionRefusal::LiveLoginInside(GuardScope::ProfileEntry)
+        )
     );
     let list = cmd(d.path()).args(["list", "--json"]).output().unwrap();
     let v: Value = serde_json::from_slice(&list.stdout).unwrap();

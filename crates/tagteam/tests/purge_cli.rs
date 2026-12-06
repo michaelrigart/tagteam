@@ -11,6 +11,8 @@ use std::path::Path;
 use common::{LOCKED, cc_profile, cmd, live_email, two_fresh_accounts};
 use serde_json::{Value, json};
 use tagteam_core::{AccountId, ProviderId};
+use tagteam_engine::EngineError;
+use tagteam_engine::error::{DeletionRefusal, GuardScope};
 use tagteam_engine::store::{NewAccount, Store};
 use tagteam_engine::vault::SERVICE;
 use tagteam_provider::{Env, FileKeychain, Identity, Keychain, Read};
@@ -70,14 +72,29 @@ fn a_full_purge_reports_in_json_and_keeps_the_settings_and_the_live_login() {
 fn the_result_in_words_names_each_account() {
     let d = tempfile::tempdir().unwrap();
     two_fresh_accounts(d.path());
-    cmd(d.path())
+    let out = cmd(d.path())
         .args(["purge", "--yes"])
         .assert()
         .success()
-        .stdout(
-            "Purged a@x.co (position 1).\nPurged b@x.co (position 2).\nEmptied the store and deleted the log.\n",
-        )
-        .stderr("");
+        .stderr("")
+        .get_output()
+        .stdout
+        .clone();
+    // A line per account, with its email and position; then what the full purge emptied.
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.ends_with('\n'), "{text:?}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text:?}");
+    for (line, (email, position)) in lines
+        .iter()
+        .zip([("a@x.co", "position 1"), ("b@x.co", "position 2")])
+    {
+        assert!(line.contains(email) && line.contains(position), "{line}");
+    }
+    assert!(
+        lines[2].contains("store") && lines[2].contains("log"),
+        "{text:?}"
+    );
 }
 
 #[test]
@@ -440,11 +457,17 @@ fn a_purge_that_would_delete_the_live_login_reports_deletion_refused_with_the_en
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let message = EngineError::AtPath {
+        path: data.join("displaced"),
+        source: Box::new(EngineError::DeletionRefused {
+            why: DeletionRefusal::LiveLoginInside(GuardScope::ProfileEntry),
+        }),
+    }
+    .to_string();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         format!(
-            "{{\"schemaVersion\":1,\"error\":{{\"type\":\"deletion-refused\",\"message\":\"{}/displaced: the live login's files are inside what this would delete, since the environment names it; nothing was deleted (tagteam never deletes the live login)\"}}}}\n",
-            data.display()
+            "{{\"schemaVersion\":1,\"error\":{{\"type\":\"deletion-refused\",\"message\":\"{message}\"}}}}\n"
         )
     );
     assert!(keychain(d.path()).find(SERVICE, &a).is_present());

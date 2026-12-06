@@ -14,6 +14,7 @@ use common::{cc_profile, cmd, seed_home, std_cmd, two_accounts};
 use serde_json::{Value, json};
 use tagteam_cc::ClaudeCode;
 use tagteam_cc::live::Platform;
+use tagteam_engine::EngineError;
 use tagteam_engine::registry::ProviderRegistry;
 use tagteam_engine::transfer::{self, Decoded, IdentityFile, Need};
 use tagteam_engine::vault::SERVICE;
@@ -216,10 +217,17 @@ fn a_bad_recipient_is_a_usage_error_that_never_quotes_it() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "tagteam: --recipient: a recipient must be an age1… or ssh-ed25519 public key\n"
+    // One `tagteam: ` line naming the flag and the two kinds of key it takes, never the value.
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.starts_with("tagteam: --recipient: ") && err.matches('\n').count() == 1,
+        "{err:?}"
     );
+    assert!(err.ends_with('\n'), "{err:?}");
+    for token in ["age1", "ssh-ed25519"] {
+        assert!(err.contains(token), "{token}: {err:?}");
+    }
+    assert!(!err.contains("SECRETVALUE"), "{err:?}");
     let out = cmd(root.path())
         .current_dir(root.path())
         .args(["export", "x.age", "--recipient", SSH_PK, "--plaintext"])
@@ -260,10 +268,12 @@ fn an_export_with_every_account_broken_is_nothing_exported_and_writes_no_file() 
     assert_eq!(v["error"]["type"], "nothing-exported");
     assert_eq!(v["error"]["message"], "no account was exported");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("warning: #1 a@x.co was not exported: it has no stored credential"),
-        "{err}"
-    );
+    // The line names the account and what it lacks; the reason's words are the engine's.
+    let line = err
+        .lines()
+        .find(|line| line.starts_with("warning: #1 a@x.co "))
+        .unwrap_or_else(|| panic!("{err}"));
+    assert!(line.contains("stored credential"), "{line}");
     assert!(!file.exists());
     assert_eq!(
         left_beside(root.path()),
@@ -308,10 +318,17 @@ fn a_named_broken_account_is_a_hard_error_and_leaves_no_file() {
     assert_eq!(out.status.code(), Some(1));
     let v = json_of(&out.stdout);
     assert_eq!(v["error"]["type"], "account-broken");
-    assert_eq!(
-        v["error"]["message"],
-        "position 1 cannot be exported: it has no stored credential"
-    );
+    // `AccountBroken`'s own words, then the reason the engine gives for a missing vault copy.
+    let message = v["error"]["message"].as_str().unwrap();
+    let lead = EngineError::AccountBroken {
+        position: 1,
+        reason: String::new(),
+    }
+    .to_string();
+    let reason = message
+        .strip_prefix(&lead)
+        .unwrap_or_else(|| panic!("{message}"));
+    assert!(reason.contains("stored credential"), "{message}");
     assert!(!file.exists());
     assert_eq!(
         left_beside(root.path()),
@@ -397,11 +414,17 @@ fn a_plaintext_export_moves_both_accounts_to_another_home() {
         .output()
         .unwrap();
     assert!(again.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&again.stdout),
-        "skipped  #1 a@x.co: already stored; pass --force to replace it\n\
-         skipped  #2 b@x.co: already stored; pass --force to replace it\n"
-    );
+    // Each line names a stored account by position and email, and the flag that replaces it.
+    let again = String::from_utf8_lossy(&again.stdout);
+    let lines: Vec<&str> = again.lines().collect();
+    assert!(again.ends_with('\n'), "{again:?}");
+    assert_eq!(lines.len(), 2, "{again:?}");
+    for (line, who) in lines.iter().zip(["#1 a@x.co", "#2 b@x.co"]) {
+        assert!(
+            line.starts_with(&format!("skipped  {who}: ")) && line.contains("--force"),
+            "{line}"
+        );
+    }
 }
 
 #[test]

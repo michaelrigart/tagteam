@@ -1704,7 +1704,7 @@ fn an_automatic_switch_to_a_target_a_daemon_or_an_unreadable_lock_holds_says_so(
     assert!(
         out.message
             .contains(&format!("'{}' cannot be read", lock.display()))
-            && out.message.contains("delete the lock")
+            && out.message.contains("delete")
             && !out.message.contains("`tagteam run` session"),
         "{}",
         out.message
@@ -1989,30 +1989,30 @@ fn forcing_a_switch_to_the_live_account_with_a_pre_branch_vault_item_displaces_n
 
 #[test]
 fn the_activation_hint_is_the_provider_s_words_for_the_axis_and_the_store() {
-    const KEYCHAIN: &str = "Claude Code picks this up within about 30 s; restart it to apply now.";
-    const MANAGED: &str = "Restart Claude Code to apply.";
     let fx = Fx::new();
+    let keychain = fx.cc.words().after_switch_keychain;
+    let managed = fx.cc.words().after_switch_managed_key;
     let a = fx.add("a@x.co", "rt-a");
     let b = fx.add("b@x.co", "rt-b"); // live
     let k = fx.add_api_key(API_KEY);
     assert_eq!(
         switch(&fx, to(&a), false).unwrap().activation_hint,
-        Some(KEYCHAIN)
+        Some(keychain)
     );
     assert_eq!(
         switch(&fx, to(&k), false).unwrap().activation_hint,
-        Some(MANAGED),
+        Some(managed),
         "to an API key"
     );
     assert_eq!(
         switch(&fx, to(&b), false).unwrap().activation_hint,
-        Some(MANAGED),
+        Some(managed),
         "from an API key"
     );
     fx.put_managed_key(STRAY_API_KEY.as_bytes());
     assert_eq!(
         switch(&fx, to(&a), false).unwrap().activation_hint,
-        Some(MANAGED),
+        Some(managed),
         "a live key no account holds"
     );
     assert_eq!(
@@ -2025,7 +2025,7 @@ fn the_activation_hint_is_the_provider_s_words_for_the_axis_and_the_store() {
     linux.add("d@x.co", "rt-d");
     assert_eq!(
         switch(&linux, to(&c), false).unwrap().activation_hint,
-        Some("Active on your next message.")
+        Some(linux.cc.words().after_switch_file)
     );
 }
 

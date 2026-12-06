@@ -1974,6 +1974,7 @@ mod tests {
         let mut switch = switch_at(in_column(40));
         switch.trigger = Some("proactive".into());
         switch.to = Some(gone);
+        let sentence = tagteam_engine::words::event(&switch, None);
         arrived(
             &mut state,
             with(timeline_view(70, vec![], lanes), vec![switch]),
@@ -1987,12 +1988,10 @@ mod tests {
         let body = body_of(&state, 120, 40, NOW_MS);
         let row = body
             .iter()
-            .find(|r| r.contains("auto switched"))
+            .find(|r| r.contains(&sentence))
             .unwrap_or_else(|| panic!("no switch row: {body:?}"));
-        assert!(
-            row.ends_with("→ alex@personal.example (before it reached the limit)"),
-            "{row:?}"
-        );
+        assert!(row.ends_with(&sentence), "{row:?}");
+        assert!(sentence.contains("→ alex@personal.example"), "{sentence}");
     }
 
     /// `n` accounts added, one an hour before now, oldest first.

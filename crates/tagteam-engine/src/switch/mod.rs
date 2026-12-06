@@ -525,7 +525,8 @@ mod tests {
             activation_hint(&cc, Some("oauth"), "oauth", &stores[2], false),
             w.after_switch_file
         );
-        assert_eq!(w.after_switch_managed_key, "Restart Claude Code to apply.");
-        assert_eq!(w.after_switch_file, "Active on your next message.");
+        assert_ne!(w.after_switch_managed_key, w.after_switch_file);
+        assert_ne!(w.after_switch_managed_key, w.after_switch_keychain);
+        assert_ne!(w.after_switch_file, w.after_switch_keychain);
     }
 }

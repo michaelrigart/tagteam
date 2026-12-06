@@ -17,12 +17,13 @@ use std::time::{Duration, Instant};
 use common::{install_script, short_tempdir, std_cmd, two_fresh_accounts};
 use serde_json::{Value, json};
 use tagteam_core::AccountId;
+use tagteam_daemon::service::InstallError;
 use tagteam_engine::service::{ServiceKind, parse_unit, unit_path};
 use tagteam_provider::process::current_uid;
 use tagteam_provider::{Env, ProcessStamp, ProfileMarker, profile_path};
 
-const UNATTENDED: &str = "The daemon will switch accounts unattended; pause it with `tagteam config set daemon.autoswitch false`.\n";
-const LINGERING_OFF: &str = "lingering is off for tester, so systemd stops the daemon when you log out; `loginctl enable-linger tester` keeps it running";
+const PAUSE_COMMAND: &str = "tagteam config set daemon.autoswitch false";
+const ENABLE_LINGER: &str = "loginctl enable-linger tester";
 
 /// `tagteam <args>` as `platform` (`macos` or `linux`), with `<root>/bin` alone on `PATH`.
 fn service_cmd(root: &Path, platform: &str, args: &[&str]) -> Output {
@@ -36,6 +37,32 @@ fn service_cmd(root: &Path, platform: &str, args: &[&str]) -> Output {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// A stream's lines, each with its line end checked.
+fn lines_of(bytes: &[u8]) -> Vec<String> {
+    let all = text(bytes);
+    assert!(all.is_empty() || all.ends_with('\n'), "{all:?}");
+    all.lines().map(str::to_owned).collect()
+}
+
+/// An install's stdout: the line saying where the unit went (it names `path` and the unit's
+/// kind as `noun`), then the line that says how to pause the unattended daemon.
+fn assert_installed(out: &Output, noun: &str, path: &Path) {
+    let lines = lines_of(&out.stdout);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let place = path.display().to_string();
+    assert!(
+        lines[0].contains(noun) && lines[0].contains(&place),
+        "{lines:?}"
+    );
+    assert!(lines[1].contains(PAUSE_COMMAND), "{lines:?}");
+}
+
+/// The warning `install` gives when lingering is off for `tester`: it names the command that
+/// turns it on.
+fn assert_lingering_warning(warning: &str) {
+    assert!(warning.contains(ENABLE_LINGER), "{warning}");
 }
 
 fn json_of(out: &Output) -> Value {
@@ -160,13 +187,19 @@ fn install_and_uninstall_drive_systemd_through_the_systemctl_on_path() {
 
     let out = service_cmd(d.path(), "linux", &["--json", "daemon", "install"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let mut reply = json_of(&out);
+    let warnings = reply["warnings"].take();
     assert_eq!(
-        json_of(&out),
+        reply,
         json!({"schemaVersion": 1, "ok": true,
                "service": {"kind": "systemd", "path": path.display().to_string(),
                            "label": "tagteam.service"},
-               "started": true, "warnings": [LINGERING_OFF]})
+               "started": true, "warnings": null})
     );
+    let [warning] = warnings.as_array().unwrap().as_slice() else {
+        panic!("one warning expected: {warnings}");
+    };
+    assert_lingering_warning(warning.as_str().unwrap());
     assert_eq!(mode(&path), 0o600);
     assert_eq!(
         parse_unit(ServiceKind::Systemd, &fs::read_to_string(&path).unwrap())
@@ -186,14 +219,13 @@ fn install_and_uninstall_drive_systemd_through_the_systemctl_on_path() {
 
     let out = service_cmd(d.path(), "linux", &["daemon", "install", "--no-start"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        format!(
-            "Installed the systemd user unit at {}; it starts at the next login.\n{UNATTENDED}",
-            path.display()
-        )
+    assert_installed(&out, "systemd user unit", &path);
+    let warnings = lines_of(&out.stderr);
+    assert!(
+        warnings.len() == 1 && warnings[0].starts_with("warning: "),
+        "{warnings:?}"
     );
-    assert_eq!(text(&out.stderr), format!("warning: {LINGERING_OFF}\n"));
+    assert_lingering_warning(&warnings[0]);
     assert_eq!(
         calls(&bin, "systemctl")[3..],
         ["--user daemon-reload", "--user enable tagteam.service"]
@@ -215,9 +247,12 @@ fn install_and_uninstall_drive_systemd_through_the_systemctl_on_path() {
     );
     let out = service_cmd(d.path(), "linux", &["daemon", "uninstall"]);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(
-        text(&out.stdout),
-        format!("No systemd user unit is installed at {}.\n", path.display())
+    let lines = lines_of(&out.stdout);
+    assert!(
+        lines.len() == 1
+            && lines[0].contains("systemd user unit")
+            && lines[0].contains(&path.display().to_string()),
+        "{lines:?}"
     );
     assert_eq!(
         calls(&bin, "systemctl")[7..],
@@ -285,10 +320,12 @@ fn uninstall_says_what_it_did_for_each_of_its_three_outcomes() {
             "{platform}"
         );
         let out = service_cmd(d.path(), platform, &["daemon", "uninstall"]);
-        assert_eq!(
-            text(&out.stdout),
-            format!("No {noun} is installed at {}.\n", path.display()),
-            "{platform}"
+        let nothing = lines_of(&out.stdout);
+        assert!(
+            nothing.len() == 1
+                && nothing[0].contains(noun)
+                && nothing[0].contains(&path.display().to_string()),
+            "{platform}: {nothing:?}"
         );
 
         // Loaded without a file.
@@ -306,13 +343,12 @@ fn uninstall_says_what_it_did_for_each_of_its_three_outcomes() {
             "{platform}"
         );
         let out = service_cmd(d.path(), platform, &["daemon", "uninstall"]);
-        assert_eq!(
-            text(&out.stdout),
-            format!(
-                "Stopped the daemon; no unit file was left at {}.\n",
-                path.display()
-            ),
-            "{platform}"
+        let stopped = lines_of(&out.stdout);
+        assert!(
+            stopped.len() == 1
+                && stopped[0].contains(&path.display().to_string())
+                && !stopped[0].contains(noun),
+            "{platform}: {stopped:?}"
         );
         assert_eq!(
             calls(&bin, program).last().map(String::as_str),
@@ -333,13 +369,7 @@ fn install_on_macos_loads_the_agent_after_an_unload_that_finds_nothing() {
         .join("home/Library/LaunchAgents/io.github.michaelrigart.tagteam.plist");
     let out = service_cmd(d.path(), "macos", &["daemon", "install"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        format!(
-            "Installed the launchd agent at {}, and started the daemon.\n{UNATTENDED}",
-            path.display()
-        )
-    );
+    assert_installed(&out, "launchd agent", &path);
     assert_eq!(text(&out.stderr), "");
     assert_eq!(mode(&path), 0o600);
     let uid = current_uid();
@@ -361,7 +391,7 @@ fn without_a_service_manager_install_fails_naming_print() {
     assert_eq!(
         json_of(&out),
         json!({"schemaVersion": 1, "error": {"type": "no-service-manager",
-               "message": "systemctl was not found; `tagteam daemon install --print` prints the unit to install yourself"}})
+               "message": InstallError::NoManager("systemctl".into()).to_string()}})
     );
     assert!(!d.path().join("home/.config/systemd").exists());
 }
@@ -382,12 +412,14 @@ fn status_without_a_daemon_exits_3_with_the_service_s_state() {
     );
     let out = service_cmd(d.path(), "linux", &["daemon", "status"]);
     assert_eq!(out.status.code(), Some(3));
-    assert_eq!(
-        text(&out.stdout),
-        format!(
-            "The daemon is not running.\nService: the systemd user unit at {} is not installed; its state cannot be read (systemctl is not on PATH).\n",
-            unit.display()
-        )
+    let lines = lines_of(&out.stdout);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(!lines[0].contains("pid"), "{lines:?}");
+    assert!(
+        lines[1].starts_with("Service: ")
+            && lines[1].contains(&unit.display().to_string())
+            && lines[1].contains("systemctl"),
+        "{lines:?}"
     );
     launchctl(&bin);
     let agent = d
@@ -433,14 +465,8 @@ fn a_live_process_holding_the_daemon_lock_without_a_socket_is_running() {
         (&json!(true), &json!(me.pid), &Value::Null)
     );
     let out = service_cmd(d.path(), "linux", &["daemon", "status"]);
-    assert!(
-        text(&out.stdout).starts_with(&format!(
-            "A daemon runs as pid {}, but its socket does not answer; the log says why.\n",
-            me.pid
-        )),
-        "{}",
-        text(&out.stdout)
-    );
+    let lines = lines_of(&out.stdout);
+    assert!(lines[0].contains(&format!("pid {}", me.pid)), "{lines:?}");
     // The same record naming a process that has exited: not running.
     fs::write(&lock, record(me.start + 1)).unwrap();
     assert_eq!(

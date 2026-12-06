@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use common::{cmd, login, seed_home};
 use serde_json::{Value, json};
 use tagteam_cc::usage::format_iso8601;
+use tagteam_engine::EngineError;
 use tagteam_provider::{Env, FileKeychain};
 
 fn displaced_dir(root: &Path) -> PathBuf {
@@ -44,6 +45,21 @@ fn forced_over_a_stranger(root: &Path) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+/// `stdout` is exactly one line, and it holds every token and none of `absent`.
+fn assert_one_line(stdout: &[u8], tokens: &[&str], absent: &[&str]) {
+    let text = String::from_utf8_lossy(stdout);
+    assert!(
+        text.ends_with('\n') && text.matches('\n').count() == 1,
+        "{text:?}"
+    );
+    for token in tokens {
+        assert!(text.contains(token), "{token}: {text:?}");
+    }
+    for token in absent {
+        assert!(!text.contains(token), "{token}: {text:?}");
+    }
 }
 
 /// The second an ID carries, as the listing prints it.
@@ -97,17 +113,25 @@ fn the_human_listing_names_each_column_and_the_directory() {
         .get_output()
         .stdout
         .clone();
-    assert_eq!(
-        String::from_utf8(out).unwrap(),
-        format!(
-            "ID                              WHEN                  PROVIDER     REASON             IDENTITY       ACCOUNT  FP\n\
-             {id}  {}  claude-code  forced-activation  stranger@x.co  —        {}\n\
-             \n\
-             The files are {}/<ID>.json; tagteam never reads one back, so restoring one is manual.\n",
-            when(&id),
-            fp12(&id),
-            displaced_dir(d.path()).display()
-        )
+    let text = String::from_utf8(out).unwrap();
+    let table = format!(
+        "ID                              WHEN                  PROVIDER     REASON             IDENTITY       ACCOUNT  FP\n\
+         {id}  {}  claude-code  forced-activation  stranger@x.co  —        {}\n\
+         \n",
+        when(&id),
+        fp12(&id),
+    );
+    // The note after the table names where the files are: the directory and its file pattern.
+    let note = text
+        .strip_prefix(&table)
+        .unwrap_or_else(|| panic!("the table\n{table}is not the start of\n{text}"));
+    assert!(
+        note.ends_with('\n') && note.matches('\n').count() == 1,
+        "{note:?}"
+    );
+    assert!(
+        note.contains(&format!("{}/<ID>.json", displaced_dir(d.path()).display())),
+        "{note:?}"
     );
 }
 
@@ -116,11 +140,14 @@ fn a_fresh_machine_lists_nothing_and_creates_nothing() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("home");
     fs::create_dir_all(&home).unwrap();
-    cmd(d.path())
+    let out = cmd(d.path())
         .arg("displaced")
         .assert()
         .success()
-        .stdout("No displaced credentials.\n");
+        .get_output()
+        .stdout
+        .clone();
+    assert_one_line(&out, &["displaced"], &["WHEN"]);
     assert_eq!(
         listing(d.path()),
         json!({"schemaVersion": 1, "dir": displaced_dir(d.path()).to_str().unwrap(), "displaced": []})
@@ -139,17 +166,23 @@ const YES_ALONE: &str = "--yes confirms --purge; name the entries to delete with
 fn purge_with_yes_deletes_the_file_and_the_row() {
     let d = tempfile::tempdir().unwrap();
     let id = forced_over_a_stranger(d.path());
-    cmd(d.path())
+    let out = cmd(d.path())
         .args(["displaced", "--purge", &id, "--yes"])
         .assert()
         .success()
-        .stdout(format!("Deleted {id}.\n"));
+        .get_output()
+        .stdout
+        .clone();
+    assert_one_line(&out, &[&id], &[]);
     assert!(!displaced_dir(d.path()).join(format!("{id}.json")).exists());
-    cmd(d.path())
+    let out = cmd(d.path())
         .arg("displaced")
         .assert()
         .success()
-        .stdout("No displaced credentials.\n");
+        .get_output()
+        .stdout
+        .clone();
+    assert_one_line(&out, &["displaced"], &["WHEN"]);
 }
 
 #[test]
@@ -216,7 +249,7 @@ fn an_id_that_names_no_entry_is_refused_and_nothing_is_deleted() {
             assert_eq!(
                 serde_json::from_slice::<Value>(&out).unwrap(),
                 json!({"schemaVersion": 1, "error": {"type": "no-such-displaced",
-                       "message": format!("no displaced credential matches {bad:?}; `tagteam displaced` lists them")}}),
+                       "message": EngineError::NoSuchDisplaced(bad.to_owned()).to_string()}}),
                 "{ids:?}"
             );
         }
@@ -226,7 +259,10 @@ fn an_id_that_names_no_entry_is_refused_and_nothing_is_deleted() {
         .assert()
         .code(1)
         .stdout("")
-        .stderr("tagteam: no displaced credential matches \"../../tagteam.db\"; `tagteam displaced` lists them\n");
+        .stderr(format!(
+            "tagteam: {}\n",
+            EngineError::NoSuchDisplaced("../../tagteam.db".into())
+        ));
     for name in [&id, &upper] {
         assert!(
             displaced_dir(d.path())
@@ -294,10 +330,7 @@ fn a_purge_that_stops_part_way_names_what_it_deleted_and_what_failed() {
         .code(1)
         .get_output()
         .clone();
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap(),
-        format!("Deleted {first}.\n")
-    );
+    assert_one_line(&out.stdout, &[&first], &[&stuck]);
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.starts_with("tagteam: "), "{err:?}");
     assert!(err.contains(&format!("{stuck}.json")), "{err:?}");

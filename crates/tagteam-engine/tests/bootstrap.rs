@@ -23,11 +23,10 @@ use tagteam_engine::EngineError;
 use tagteam_engine::bootstrap::Trigger;
 use tagteam_engine::store::AccountRow;
 use tagteam_engine::vault::SERVICE;
-use tagteam_provider::PendingLaunch;
 use tagteam_provider::process::{Captured, ProcessSpawner, SpawnSpec};
 use tagteam_provider::profile::{MARKER_FILE, ProfileMarker, Seed};
 use tagteam_provider::splice::get_top_level;
-use tagteam_provider::{Cancel, Keychain, Read};
+use tagteam_provider::{Cancel, Keychain, PendingLaunch, ProviderError, Read};
 
 fn row(fx: &Fx, id: &AccountId) -> AccountRow {
     fx.engine.store().unwrap().account(id).unwrap().unwrap()
@@ -493,7 +492,7 @@ fn an_item_that_cannot_be_verified_gone_aborts_and_the_next_bootstrap_retries() 
 
     fx.kc.set_fail_delete(&svc, false);
     assert!(
-        err.to_string().contains("could not be verified gone"),
+        matches!(&err, EngineError::Provider(ProviderError::ShadowingItem { item, .. }) if *item == svc),
         "{err}"
     );
     assert!(fx.kc.get(&svc, &acct).is_some());

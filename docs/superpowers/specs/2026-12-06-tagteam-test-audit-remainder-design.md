@@ -1,6 +1,6 @@
 # tagteam — finishing the November 2026 test audit
 
-**Status:** In progress — #77 (increment A)
+**Status:** Implemented — #77 (increment A), #78 (increment B)
 **Sign-off:** Michaël Rigart, 2026-12-06: "looks good, I follow your recommendations"
 **Date:** 2026-12-06
 **Builds on:** [`2026-11-28-tagteam-test-audit-design.md`](2026-11-28-tagteam-test-audit-design.md)
@@ -334,3 +334,7 @@ written once A's pull request is open.
    (`xr-1796580159-54cd473d`) failed on its usage limit; a second model reviewed increment A's plan
    cold in its place, and its findings were applied before execution. To reverse: review the plan
    again once the usual reviewer is back.
+3. **Increment B's plan review ran on a stand-in reviewer as well.** The usual reviewer's plan
+   review (`xr-1796585976-7bff554d`) failed on its usage limit; a second model reviewed increment B's
+   plan cold in its place, and its findings were applied before execution. To reverse: review the
+   plan again once the usual reviewer is back.

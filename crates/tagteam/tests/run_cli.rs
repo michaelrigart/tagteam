@@ -21,6 +21,7 @@ use common::{
 use serde_json::{Value, json};
 use tagteam_cc::{ItemKind, keychain_account, keychain_service};
 use tagteam_core::AccountId;
+use tagteam_engine::mappings::MappingProblem;
 use tagteam_engine::vault::SERVICE;
 use tagteam_provider::flock::{LockProbe, probe_lock};
 use tagteam_provider::mock_server::MockServer;
@@ -1005,7 +1006,9 @@ fn a_mapped_target_removed_before_the_launch_reads_it_runs_plain_claude_after_on
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
-        stderr(&output).matches("names no account").count(),
+        stderr(&output)
+            .matches(MappingProblem::NoAccount.describe())
+            .count(),
         1,
         "warned once: {}",
         stderr(&output)

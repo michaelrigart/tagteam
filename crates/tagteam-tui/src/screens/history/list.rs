@@ -146,6 +146,7 @@ pub(crate) fn head_row(times: &Times, theme: Theme) -> Line<'static> {
 mod tests {
     use ratatui::style::Modifier;
     use tagteam_engine::timeline::TimelineView;
+    use tagteam_engine::words;
     use tagteam_engine::{EventKind, EventSource};
 
     use crate::msg::Msg;
@@ -205,11 +206,15 @@ mod tests {
 
     #[test]
     fn the_list_is_newest_first_with_its_time_glyph_and_sentence() {
-        let mut state = shown(with_events(three_events()));
+        let events = three_events();
+        let [refused, stored, switch] = [0, 1, 2].map(|i| words::event(&events[i], None));
+        // 80 columns cut the sentence after 61 characters and end it with `…`.
+        let refused_cut = format!("{}…", refused.chars().take(61).collect::<String>());
+        let mut state = shown(with_events(events));
         let rows = [
-            "▌  11:28       ⇄ auto switched 1 a1 → 2 a2 · a1's 5h reached 93%",
-            "   Sat 11:33   ✓ 3 a3 works again · new login stored",
-            "   Sat 08:58   ✕ 3 a3 needs a new login · its stored login was refused (invali…",
+            format!("▌  11:28       ⇄ {switch}"),
+            format!("   Sat 11:33   ✓ {stored}"),
+            format!("   Sat 08:58   ✕ {refused_cut}"),
         ];
         let body = body_of(&state, 80, 24, NOW_MS);
         assert_eq!(body[16..19], rows, "{body:?}");
@@ -231,7 +236,7 @@ mod tests {
                 ("       ", ' '),
                 ("⇄", 'a'),
                 (" ", ' '),
-                ("auto switched 1 a1 → 2 a2 · a1's 5h reached 93%", 't'),
+                (&switch, 't'),
             ]),
             letters(&[
                 ("   ", ' '),
@@ -239,7 +244,7 @@ mod tests {
                 ("   ", ' '),
                 ("✓", 'o'),
                 (" ", ' '),
-                ("3 a3 works again · new login stored", 't'),
+                (&stored, 't'),
             ]),
             letters(&[
                 ("   ", ' '),
@@ -247,10 +252,7 @@ mod tests {
                 ("   ", ' '),
                 ("✕", 'c'),
                 (" ", ' '),
-                (
-                    "3 a3 needs a new login · its stored login was refused (invali…",
-                    't',
-                ),
+                (&refused_cut, 't'),
             ]),
         ];
         for (i, want) in want.iter().enumerate() {
@@ -412,9 +414,13 @@ mod tests {
             email: Some(label.clone()),
             removed: true,
         });
+        let [failed_words, wide_words, long_words] =
+            [&failed, &wide, &long].map(|e| words::event(e, None));
         let mut state = shown(with_events(vec![failed, wide, long]));
-        let full_cjk = format!("⇄ you switched 1 a1 → 2 {alias}");
-        let full_label = format!("⇄ auto switched 1 a1 → {label}");
+        let full_cjk = format!("⇄ {wide_words}");
+        let full_label = format!("⇄ {long_words}");
+        // Cut, each keeps the sentence's first 24 characters: the names and the first of the alias.
+        let head = |words: &str| words.chars().take(24).collect::<String>();
         for selected in [false, true] {
             for (w, h) in [(80, 24), (120, 40), (300, 60)] {
                 let rows = list_of(&state, w, h);
@@ -426,15 +432,19 @@ mod tests {
                         width_of(row)
                     );
                 }
-                assert!(
-                    rows[2].ends_with("✕ auto couldn't switch to 2 a2 · a b c"),
-                    "{at}"
-                );
+                assert!(rows[2].ends_with(&format!("✕ {failed_words}")), "{at}");
+                assert!(rows[2].ends_with("a b c"), "{at}");
                 if w < 300 {
                     // Cut, each ending in `…` where `fit` cut it.
-                    assert!(rows[0].contains("⇄ auto switched 1 a1 → xxx"), "{at}");
+                    assert!(
+                        rows[0].contains(&format!("⇄ {}", head(&long_words))),
+                        "{at}"
+                    );
                     assert!(rows[0].ends_with('…'), "{at}");
-                    assert!(rows[1].contains("⇄ you switched 1 a1 → 2 工作"), "{at}");
+                    assert!(
+                        rows[1].contains(&format!("⇄ {}", head(&wide_words))),
+                        "{at}"
+                    );
                     assert!(rows[1].ends_with('…'), "{at}");
                 } else {
                     assert!(rows[0].ends_with(&full_label), "{at}");
@@ -490,16 +500,14 @@ mod tests {
         );
         exhausted.from = Some(account_ref(1));
         exhausted.detail = Some(serde_json::json!({"earliest_reset_at": NOW_S + 2 * HOUR + 600}));
+        let sentence = words::event(&exhausted, Some("16:23"));
         let state = shown(with_events(vec![exhausted]));
         let body = body_of(&state, 120, 40, NOW_MS);
         let row = body
             .iter()
-            .find(|r| r.contains("near its limit"))
+            .find(|r| r.contains(&sentence))
             .unwrap_or_else(|| panic!("{body:?}"));
-        assert!(
-            row.ends_with("✕ auto couldn't switch · every account is near its limit; the first frees up at 16:23"),
-            "{row:?}"
-        );
+        assert!(row.ends_with(&format!("✕ {sentence}")), "{row:?}");
     }
 
     #[test]
@@ -512,15 +520,13 @@ mod tests {
         );
         exhausted.from = Some(account_ref(1));
         exhausted.detail = Some(serde_json::json!({"earliest_reset_at": NOW_S + 48 * HOUR}));
+        let sentence = words::event(&exhausted, Some("Wed 14:13"));
         let state = shown(with_events(vec![exhausted]));
         let body = body_of(&state, 120, 40, NOW_MS);
         let row = body
             .iter()
-            .find(|r| r.contains("near its limit"))
+            .find(|r| r.contains(&sentence))
             .unwrap_or_else(|| panic!("{body:?}"));
-        assert!(
-            row.ends_with("every account is near its limit; the first frees up at Wed 14:13"),
-            "{row:?}"
-        );
+        assert!(row.ends_with(&sentence), "{row:?}");
     }
 }

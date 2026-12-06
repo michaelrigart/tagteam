@@ -1221,7 +1221,8 @@ mod tests {
             accounts
         };
         // A quarantined account is no candidate, which leaves too few for a pick: no right part.
-        let left = " ● 2 work   ✕ needs a new login · see Accounts";
+        let needs_login = format!("✕ {}", words::NEEDS_LOGIN);
+        let left = format!(" ● 2 work   {needs_login} · see Accounts");
         for theme in TIERS {
             let mut state = fresh(Screen::History);
             state.theme = theme;
@@ -1235,7 +1236,7 @@ mod tests {
                     (" 2 ", 't'),
                     ("work", 'B'),
                     ("   ", ' '),
-                    ("✕ needs a new login", 'c'),
+                    (needs_login.as_str(), 'c'),
                     (" · see Accounts", 'm'),
                 ];
                 assert!(
@@ -1254,8 +1255,9 @@ mod tests {
             state.theme = theme;
             state.accounts.apply(snapshot(accounts.clone()));
             let (row, letters) = now_row(&state, 80, theme);
+            let rate_limited = format!("! {}", words::RATE_LIMITED);
             assert!(
-                row.starts_with(" ● 2 work   ! rate-limited · see Accounts"),
+                row.starts_with(&format!(" ● 2 work   {rate_limited} · see Accounts")),
                 "{row}"
             );
             let pieces = [
@@ -1264,7 +1266,7 @@ mod tests {
                 (" 2 ", 't'),
                 ("work", 'B'),
                 ("   ", ' '),
-                ("! rate-limited", 'w'),
+                (rate_limited.as_str(), 'w'),
                 (" · see Accounts", 'm'),
             ];
             assert!(
@@ -1771,10 +1773,10 @@ mod tests {
         let mut job = daemon_job("claude-code", "auto", true);
         job.next_tick_at = Some("2026-09-21T14:16:00Z".into());
         let timer_state = [("○", 'm'), (" auto off", 't'), (" · no daemon", 'm')];
-        let text = "auto switched 1 a1 → 2 a2 · a1's 5h reached 93%";
+        let text = words::event(&stored_switch(), None);
         let auto_line = |width: usize, next: bool| {
             let mut line = vec![(" ", ' '), ("⇄", 'a'), (" ", ' ')];
-            line.extend([("14:11", 'm'), ("  ", ' '), (text, 't')]);
+            line.extend([("14:11", 'm'), ("  ", ' '), (text.as_str(), 't')]);
             if next {
                 line.push((" · next check 14:16", 'm'));
             }

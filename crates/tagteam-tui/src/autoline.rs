@@ -259,8 +259,22 @@ mod tests {
         e
     }
 
-    /// Its words.
-    const SWITCHED: &str = "auto switched 1 a1 → 2 a2 · a1's 5h reached 93%";
+    /// Its words, as the engine says them.
+    fn switched() -> String {
+        words::event(&stored_switch("2026-09-21T14:11:20Z"), None)
+    }
+
+    /// The facts of a no-switch sentence at the default threshold, nothing else said.
+    fn facts() -> NoSwitchFacts<'static> {
+        NoSwitchFacts {
+            detail: "",
+            used_pct: None,
+            windows: None,
+            threshold: 90.0,
+            frees_at: None,
+            display_name: "",
+        }
+    }
 
     /// `many(3)` read again, with `e` Claude Code's last auto-line event.
     fn store(state: &mut State, e: EventView) {
@@ -344,13 +358,14 @@ mod tests {
     fn a_stored_event_of_the_last_30_minutes_leads_the_line() {
         // §5.3 rank 1, T4-30: in both modes, from the store; in live mode a later decision, a
         // poll or a usage never replaces it (UX-3).
-        let row = hinted(&format!(" ⇄ 14:11  {SWITCHED}"), 80);
+        let switched = switched();
+        let row = hinted(&format!(" ⇄ 14:11  {switched}"), 80);
         let mut timer = timer();
         store(&mut timer, stored_switch("2026-09-21T14:11:20Z"));
         assert_eq!(line(&timer, 80), row);
         assert_eq!(
             letters(&mut timer),
-            hinted_letters(&format!(" a mmmmm  {}", all(SWITCHED, 't')), 80)
+            hinted_letters(&format!(" a mmmmm  {}", all(&switched, 't')), 80)
         );
         let mut live = live_with(auto_on());
         store(&mut live, stored_switch("2026-09-21T14:11:20Z"));
@@ -374,16 +389,20 @@ mod tests {
         let mut live = live_with(auto_on());
         store(&mut live, stored_switch("2026-09-21T12:13:20Z"));
         update(&mut live, no_switch("cooldown", "4m"), NOW_MS);
-        assert_eq!(
-            line(&live, 80),
-            hinted("   14:13  waiting 4m after the last switch", 80)
+        let waiting = words::no_switch(
+            NoSwitchReason::Cooldown,
+            &NoSwitchFacts {
+                detail: "4m",
+                ..facts()
+            },
         );
+        assert_eq!(line(&live, 80), hinted(&format!("   14:13  {waiting}"), 80));
         assert_eq!(said(&live, 80, NOW_MS).unwrap().pin, None, "w opens at now");
         let mut timer = timer();
         store(&mut timer, stored_switch("2026-09-21T12:13:20Z"));
         assert_eq!(
             line(&timer, 80),
-            hinted(&format!(" ⇄ last switch 12:13 · {SWITCHED}"), 80)
+            hinted(&format!(" ⇄ last switch 12:13 · {}", switched()), 80)
         );
         assert_eq!(
             said(&timer, 80, NOW_MS).unwrap().pin,
@@ -395,12 +414,17 @@ mod tests {
     fn a_no_switch_shows_in_words_without_a_recent_switch() {
         let mut state = live_with(auto_on());
         update(&mut state, no_switch("cooldown", "4m"), NOW_MS);
-        let left = "   14:13  waiting 4m after the last switch";
-        assert_eq!(line(&state, 80), hinted(left, 80));
-        let text = "waiting 4m after the last switch";
+        let text = words::no_switch(
+            NoSwitchReason::Cooldown,
+            &NoSwitchFacts {
+                detail: "4m",
+                ..facts()
+            },
+        );
+        assert_eq!(line(&state, 80), hinted(&format!("   14:13  {text}"), 80));
         assert_eq!(
             letters(&mut state),
-            hinted_letters(&format!("   mmmmm  {}", all(text, 't')), 80)
+            hinted_letters(&format!("   mmmmm  {}", all(&text, 't')), 80)
         );
         // The view holds the poll's one window for account 1, so the mark can be placed.
         let mut accounts = many(3);
@@ -415,28 +439,38 @@ mod tests {
         let poll = json!({"active": {"number": 1}, "headroomPct": {"1": 23}, "windowsPct": {"1": {"5h": 77.0}}});
         update(&mut state, auto("poll", poll), NOW_MS);
         update(&mut state, no_switch("below-threshold", ""), NOW_MS);
-        assert_eq!(
-            line(&state, 80),
-            hinted("   14:13  no switch needed (5h 77%◂, switches at 90%)", 80)
+        let below = words::no_switch(
+            NoSwitchReason::BelowThreshold,
+            &NoSwitchFacts {
+                windows: Some("5h 77%◂"),
+                ..facts()
+            },
         );
+        assert_eq!(line(&state, 80), hinted(&format!("   14:13  {below}"), 80));
     }
 
     #[test]
     fn all_exhausted_names_when_the_first_frees_up() {
         let mut state = live_with(auto_on());
         update(&mut state, no_switch("all-exhausted", ""), NOW_MS);
+        let exhausted = |frees_at| {
+            words::no_switch(
+                NoSwitchReason::AllExhausted,
+                &NoSwitchFacts {
+                    frees_at,
+                    ..facts()
+                },
+            )
+        };
         assert_eq!(
             line(&state, 80),
-            hinted(" ✕ 14:13  every account is near its limit", 80)
+            hinted(&format!(" ✕ 14:13  {}", exhausted(None)), 80)
         );
         let reset = json!({"earliestResetAt": "2026-09-21T16:40:00Z"});
         update(&mut state, auto("all-exhausted", reset), NOW_MS);
         assert_eq!(
             line(&state, 80),
-            hinted(
-                " ✕ 14:13  every account is near its limit; the first frees up at 16:40",
-                80
-            )
+            hinted(&format!(" ✕ 14:13  {}", exhausted(Some("16:40"))), 80)
         );
         assert_eq!(&letters(&mut state)[..3], " c ");
     }
@@ -447,12 +481,16 @@ mod tests {
         update(&mut state, no_switch("all-exhausted", ""), NOW_MS);
         let reset = json!({"earliestResetAt": "2026-09-22T16:40:00Z"});
         update(&mut state, auto("all-exhausted", reset), NOW_MS);
+        let exhausted = words::no_switch(
+            NoSwitchReason::AllExhausted,
+            &NoSwitchFacts {
+                frees_at: Some("Tue 16:40"),
+                ..facts()
+            },
+        );
         assert_eq!(
             line(&state, 100),
-            hinted(
-                " ✕ 14:13  every account is near its limit; the first frees up at Tue 16:40",
-                100
-            )
+            hinted(&format!(" ✕ 14:13  {exhausted}"), 100)
         );
     }
 
@@ -486,7 +524,8 @@ mod tests {
         let mut job = auto_on();
         job.last_outcome = Some(outcome("no-switch", "cooldown", "2026-09-21T14:10:00Z"));
         let mut state = live_with(job.clone());
-        let waiting = hinted("   14:10  waiting after the last switch", 80);
+        let cooldown = words::no_switch(NoSwitchReason::Cooldown, &facts());
+        let waiting = hinted(&format!("   14:10  {cooldown}"), 80);
         assert_eq!(line(&state, 80), waiting);
         let older = auto(
             "no-switch",
@@ -495,10 +534,8 @@ mod tests {
         update(&mut state, older, NOW_MS);
         assert_eq!(line(&state, 80), waiting, "an event older than the outcome");
         update(&mut state, no_switch("below-threshold", ""), NOW_MS);
-        assert_eq!(
-            line(&state, 80),
-            hinted("   14:13  no switch needed (switches at 90%)", 80)
-        );
+        let below = words::no_switch(NoSwitchReason::BelowThreshold, &facts());
+        assert_eq!(line(&state, 80), hinted(&format!("   14:13  {below}"), 80));
         job.last_outcome = Some(outcome(
             "error",
             "the store is locked",
@@ -525,13 +562,17 @@ mod tests {
         let mut state = timer();
         store(&mut state, stored_switch("2026-09-19T15:38:00Z"));
         let lead = "last switch Sat 15:38 · ";
+        let switched = switched();
         assert_eq!(
             line(&state, 120),
-            hinted(&format!(" ⇄ {lead}{SWITCHED}"), 120)
+            hinted(&format!(" ⇄ {lead}{switched}"), 120)
         );
         assert_eq!(
             letters_at(&mut state, 120),
-            hinted_letters(&format!(" a {}{}", all(lead, 'm'), all(SWITCHED, 't')), 120)
+            hinted_letters(
+                &format!(" a {}{}", all(lead, 'm'), all(&switched, 't')),
+                120
+            )
         );
         store(&mut state, stored_switch("2026-09-13T15:38:00Z"));
         assert!(
@@ -547,7 +588,10 @@ mod tests {
         refused.to = Some(account_ref(3));
         refused.detail = Some(json!({"reason": "invalid_grant"}));
         let words = words::event(&refused, None);
-        assert!(words.starts_with("3 a3 needs a new login · "), "{words}");
+        assert!(
+            words.starts_with(&format!("3 a3 {}", words::NEEDS_LOGIN)),
+            "{words}"
+        );
         store(&mut state, refused);
         assert_eq!(
             line(&state, 120),
@@ -557,9 +601,16 @@ mod tests {
         let mut live = live_with(auto_on());
         store(&mut live, stored_switch("2026-09-19T15:38:00Z"));
         update(&mut live, no_switch("cooldown", "4m"), NOW_MS);
+        let waiting = words::no_switch(
+            NoSwitchReason::Cooldown,
+            &NoSwitchFacts {
+                detail: "4m",
+                ..facts()
+            },
+        );
         assert_eq!(
             line(&live, 120),
-            hinted("   14:13  waiting 4m after the last switch", 120),
+            hinted(&format!("   14:13  {waiting}"), 120),
             "a decision comes before an older switch"
         );
     }
@@ -649,7 +700,7 @@ mod tests {
         let mut state = timer();
         store(&mut state, stored_switch("2026-09-21T14:11:20Z"));
         // 40 columns leave the left part 40 − 5 − 3 − 1 = 31.
-        let left = crate::view::fit(&format!(" ⇄ 14:11  {SWITCHED}…"), 31);
+        let left = crate::view::fit(&format!(" ⇄ 14:11  {}…", switched()), 31);
         assert!(left.ends_with('…'), "{left}");
         assert_eq!(alone(&state, 40), format!("{left}   {HINT}"));
     }
@@ -667,7 +718,7 @@ mod tests {
         assert!(!dropped.contains(HINT), "{dropped:?}");
         assert_eq!(
             dropped,
-            crate::view::fit(&format!(" ⇄ 14:11  {SWITCHED}…"), 24)
+            crate::view::fit(&format!(" ⇄ 14:11  {}…", switched()), 24)
         );
     }
 
@@ -722,14 +773,26 @@ mod tests {
         update(&mut state, fake_said, NOW_MS);
         assert_eq!(
             line(&state, 80),
-            hinted(&format!(" ⇄ 14:11  {SWITCHED}"), 80)
+            hinted(&format!(" ⇄ 14:11  {}", switched()), 80)
         );
         for _ in 0..3 {
             update(&mut state, ch('j'), NOW_MS);
         }
         assert_eq!(
             line(&state, 80),
-            hinted("   14:13  FakeAgent isn't logged in", 80),
+            hinted(
+                &format!(
+                    "   14:13  {}",
+                    words::no_switch(
+                        NoSwitchReason::NoActiveAccount,
+                        &NoSwitchFacts {
+                            display_name: "FakeAgent",
+                            ..facts()
+                        }
+                    )
+                ),
+                80
+            ),
             "the fake account's provider's own decision, in its own name"
         );
         snap.last_auto.push((fake, refused));
@@ -825,7 +888,14 @@ mod tests {
         let mut state = live_with(auto_on());
         let at_14_04 = json!({"reason": "cooldown", "detail": "4m", "ts": "2026-09-21T14:04:00Z"});
         update(&mut state, auto("no-switch", at_14_04), NOW_MS);
-        let waiting = hinted("   14:04  waiting 4m after the last switch", 80);
+        let cooldown = words::no_switch(
+            NoSwitchReason::Cooldown,
+            &NoSwitchFacts {
+                detail: "4m",
+                ..facts()
+            },
+        );
+        let waiting = hinted(&format!("   14:04  {cooldown}"), 80);
         assert_eq!(line(&state, 80), waiting);
         let unknown = Msg::Live(Live::Event(Event::Unknown {
             kind: "added-later".into(),
@@ -893,26 +963,48 @@ mod tests {
     #[test]
     fn each_decision_is_said_in_auto_s_plain_words() {
         // The old activity words' test, for the kinds the auto line says (§11.3).
-        for (reason, detail, words) in [
-            ("cooldown", "", "waiting after the last switch"),
+        let engine_says = |reason, detail, display_name| {
+            words::no_switch(
+                reason,
+                &NoSwitchFacts {
+                    detail,
+                    display_name,
+                    ..facts()
+                },
+            )
+        };
+        for (reason, detail, sentence) in [
+            (
+                "cooldown",
+                "",
+                engine_says(NoSwitchReason::Cooldown, "", ""),
+            ),
             (
                 "active-usage-unknown",
                 "2/3",
-                "can't read the account in use (2 of 3 tries)",
+                engine_says(NoSwitchReason::ActiveUsageUnknown, "2/3", ""),
             ),
-            ("no-active-account", "", "Claude Code isn't logged in"),
+            (
+                "no-active-account",
+                "",
+                engine_says(NoSwitchReason::NoActiveAccount, "", "Claude Code"),
+            ),
             (
                 "no-qualifying-candidate",
                 "",
-                "no other account has enough headroom",
+                engine_says(NoSwitchReason::NoQualifyingCandidate, "", ""),
             ),
-            ("engine-running", "", "auto already runs in another process"),
+            (
+                "engine-running",
+                "",
+                engine_says(NoSwitchReason::EngineRunning, "", ""),
+            ),
         ] {
             let mut state = live_with(auto_on());
             update(&mut state, no_switch(reason, detail), NOW_MS);
             assert_eq!(
                 line(&state, 80),
-                hinted(&format!("   14:13  {words}"), 80),
+                hinted(&format!("   14:13  {sentence}"), 80),
                 "{reason}"
             );
         }
@@ -928,9 +1020,10 @@ mod tests {
         update(&mut state, Msg::Live(Live::Down), NOW_MS);
         go_live(&mut state, daemon_status(vec![auto_on()], vec![]));
         update(&mut state, no_switch("below-threshold", ""), NOW_MS);
+        let below = words::no_switch(NoSwitchReason::BelowThreshold, &facts());
         assert_eq!(
             line(&state, 80),
-            hinted("   14:13  no switch needed (switches at 90%)", 80),
+            hinted(&format!("   14:13  {below}"), 80),
             "the poll was the last link's"
         );
     }

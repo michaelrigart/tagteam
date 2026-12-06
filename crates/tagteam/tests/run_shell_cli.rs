@@ -261,6 +261,16 @@ mod sessions_in_list_and_status {
         v.as_object().unwrap().keys().map(String::as_str).collect()
     }
 
+    /// `status`'s text: its lines, the first naming the live account `b@x.co` (position 2 of 2)
+    /// and the second its reading.
+    fn status_lines(out: &str) -> Vec<&str> {
+        let lines: Vec<_> = out.lines().collect();
+        assert!(lines.len() >= 2, "{out}");
+        assert!(lines[0].contains("b@x.co (position 2 of 2)"), "{out}");
+        assert_eq!(lines[1], "  5h 9% · 7d 77% · <1m old", "{out}");
+        lines
+    }
+
     /// The table with no account in a session: today's layout.
     const QUIET: &str = concat!(
         "    #  ACCOUNT  5H    7D    SPEND  UPDATED\n",
@@ -312,9 +322,12 @@ mod sessions_in_list_and_status {
         let (a, b) = read_now(d.path());
         let (profile, shell) = cc_profile(d.path(), &a);
         let _session = hold_launch(&profile);
-        assert_eq!(
-            run(d.path(), Some(&shell), &["status"]),
-            "Live: b@x.co (position 2 of 2)\n  5h 9% · 7d 77% · <1m old\nThis session: a@x.co (position 1)\n"
+        let out = run(d.path(), Some(&shell), &["status"]);
+        let lines = status_lines(&out);
+        assert_eq!(lines.len(), 3, "{out}");
+        assert!(
+            lines[2].contains("a@x.co") && lines[2].contains("(position 1)"),
+            "{out}"
         );
         let v = json_of(d.path(), Some(&shell), &["status", "--json"]);
         assert_eq!(
@@ -347,9 +360,12 @@ mod sessions_in_list_and_status {
         let login = json!({"oauthAccount": {"emailAddress": "c@x.co", "organizationUuid": "", "accountUuid": "uuid-c"}});
         fs::write(profile.join(".claude.json"), login.to_string()).unwrap();
         let _session = hold_launch(&profile);
-        assert_eq!(
-            run(d.path(), Some(&shell), &["status"]),
-            "Live: b@x.co (position 2 of 2)\n  5h 9% · 7d 77% · <1m old\nThis session: c@x.co (not managed by tagteam)\n"
+        let out = run(d.path(), Some(&shell), &["status"]);
+        let lines = status_lines(&out);
+        assert_eq!(lines.len(), 3, "{out}");
+        assert!(
+            lines[2].contains("c@x.co") && !lines[2].contains("position"),
+            "{out}"
         );
         let v = json_of(d.path(), Some(&shell), &["status", "--json"]);
         assert_eq!(v.get("session"), Some(&Value::Null));
@@ -374,10 +390,8 @@ mod sessions_in_list_and_status {
                 " *  2    b@x.co     9%   77%  —      <1m\n",
             )
         );
-        assert_eq!(
-            run(d.path(), None, &["status"]),
-            "Live: b@x.co (position 2 of 2)\n  5h 9% · 7d 77% · <1m old\n"
-        );
+        let out = run(d.path(), None, &["status"]);
+        assert_eq!(status_lines(&out).len(), 2, "{out}");
         let v = json_of(d.path(), None, &["status", "--json"]);
         assert!(v.get("session").is_none(), "{v}");
     }

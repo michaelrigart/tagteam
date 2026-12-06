@@ -439,7 +439,11 @@ fn broken_accounts_are_skipped_with_their_reason_and_refused_when_named() {
     assert_eq!(err.kind(), "account-broken");
     assert_eq!(
         err.to_string(),
-        "position 1 cannot be exported: it is quarantined: its login was rejected, so log in again"
+        EngineError::AccountBroken {
+            position: 1,
+            reason: "it is quarantined: its login was rejected, so log in again".into(),
+        }
+        .to_string()
     );
 }
 

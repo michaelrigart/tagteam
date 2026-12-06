@@ -18,14 +18,28 @@ use tagteam::app::{self, Context, Io};
 use tagteam::cli::Cli;
 use tagteam::prompt::Prompter;
 use tagteam::tui_host::CliHost;
-use tagteam_cc::CLAUDE_CODE;
 use tagteam_cc::live::Platform;
+use tagteam_cc::{CLAUDE_CODE, ClaudeCode};
+use tagteam_core::validate::AliasError;
 use tagteam_core::{AccountId, ProviderId};
+use tagteam_engine::error::{DeletionRefusal, GuardScope};
 use tagteam_engine::store::{AccountRow, Store};
-use tagteam_provider::{Cancel, Env, FakeKeychain};
+use tagteam_provider::{Cancel, Env, FakeKeychain, Provider};
 use tagteam_tui::host::{AccountRef, Action, ActionOutcome, Ask, Host};
 
-const SWITCHED_TO_A: &str = "Switched to a@x.co (position 1).\nClaude Code picks this up within about 30 s; restart it to apply now.\n";
+/// What a switch to `a@x.co` prints: a line that names it at position 1, then the provider's
+/// hint for a login in the Keychain.
+fn assert_switched_to_a(out: &str) {
+    let (first, rest) = out.split_once('\n').expect("a line end");
+    assert!(
+        first.contains("a@x.co") && first.contains("(position 1)"),
+        "{out}"
+    );
+    let hint = ClaudeCode::new(Arc::new(FakeKeychain::new()), Platform::MacOs)
+        .words()
+        .after_switch_keychain;
+    assert_eq!(rest, format!("{hint}\n"));
+}
 const ADD_STRANGER_FIRST: &str = "Add the current login (stranger@x.co) first?";
 const STALE: &str = "tagteam: the selected account changed; nothing was done\n";
 const INTERRUPTED: &str = "tagteam: interrupted\n";
@@ -257,10 +271,9 @@ fn a_switch_runs_the_cli_s_switch_and_captures_its_words() {
     let home = Home::with_two();
     let (host, _) = home.host();
     let mut dialogs = Dialogs::none();
-    assert_eq!(
-        done(host.act(&Action::Switch(home.at(1)), &mut dialogs)),
-        (0, SWITCHED_TO_A.to_owned(), String::new())
-    );
+    let (code, out, err) = done(host.act(&Action::Switch(home.at(1)), &mut dialogs));
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_switched_to_a(&out);
     assert!(dialogs.asked.is_empty());
     assert_eq!(live_email(home.root()), "a@x.co");
 }
@@ -281,11 +294,13 @@ fn the_settings_warnings_the_tui_printed_are_not_repeated_in_an_action_s_output(
     let printed = err.trim_end().strip_prefix("warning: ").unwrap().to_owned();
     let (host, _) = home.host_shown(vec![printed]);
     let outcome = host.act(&Action::Switch(home.at(1)), &mut Dialogs::none());
+    let (code, out, err) = done(outcome);
     assert_eq!(
-        done(outcome),
-        (0, SWITCHED_TO_A.to_owned(), String::new()),
+        (code, err.as_str()),
+        (0, ""),
         "the warning was printed at start-up"
     );
+    assert_switched_to_a(&out);
 }
 
 #[test]
@@ -297,7 +312,8 @@ fn a_settings_warning_that_appears_after_start_up_is_shown_by_the_action() {
     // Written in another shell while the TUI runs: the action reads it afresh.
     fs::write(dir.join("config.toml"), "[autoswitch]\nthreshold = 5\n").unwrap();
     let (exit, out, err) = done(host.act(&Action::Switch(home.at(1)), &mut Dialogs::none()));
-    assert_eq!((exit, out.as_str()), (0, SWITCHED_TO_A));
+    assert_eq!(exit, 0);
+    assert_switched_to_a(&out);
     assert!(
         err.starts_with("warning: ") && err.contains("autoswitch.threshold"),
         "{err}"
@@ -346,10 +362,9 @@ fn the_offer_to_add_an_unmanaged_login_is_a_dialog_and_a_yes_adds_it_first() {
     let mut dialogs = Dialogs::answering(&[true]);
     let (code, out, err) = done(host.act(&Action::Switch(home.at(1)), &mut dialogs));
     assert_eq!(code, 0, "{err}");
-    assert_eq!(
-        out,
-        format!("Added stranger@x.co at position 2.\n{SWITCHED_TO_A}")
-    );
+    let (added, switched) = out.split_once('\n').expect("a line end");
+    assert_eq!(added, "Added stranger@x.co at position 2.");
+    assert_switched_to_a(switched);
     assert_eq!(err, format!("{UNVERIFIED} stranger@x.co\n"));
     assert_eq!(dialogs.asked, [(ADD_STRANGER_FIRST.to_owned(), true)]);
     assert_eq!(home.rows().len(), 2);
@@ -439,7 +454,7 @@ fn an_alias_is_set_and_cleared_and_one_that_starts_with_a_dash_meets_the_cli_s_o
         (
             1,
             String::new(),
-            "tagteam: an alias cannot start with '-'\n".to_owned()
+            format!("tagteam: {}\n", AliasError::LeadingDash)
         )
     );
 }
@@ -502,8 +517,10 @@ fn remove_refuses_to_delete_what_the_live_login_lives_in() {
         (
             1,
             String::new(),
-            "tagteam: the live login's files are inside what this would delete, since the environment names it; nothing was deleted (tagteam never deletes the live login)\n"
-                .to_owned()
+            format!(
+                "tagteam: {}\n",
+                DeletionRefusal::LiveLoginInside(GuardScope::ProfileEntry)
+            )
         )
     );
     assert!(home.row(&a.id).is_some());

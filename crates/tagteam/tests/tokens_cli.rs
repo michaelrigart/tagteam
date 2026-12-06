@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 use tagteam_cc::CLAUDE_CODE;
 use tagteam_core::time::format_iso8601;
 use tagteam_core::{AccountId, ProviderId};
+use tagteam_engine::EngineError;
 use tagteam_engine::store::{NewAccount, SightingRow, SightingSource, Store};
+use tagteam_engine::words::NO_TOKEN_USAGE;
 use tagteam_fake::FAKE_AGENT;
 use tagteam_provider::{Env, Identity};
 
@@ -34,11 +36,6 @@ const PRICES: &str = concat!(
     "input = 0.5\noutput = 1.0\ncache_write_5m = 1.5\ncache_write_1h = 2.0\ncache_read = 0.25\n",
 );
 const PARTIAL: &str = "the token index has not completed its first refresh, so this report is partial; run `tagteam tokens` without --no-refresh to complete it";
-const FOOTNOTES: &str = concat!(
-    "\n",
-    "No price for claude-test-9: counted without cost (* marks a partial cost).\n",
-    "at least: 1 subagent response is still being counted\n",
-);
 
 /// Midnight UTC, `days` days before today's.
 fn midnight(days: i64) -> i64 {
@@ -189,11 +186,52 @@ fn fixture() -> Fixture {
     }
 }
 
-/// The last footnote, naming the shipped table's date and the overridden models.
-fn price_note(as_of: &str) -> String {
-    format!(
-        "$ what this would cost on the API at list prices of {as_of}, with config.toml's for claude-opus-5-5, claude-sonnet-5-5; not your bill\n"
-    )
+/// The footnotes of a report `out`: what follows `table`, the report's table with its last
+/// newline, after one blank line. The CLI builds the footnotes' sentences, which the test does
+/// not hold, so `assert_footnotes` reads their tokens.
+fn footnotes<'a>(out: &'a str, table: &str) -> Vec<&'a str> {
+    let rest = out
+        .strip_prefix(table)
+        .unwrap_or_else(|| panic!("the table\n{table}is not the start of\n{out}"));
+    let rest = rest
+        .strip_prefix('\n')
+        .unwrap_or_else(|| panic!("no blank line before the footnotes: {rest:?}"));
+    assert!(rest.ends_with('\n'), "{rest:?}");
+    rest.lines().collect()
+}
+
+/// The fixture's three footnotes: the unpriced model and the `*` that marks a partial cost; the one
+/// subagent response still being counted; and the `$` note with the price table's date and the
+/// models config.toml prices.
+fn assert_footnotes(notes: &[&str], as_of: &str) {
+    let [unpriced, counting, prices] = notes else {
+        panic!("{notes:?}")
+    };
+    assert!(
+        unpriced.contains(UNPRICED) && unpriced.contains('*'),
+        "{unpriced}"
+    );
+    assert!(
+        counting.contains("subagent") && counting.split_whitespace().any(|word| word == "1"),
+        "{counting}"
+    );
+    assert!(prices.starts_with("$ "), "{prices}");
+    for token in [as_of, "config.toml", OPUS, SONNET] {
+        assert!(prices.contains(token), "{token}: {prices}");
+    }
+}
+
+/// `stderr` is one `tagteam: ` line holding every token.
+fn assert_error_line(stderr: &[u8], tokens: &[&str]) {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text
+        .strip_prefix("tagteam: ")
+        .and_then(|rest| rest.strip_suffix('\n'))
+        .unwrap_or_else(|| panic!("not one `tagteam: ` line: {text:?}"));
+    assert!(!line.contains('\n'), "{text:?}");
+    for token in tokens {
+        assert!(line.contains(token), "{token}: {text}");
+    }
 }
 
 /// The `tokens` object of a row or the total.
@@ -289,22 +327,18 @@ fn tokens_day_human_json_and_csv() {
         ]
     );
 
-    assert_eq!(
-        text_in(&f, &["tokens", "--no-refresh"]),
-        format!(
-            concat!(
-                "DAY         ACCOUNT       INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST\n",
-                "{d1}  1 a@x.co       2.0K    5.0K        30.0K        1.0M    1.0M    $0.62\n",
-                "{d2}  unattributed  51.0K   75.0K            0           0  126.0K    $0.10*\n",
-                "TOTAL                     53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
-                "{notes}{prices}",
-            ),
-            d1 = d1,
-            d2 = d2,
-            notes = FOOTNOTES,
-            prices = price_note(&as_of),
-        )
+    let out = text_in(&f, &["tokens", "--no-refresh"]);
+    let table = format!(
+        concat!(
+            "DAY         ACCOUNT       INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST\n",
+            "{d1}  1 a@x.co       2.0K    5.0K        30.0K        1.0M    1.0M    $0.62\n",
+            "{d2}  unattributed  51.0K   75.0K            0           0  126.0K    $0.10*\n",
+            "TOTAL                     53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
+        ),
+        d1 = d1,
+        d2 = d2,
     );
+    assert_footnotes(&footnotes(&out, &table), &as_of);
     assert_eq!(
         text_in(&f, &["tokens", "--no-refresh", "--csv"]),
         format!(
@@ -352,23 +386,19 @@ fn tokens_day_human_json_and_csv() {
             ),
         ]
     );
-    assert_eq!(
-        text_in(&f, &["tokens", "--by", "account,model", "--no-refresh"]),
-        format!(
-            concat!(
-                "DAY         ACCOUNT       MODEL              INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST\n",
-                "{d1}  1 a@x.co      claude-opus-5-5     2.0K    5.0K        30.0K        1.0M    1.0M    $0.62\n",
-                "{d2}  unattributed  claude-sonnet-5-5  50.0K   72.0K            0           0  122.0K    $0.10\n",
-                "{d2}  unattributed  claude-test-9       1.0K    3.0K            0           0    4.0K        —\n",
-                "TOTAL                                        53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
-                "{notes}{prices}",
-            ),
-            d1 = d1,
-            d2 = d2,
-            notes = FOOTNOTES,
-            prices = price_note(&as_of),
-        )
+    let out = text_in(&f, &["tokens", "--by", "account,model", "--no-refresh"]);
+    let table = format!(
+        concat!(
+            "DAY         ACCOUNT       MODEL              INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST\n",
+            "{d1}  1 a@x.co      claude-opus-5-5     2.0K    5.0K        30.0K        1.0M    1.0M    $0.62\n",
+            "{d2}  unattributed  claude-sonnet-5-5  50.0K   72.0K            0           0  122.0K    $0.10\n",
+            "{d2}  unattributed  claude-test-9       1.0K    3.0K            0           0    4.0K        —\n",
+            "TOTAL                                        53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
+        ),
+        d1 = d1,
+        d2 = d2,
     );
+    assert_footnotes(&footnotes(&out, &table), &as_of);
     // By nothing: a row per day, with no `account` key, naming every account it holds.
     let v = json_in(&f, &["tokens", "--by", "none", "--json", "--no-refresh"]);
     assert_eq!(v["grouping"], "none");
@@ -443,7 +473,10 @@ fn a_flag_before_the_period_leaves_it_the_period() {
         .assert()
         .code(1)
         .stdout("")
-        .stderr("tagteam: no account matches \"month\"\n");
+        .stderr(format!(
+            "tagteam: {}\n",
+            EngineError::NoSuchAccount("month".into())
+        ));
 }
 
 #[test]
@@ -532,13 +565,17 @@ fn a_since_date_is_local_midnight_in_tz() {
 fn an_unknown_model_is_a_usage_error_listing_models() {
     let f = fixture();
     let root = f.root();
-    let listed = "--model nope matches no indexed model; the index has claude-opus-5-5, claude-sonnet-5-5, claude-test-9";
-    cmd(root)
+    // The sentence is `tokens_cmd`'s to pin: the pattern and the models the index has.
+    let listed = ["--model nope", OPUS, SONNET, UNPRICED];
+    let refused = cmd(root)
         .args(["tokens", "--model", "nope"])
         .assert()
         .code(2)
         .stdout("")
-        .stderr(format!("tagteam: {listed}\n"));
+        .get_output()
+        .stderr
+        .clone();
+    assert_error_line(&refused, &listed);
     let out = cmd(root)
         .args([
             "tokens",
@@ -554,10 +591,15 @@ fn an_unknown_model_is_a_usage_error_listing_models() {
         .get_output()
         .stdout
         .clone();
+    let reply = serde_json::from_slice::<Value>(&out).unwrap();
+    let message = reply["error"]["message"].as_str().unwrap().to_owned();
     assert_eq!(
-        serde_json::from_slice::<Value>(&out).unwrap(),
-        json!({"schemaVersion": 1, "error": {"type": "usage", "message": listed}})
+        reply,
+        json!({"schemaVersion": 1, "error": {"type": "usage", "message": message}})
     );
+    for token in listed {
+        assert!(message.contains(token), "{token}: {message}");
+    }
     // A pattern matches every model containing it, whatever the case.
     let v = json_in(&f, &["tokens", "--model", "OPUS", "--json", "--no-refresh"]);
     assert_eq!(v["rows"].as_array().unwrap().len(), 1, "{v}");
@@ -571,11 +613,14 @@ fn an_unknown_model_is_a_usage_error_listing_models() {
     // An index with nothing in it names no model.
     let d = tempfile::tempdir().unwrap();
     fs::create_dir_all(d.path().join("home")).unwrap();
-    cmd(d.path())
+    let refused = cmd(d.path())
         .args(["tokens", "--model", "opus"])
         .assert()
         .code(2)
-        .stderr("tagteam: --model opus matches no indexed model; the index has none\n");
+        .get_output()
+        .stderr
+        .clone();
+    assert_error_line(&refused, &["--model opus", "none"]);
 }
 
 #[test]
@@ -619,7 +664,7 @@ fn no_refresh_reports_the_partial_index_note() {
         .args(["tokens", "--no-refresh"])
         .assert()
         .success()
-        .stdout("No token usage in this range.\n")
+        .stdout(format!("{NO_TOKEN_USAGE}\n"))
         .stderr(format!("note: {PARTIAL}\n"));
     // A refresh completes the index; from then on `--no-refresh` reports it, quietly.
     cmd(root).args(["tokens"]).assert().success().stderr("");
@@ -721,14 +766,15 @@ fn named_accounts_choose_the_provider() {
         .stdout("")
         .stderr(String::from_utf8(refused).unwrap());
     // Beside a Claude Code account: one report covers one provider.
-    cmd(root)
+    let refused = cmd(root)
         .args(["tokens", "a@x.co", "fakey"])
         .assert()
         .code(2)
         .stdout("")
-        .stderr(format!(
-            "tagteam: the accounts named belong to more than one provider ({CLAUDE_CODE}, {FAKE_AGENT}); name one provider's accounts\n"
-        ));
+        .get_output()
+        .stderr
+        .clone();
+    assert_error_line(&refused, &[&format!("{CLAUDE_CODE}, {FAKE_AGENT}")]);
     // Named alone, it chooses its provider: here one this build lacks.
     cmd(root)
         .args(["tokens", "fakey"])
@@ -769,22 +815,18 @@ fn session_and_block_columns() {
                     "first": iso(f.d2 + 10 * HOUR_MS), "last": iso(f.d2 + 10 * HOUR_MS + 30 * MINUTE_MS)}),
         )
     );
-    assert_eq!(
-        text_in(&f, &["tokens", "session", "--no-refresh"]),
-        format!(
-            concat!(
-                "SESSION  FIRST             LAST              ACCOUNT       INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST  PROJECT\n",
-                "s-a      {d1} 10:00  {d1} 11:00  1 a@x.co       2.0K    5.0K        30.0K        1.0M    1.0M    $0.62   /w\n",
-                "s-d      {d2} 10:00  {d2} 10:30  unattributed  51.0K   75.0K            0           0  126.0K    $0.10*  /w\n",
-                "TOTAL                                                      53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
-                "{notes}{prices}",
-            ),
-            d1 = d1,
-            d2 = d2,
-            notes = FOOTNOTES,
-            prices = price_note(&as_of),
-        )
+    let out = text_in(&f, &["tokens", "session", "--no-refresh"]);
+    let table = format!(
+        concat!(
+            "SESSION  FIRST             LAST              ACCOUNT       INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST  PROJECT\n",
+            "s-a      {d1} 10:00  {d1} 11:00  1 a@x.co       2.0K    5.0K        30.0K        1.0M    1.0M    $0.62   /w\n",
+            "s-d      {d2} 10:00  {d2} 10:30  unattributed  51.0K   75.0K            0           0  126.0K    $0.10*  /w\n",
+            "TOTAL                                                      53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
+        ),
+        d1 = d1,
+        d2 = d2,
     );
+    assert_footnotes(&footnotes(&out, &table), &as_of);
     assert_eq!(
         text_in(&f, &["tokens", "session", "--no-refresh", "--csv"]),
         format!(
@@ -817,22 +859,18 @@ fn session_and_block_columns() {
         json!({"kind": "block", "start": iso(f.d1 + 10 * HOUR_MS),
                "end": iso(f.d1 + 15 * HOUR_MS), "observed": false, "active": null})
     );
-    assert_eq!(
-        text_in(&f, &["tokens", "block", "--no-refresh"]),
-        format!(
-            concat!(
-                "START             END               ACCOUNT       INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST\n",
-                "{d1} 10:00  {d1} 15:00  1 a@x.co       2.0K    5.0K        30.0K        1.0M    1.0M    $0.62\n",
-                "{d2} 10:00  {d2} 15:00  unattributed  51.0K   75.0K            0           0  126.0K    $0.10*\n",
-                "TOTAL                                             53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
-                "{notes}{prices}",
-            ),
-            d1 = d1,
-            d2 = d2,
-            notes = FOOTNOTES,
-            prices = price_note(&as_of),
-        )
+    let out = text_in(&f, &["tokens", "block", "--no-refresh"]);
+    let table = format!(
+        concat!(
+            "START             END               ACCOUNT       INPUT  OUTPUT  CACHE WRITE  CACHE READ   TOTAL  API COST\n",
+            "{d1} 10:00  {d1} 15:00  1 a@x.co       2.0K    5.0K        30.0K        1.0M    1.0M    $0.62\n",
+            "{d2} 10:00  {d2} 15:00  unattributed  51.0K   75.0K            0           0  126.0K    $0.10*\n",
+            "TOTAL                                             53.0K   80.0K        30.0K        1.0M    1.2M    $0.72*\n",
+        ),
+        d1 = d1,
+        d2 = d2,
     );
+    assert_footnotes(&footnotes(&out, &table), &as_of);
     assert_eq!(
         text_in(&f, &["tokens", "block", "--no-refresh", "--csv"]),
         format!(
@@ -915,10 +953,9 @@ fn bad_flags_are_usage_errors() {
     const UNTIL: &str =
         "--until takes a span like 30d, 12h or 90m, a date YYYY-MM-DD, or an ISO 8601 time";
     const BY: &str = "--by takes account, model, account,model or none";
-    const TZ: &str = "unknown time zone \"Mars/Olympus_Mons\"";
     let d = tempfile::tempdir().unwrap();
     fs::create_dir_all(d.path().join("home")).unwrap();
-    let cases: [(&[&str], &str); 9] = [
+    let cases: [(&[&str], &str); 8] = [
         (&["tokens", "--since", "7w"], SINCE),
         (&["tokens", "--since", "0d"], SINCE),
         (&["tokens", "--since", "2026-02-30"], SINCE),
@@ -926,7 +963,6 @@ fn bad_flags_are_usage_errors() {
         (&["tokens", "--until", "soon"], UNTIL),
         (&["tokens", "--by", "week"], BY),
         (&["tokens", "--by", "model,account"], BY),
-        (&["tokens", "--tz", "Mars/Olympus_Mons"], TZ),
         (&["tokens", "month", "--by", "day"], BY),
     ];
     for (args, message) in cases {
@@ -937,6 +973,15 @@ fn bad_flags_are_usage_errors() {
             .stdout("")
             .stderr(format!("tagteam: {message}\n"));
     }
+    let refused = cmd(d.path())
+        .args(["tokens", "--tz", "Mars/Olympus_Mons"])
+        .assert()
+        .code(2)
+        .stdout("")
+        .get_output()
+        .stderr
+        .clone();
+    assert_error_line(&refused, &["\"Mars/Olympus_Mons\""]);
     assert!(
         !Env::for_test(d.path()).data_dir().exists(),
         "every flag is checked before the store is created"

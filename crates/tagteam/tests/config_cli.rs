@@ -9,6 +9,7 @@ use std::path::Path;
 
 use common::{cmd, write_config};
 use serde_json::{Value, json};
+use tagteam_engine::settings::SettingsError;
 
 /// A successful command's stdout and stderr.
 fn ok(root: &Path, args: &[&str]) -> (String, String) {
@@ -24,6 +25,19 @@ fn ok_json(root: &Path, args: &[&str]) -> Value {
     let (out, err) = ok(root, args);
     assert_eq!(err, "", "{args:?}");
     serde_json::from_str(&out).unwrap()
+}
+
+/// A settings warning as stderr carries it: one `warning: ` line naming `path` and each of `tokens`.
+fn assert_warning(err: &str, path: &Path, tokens: &[&str]) {
+    let line = err
+        .strip_prefix("warning: ")
+        .and_then(|l| l.strip_suffix('\n'))
+        .unwrap_or_else(|| panic!("not one `warning: ` line: {err:?}"));
+    assert!(!line.contains('\n'), "{err:?}");
+    let path = path.display().to_string();
+    for token in std::iter::once(path.as_str()).chain(tokens.iter().copied()) {
+        assert!(line.contains(token), "{token}: {line}");
+    }
 }
 
 #[test]
@@ -235,20 +249,21 @@ fn config_get_prints_the_effective_value_alone() {
 fn a_key_config_cannot_name_is_invalid_input_not_a_usage_error() {
     // Decision 14: the KEY parser takes any string, so the registry's refusal is the one
     // reported, with the engine's kind.
-    const NOT_PER_PROVIDER: &str = "`ui.color` is the same for every provider, so no provider table can set it; name it without `provider.<id>.` and without --provider";
+    let not_per_provider = || SettingsError::NotPerProvider("ui.color".into()).to_string();
     let d = tempfile::tempdir().unwrap();
-    let cases: [(&[&str], &str); 4] = [
+    let cases: [(&[&str], String); 4] = [
         (
             &["config", "get", "autoswitch.thresold"],
-            "there is no setting `autoswitch.thresold`; `tagteam config list` shows them all",
+            "there is no setting `autoswitch.thresold`; `tagteam config list` shows them all"
+                .to_owned(),
         ),
         (
             &["config", "get", "provider.claude-code.ui.color"],
-            NOT_PER_PROVIDER,
+            not_per_provider(),
         ),
         (
             &["config", "get", "ui.color", "--provider", "claude-code"],
-            NOT_PER_PROVIDER,
+            not_per_provider(),
         ),
         (
             &[
@@ -258,7 +273,11 @@ fn a_key_config_cannot_name_is_invalid_input_not_a_usage_error() {
                 "--provider",
                 "claude-code",
             ],
-            "`provider.fake-agent.…` and `--provider claude-code` name different providers; give only one of them",
+            SettingsError::ProviderMismatch {
+                prefix: "fake-agent".into(),
+                flag: "claude-code".into(),
+            }
+            .to_string(),
         ),
     ];
     for (args, message) in cases {
@@ -335,12 +354,9 @@ fn a_key_config_cannot_name_is_invalid_input_not_a_usage_error() {
 fn settings_warnings_go_to_stderr_and_config_still_answers() {
     let d = tempfile::tempdir().unwrap();
     let path = write_config(d.path(), "[autoswitch\n");
-    let warning = format!(
-        "warning: {}: the settings file is not valid TOML; using the defaults\n",
-        path.display()
-    );
-    let (out, err) = ok(d.path(), &["config", "get", "autoswitch.threshold"]);
-    assert_eq!((out.as_str(), err.as_str()), ("90\n", warning.as_str()));
+    let (out, warning) = ok(d.path(), &["config", "get", "autoswitch.threshold"]);
+    assert_eq!(out, "90\n");
+    assert_warning(&warning, &path, &["TOML"]);
     let (out, err) = ok(d.path(), &["config", "list", "--json"]);
     assert_eq!(err, warning);
     let v: Value = serde_json::from_str(&out).unwrap();
@@ -381,14 +397,12 @@ fn a_default_provider_this_build_lacks_warns_and_claude_code_is_used() {
     // §13.1 rule 3 and Decision 2: the setting reads as written, and the CLI falls back.
     let d = tempfile::tempdir().unwrap();
     let path = write_config(d.path(), "default_provider = \"fake-agent\"\n");
-    let warning = format!(
-        "warning: {}: `default_provider` names fake-agent, which this build does not have; using claude-code\n",
-        path.display()
-    );
-    let (out, err) = ok(d.path(), &["config", "get", "default_provider"]);
-    assert_eq!(
-        (out.as_str(), err.as_str()),
-        ("fake-agent\n", warning.as_str())
+    let (out, warning) = ok(d.path(), &["config", "get", "default_provider"]);
+    assert_eq!(out, "fake-agent\n");
+    assert_warning(
+        &warning,
+        &path,
+        &["`default_provider`", "fake-agent", "claude-code"],
     );
     let (out, err) = ok(d.path(), &["config", "list", "--json"]);
     assert_eq!(err, warning);
@@ -750,9 +764,13 @@ fn an_unknown_default_provider_names_the_ones_this_build_has() {
         .assert()
         .code(1)
         .stdout("")
-        .stderr(
-            "tagteam: unknown provider \"codex\"; name one this build has, such as claude-code\n",
-        );
+        .stderr(format!(
+            "tagteam: {}\n",
+            SettingsError::UnknownProvider {
+                id: "codex".into(),
+                known: vec!["claude-code".into()],
+            }
+        ));
 }
 
 #[test]

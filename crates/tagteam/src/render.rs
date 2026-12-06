@@ -795,6 +795,7 @@ mod tests {
     use tagteam_engine::settings::MappingEntry;
     use tagteam_engine::switch::{LiveLogin, SwitchReason};
     use tagteam_engine::views::{NO_DATA, forecast_of};
+    use tagteam_engine::words;
 
     use super::testutil::*;
     use super::*;
@@ -1069,12 +1070,16 @@ mod tests {
                 NOW,
                 false
             ),
-            concat!(
-                "    #  ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
-                " *  1  alex@example.com           9%  2h40m   77%  3d09h  ▲ fast  €0 of €20    0%  3d09h  2m\n",
-                "    2  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m\n",
-                "    3  work (sam@corp.example)  needs a new login\n",
-                "    4  api-key-4@token.local    api key\n",
+            format!(
+                concat!(
+                    "    #  ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
+                    " *  1  alex@example.com           9%  2h40m   77%  3d09h  {}  €0 of €20    0%  3d09h  2m\n",
+                    "    2  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m\n",
+                    "    3  work (sam@corp.example)  {}\n",
+                    "    4  api-key-4@token.local    api key\n",
+                ),
+                words::AHEAD,
+                words::NEEDS_LOGIN
             )
         );
     }
@@ -1097,6 +1102,7 @@ mod tests {
             unread(UsageStatus::Unavailable, Some("pre-send"), Some(30)),
         );
         setup.row.disabled = true;
+        let said = [&stale, &fresh, &over, &setup.usage].map(|u| words::usage_words(u, NOW));
         let rows = vec![
             view(1, "a@x.co", OAUTH, stale),
             view(2, "b@x.co", OAUTH, fresh),
@@ -1105,12 +1111,15 @@ mod tests {
         ];
         assert_eq!(
             list_human(&one(rows), None, &names, "claude", NOW, false),
-            concat!(
-                "    #  ACCOUNT                    5H           7D           SPEND  UPDATED\n",
-                "    1  a@x.co                      50%  reset   60%  3d09h  —      1h06m    rate-limited (retry 5m)\n",
-                "    2  b@x.co                     not checked yet\n",
-                "    3  c@x.co                     paused to stay within the request budget (retry 10m)\n",
-                "    4  setup-token-4@token.local  usage check failed (pre-send, retry <1m)  setup token  disabled\n",
+            format!(
+                concat!(
+                    "    #  ACCOUNT                    5H           7D           SPEND  UPDATED\n",
+                    "    1  a@x.co                      50%  reset   60%  3d09h  —      1h06m    {}\n",
+                    "    2  b@x.co                     {}\n",
+                    "    3  c@x.co                     {}\n",
+                    "    4  setup-token-4@token.local  {}  setup token  disabled\n",
+                ),
+                said[0], said[1], said[2], said[3]
             )
         );
     }
@@ -1120,6 +1129,7 @@ mod tests {
         let mut locked = read(900, 31.0, 12.0, false, vec![]);
         locked.status = UsageStatus::KeychainUnavailable;
         locked.retry_at = Some(NOW + 120);
+        let said = words::usage_words(&locked, NOW);
         assert_eq!(
             list_human(
                 &one(vec![view(1, "a@x.co", OAUTH, locked)]),
@@ -1129,9 +1139,9 @@ mod tests {
                 NOW,
                 false
             ),
-            concat!(
-                "    #  ACCOUNT  5H           7D           SPEND  UPDATED\n",
-                "    1  a@x.co    31%  2h40m   12%  3d09h  —      15m      can't read the Keychain (retry 2m)\n",
+            format!(
+                "    #  ACCOUNT  5H           7D           SPEND  UPDATED\n\
+                 \x20   1  a@x.co    31%  2h40m   12%  3d09h  —      15m      {said}\n"
             )
         );
     }
@@ -1237,14 +1247,14 @@ mod tests {
                 NOW,
                 false
             ),
-            "Live: a@x.co (position 1 of 1)\n  5h 9% (2h40m) · 7d 77% (3d09h) ▲ fast · spend €0 of €20 · Fable 0% (3d09h) · 2m old\n"
+            format!(
+                "Live: a@x.co (position 1 of 1)\n  5h 9% (2h40m) · 7d 77% (3d09h) {} · spend €0 of €20 · Fable 0% (3d09h) · 2m old\n",
+                words::AHEAD
+            )
         );
-        let failing = view(
-            1,
-            "a@x.co",
-            OAUTH,
-            unread(UsageStatus::Unavailable, Some("pre-send"), Some(30)),
-        );
+        let failing_usage = unread(UsageStatus::Unavailable, Some("pre-send"), Some(30));
+        let failing_said = words::usage_words(&failing_usage, NOW);
+        let failing = view(1, "a@x.co", OAUTH, failing_usage);
         assert_eq!(
             status_human(
                 &StatusView::Managed {
@@ -1256,7 +1266,7 @@ mod tests {
                 NOW,
                 false
             ),
-            "Live: a@x.co (position 1 of 2)\n  usage check failed (pre-send, retry <1m)\n"
+            format!("Live: a@x.co (position 1 of 2)\n  {failing_said}\n")
         );
         assert_eq!(
             status_human(
@@ -1294,7 +1304,7 @@ mod tests {
         a.row.quarantine_reason = Some("invalid_grant".into());
         assert_eq!(
             list_human(&one(vec![a.clone()]), None, &names, "claude", NOW, false),
-            "    #  ACCOUNT\n *  1  a@x.co   needs a new login\n"
+            format!("    #  ACCOUNT\n *  1  a@x.co   {}\n", words::NEEDS_LOGIN)
         );
         assert_eq!(
             status_human(
@@ -1307,7 +1317,7 @@ mod tests {
                 NOW,
                 false
             ),
-            "Live: a@x.co (position 1 of 1), needs a new login\n"
+            format!("Live: a@x.co (position 1 of 1), {}\n", words::NEEDS_LOGIN)
         );
     }
 
@@ -1457,7 +1467,7 @@ mod tests {
     }
 
     /// The rows of `the_list_is_a_table_of_windows_countdowns_pace_and_age`, none of them in a
-    /// session, and the table they make (`PINNED`).
+    /// session, and the table they make (`pinned`).
     fn pinned_rows() -> Vec<AccountView> {
         let mut live = view(
             1,
@@ -1489,13 +1499,19 @@ mod tests {
         vec![live, spare, work, key]
     }
 
-    const PINNED: &str = concat!(
-        "    #  ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
-        " *  1  alex@example.com           9%  2h40m   77%  3d09h  ▲ fast  €0 of €20    0%  3d09h  2m\n",
-        "    2  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m\n",
-        "    3  work (sam@corp.example)  needs a new login\n",
-        "    4  api-key-4@token.local    api key\n",
-    );
+    fn pinned() -> String {
+        format!(
+            concat!(
+                "    #  ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
+                " *  1  alex@example.com           9%  2h40m   77%  3d09h  {}  €0 of €20    0%  3d09h  2m\n",
+                "    2  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m\n",
+                "    3  work (sam@corp.example)  {}\n",
+                "    4  api-key-4@token.local    api key\n",
+            ),
+            words::AHEAD,
+            words::NEEDS_LOGIN
+        )
+    }
 
     #[test]
     fn without_a_session_owned_row_the_table_is_byte_identical() {
@@ -1505,7 +1521,7 @@ mod tests {
         for this in [None, Some(&elsewhere)] {
             assert_eq!(
                 list_human(&one(pinned_rows()), this, &names, "claude", NOW, false),
-                PINNED
+                pinned()
             );
         }
     }
@@ -1526,23 +1542,31 @@ mod tests {
                 NOW,
                 false
             ),
-            concat!(
-                "    #    ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
-                " *  1    alex@example.com           9%  2h40m   77%  3d09h  ▲ fast  €0 of €20    0%  3d09h  2m\n",
-                "    2 ▶  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m      this\n",
-                "    3    work (sam@corp.example)  needs a new login\n",
-                "    4    api-key-4@token.local    api key\n",
+            format!(
+                concat!(
+                    "    #    ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
+                    " *  1    alex@example.com           9%  2h40m   77%  3d09h  {}  €0 of €20    0%  3d09h  2m\n",
+                    "    2 ▶  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m      this\n",
+                    "    3    work (sam@corp.example)  {}\n",
+                    "    4    api-key-4@token.local    api key\n",
+                ),
+                words::AHEAD,
+                words::NEEDS_LOGIN
             )
         );
         // Outside a run shell the same session shows, without the note.
         assert_eq!(
             list_human(&one(rows), None, &names, "claude", NOW, false),
-            concat!(
-                "    #    ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
-                " *  1    alex@example.com           9%  2h40m   77%  3d09h  ▲ fast  €0 of €20    0%  3d09h  2m\n",
-                "    2 ▶  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m\n",
-                "    3    work (sam@corp.example)  needs a new login\n",
-                "    4    api-key-4@token.local    api key\n",
+            format!(
+                concat!(
+                    "    #    ACCOUNT                  5H           7D                   SPEND      FABLE        UPDATED\n",
+                    " *  1    alex@example.com           9%  2h40m   77%  3d09h  {}  €0 of €20    0%  3d09h  2m\n",
+                    "    2 ▶  spare@example.com         31%  2h40m   12%  3d09h          —             —         14m\n",
+                    "    3    work (sam@corp.example)  {}\n",
+                    "    4    api-key-4@token.local    api key\n",
+                ),
+                words::AHEAD,
+                words::NEEDS_LOGIN
             )
         );
     }
@@ -1625,19 +1649,17 @@ mod tests {
         );
         side.row.alias = Some("work".into());
         let session = ShellAccount::Managed(side.row.clone());
-        let failing = view(
-            1,
-            "a@x.co",
-            OAUTH,
-            unread(UsageStatus::Unavailable, Some("pre-send"), Some(30)),
-        );
+        let failing = unread(UsageStatus::Unavailable, Some("pre-send"), Some(30));
+        let failing_said = words::usage_words(&failing, NOW);
         let managed = StatusView::Managed {
-            account: failing,
+            account: view(1, "a@x.co", OAUTH, failing),
             total: 3,
         };
         assert_eq!(
             status_human(&managed, &session, None, NOW, false),
-            "Live: a@x.co (position 1 of 3)\n  usage check failed (pre-send, retry <1m)\nThis session: work (sam@corp.example) (position 3)\n"
+            format!(
+                "Live: a@x.co (position 1 of 3)\n  {failing_said}\nThis session: work (sam@corp.example) (position 3)\n"
+            )
         );
         assert_eq!(
             status_human(&StatusView::NoLogin, &session, None, NOW, false),
@@ -1674,7 +1696,7 @@ mod tests {
                 NOW,
                 false
             ),
-            "Live: a@x.co (position 1 of 3)\n  usage check failed (pre-send, retry <1m)\n",
+            format!("Live: a@x.co (position 1 of 3)\n  {failing_said}\n"),
             "outside a run shell, as before"
         );
     }
@@ -1768,11 +1790,13 @@ mod tests {
                 Some(MappingProblem::Conflict),
             ),
         ];
+        let no_account = MappingProblem::NoAccount.describe();
+        let conflict = MappingProblem::Conflict.describe();
         assert_eq!(
             mappings_human(&[(moved, a)], &file),
             format!(
-                "/b  -  \"nobody\"  (names no account here)\n\
-                 /c  1  a@x.co  (shares its directory with another entry that has a different value)\n\
+                "/b  -  \"nobody\"  ({no_account})\n\
+                 /c  1  a@x.co  ({conflict})\n\
                  /m  1  a@x.co  {MOVES}\n\
                  /z  1  a@x.co\n"
             )
@@ -1794,7 +1818,10 @@ mod tests {
         ];
         assert_eq!(
             mappings_human(&[], &file),
-            "/w  claude-code  1  a@x.co\n/w  fake-agent  -  \"f\"  (names no account here)\n"
+            format!(
+                "/w  claude-code  1  a@x.co\n/w  fake-agent  -  \"f\"  ({})\n",
+                MappingProblem::NoAccount.describe()
+            )
         );
     }
 

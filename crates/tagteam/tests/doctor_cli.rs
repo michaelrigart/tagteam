@@ -32,6 +32,17 @@ fn doctor(root: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// `found` (status, message) rows hold the `expected` statuses in order, each message naming its tokens.
+fn assert_rows(found: &[(String, String)], expected: &[(&str, &[&str])]) {
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for ((status, message), (want, tokens)) in found.iter().zip(expected) {
+        assert_eq!(status, want, "{found:?}");
+        for token in *tokens {
+            assert!(message.contains(token), "{token}: {message}");
+        }
+    }
+}
+
 fn report(root: &Path) -> (Value, i32) {
     let out = doctor(root, &["--json"]);
     let v: Value = serde_json::from_slice(&out.stdout)
@@ -356,28 +367,39 @@ fn the_daemon_s_checks_on_each_platform() {
                 .unwrap()
         };
         let v: Value = serde_json::from_slice(&run(&["doctor", "--json"]).stdout).unwrap();
-        let daemon: Vec<Value> = v["checks"]
+        let (daemon, messages): (Vec<Value>, Vec<String>) = v["checks"]
             .as_array()
             .unwrap()
             .iter()
             .filter(|c| c["id"].as_str().unwrap().starts_with("daemon."))
-            .map(|c| json!({"id": c["id"], "status": c["status"], "message": c["message"], "fix": c["fix"]}))
-            .collect();
+            .map(|c| {
+                (
+                    json!({"id": c["id"], "status": c["status"], "message": null, "fix": c["fix"]}),
+                    c["message"].as_str().unwrap().to_owned(),
+                )
+            })
+            .unzip();
         assert_eq!(
             daemon,
             vec![
-                json!({"id": "daemon.running", "status": "info",
-                       "message": "the daemon is not running", "fix": null}),
-                json!({"id": "daemon.service", "status": "info",
-                       "message": format!("the daemon's {noun} is not installed ({})", d.path().join(unit).display()),
-                       "fix": null}),
-                json!({"id": "daemon.socket", "status": "ok",
-                       "message": "no daemon runs, and none left a socket behind", "fix": null}),
+                json!({"id": "daemon.running", "status": "info", "message": null, "fix": null}),
+                json!({"id": "daemon.service", "status": "info", "message": null, "fix": null}),
+                json!({"id": "daemon.socket", "status": "ok", "message": null, "fix": null}),
             ],
             "{platform}"
         );
+        assert!(messages.iter().all(|m| !m.is_empty()), "{messages:?}");
+        for token in [noun, &d.path().join(unit).display().to_string()] {
+            assert!(
+                messages[1].contains(token),
+                "{platform}: {token}: {messages:?}"
+            );
+        }
         let human = String::from_utf8_lossy(&run(&["doctor"]).stdout).into_owned();
-        assert!(human.contains("· the daemon is not running\n"), "{human}");
+        assert!(
+            human.contains(&format!("· {}\n", messages[0])),
+            "{platform}: {human}"
+        );
     }
 
     // A unit recording another data directory: a warning naming the variable, beside the
@@ -420,34 +442,14 @@ fn the_daemon_s_checks_on_each_platform() {
             .collect();
         (found, out.status.code())
     };
-    let unknown = (
-        "warn".to_owned(),
-        format!(
-            "the daemon's launchd agent is installed at {}, but whether it is loaded cannot be told: launchctl is not on PATH",
-            agent.display()
-        ),
-    );
+    let agent = agent.display().to_string();
+    let unknown: (&str, &[&str]) = ("warn", &[&agent, "launchd agent", "launchctl"]);
     plant("/elsewhere");
-    assert_eq!(
-        service(),
-        (
-            vec![
-                unknown.clone(),
-                (
-                    "warn".to_owned(),
-                    format!(
-                        "{} records XDG_DATA_HOME differently from this environment, so the daemon may use another store, home, proxy or log level",
-                        agent.display()
-                    )
-                ),
-            ],
-            Some(0)
-        )
-    );
+    let (found, code) = service();
+    assert_eq!(code, Some(0));
+    assert_rows(&found, &[unknown, ("warn", &[&agent, "XDG_DATA_HOME"])]);
     plant(data.to_str().unwrap());
-    assert_eq!(
-        service(),
-        (vec![unknown], Some(0)),
-        "the same data directory"
-    );
+    let (found, code) = service();
+    assert_eq!(code, Some(0), "the same data directory");
+    assert_rows(&found, &[unknown]);
 }

@@ -18,9 +18,10 @@ use common::{
 use serde_json::{Value, json};
 use tagteam_cc::CLAUDE_CODE;
 use tagteam_cc::CcPaths;
-use tagteam_core::autoswitch::AutoState;
+use tagteam_core::autoswitch::{AutoState, NoSwitchReason, Trigger};
 use tagteam_core::{AccountId, ProviderId, Window, WindowKind};
 use tagteam_engine::store::Store;
+use tagteam_engine::words::{self, NoSwitchFacts};
 use tagteam_provider::profile::{ProfileMarker, canonical_profile_path};
 use tagteam_provider::{Env, FlockGuard, ProcessStamp};
 
@@ -110,6 +111,39 @@ fn events(bytes: &[u8]) -> Vec<Value> {
         .collect()
 }
 
+/// The no-switch sentence for an account in use below the threshold, its windows as `windows`.
+fn below_threshold(windows: &str, threshold: f64) -> String {
+    words::no_switch(
+        NoSwitchReason::BelowThreshold,
+        &NoSwitchFacts {
+            detail: "",
+            used_pct: None,
+            windows: Some(windows),
+            threshold,
+            frees_at: None,
+            display_name: "",
+        },
+    )
+}
+
+/// The message of a refused run's stderr: its one `tagteam: <message>` line.
+fn refusal(stderr: &[u8]) -> String {
+    let err = text(stderr);
+    let message = err
+        .strip_prefix("tagteam: ")
+        .and_then(|m| m.strip_suffix('\n'))
+        .unwrap_or_else(|| panic!("not one `tagteam: ` line: {err:?}"));
+    assert!(!message.contains('\n'), "{err:?}");
+    message.to_owned()
+}
+
+/// A refusal's JSON reply with its message taken out, which is returned beside the rest.
+fn refusal_json(stdout: &[u8]) -> (Value, String) {
+    let mut reply: Value = serde_json::from_slice(stdout).unwrap();
+    let message = reply["error"]["message"].take();
+    (reply, message.as_str().unwrap().to_owned())
+}
+
 fn store(root: &Path) -> Store {
     Store::open_existing(&Env::for_test(root).data_dir().join("tagteam.db"))
         .unwrap()
@@ -129,7 +163,10 @@ fn once_exits_0_switched_1_error_2_no_action_and_3_blocked() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert_eq!(
         untimed(&out.stdout),
-        ["#2 b@x.co  60%  no switch needed (5h 10% · 7d 60%◂, switches at 90%)"]
+        [format!(
+            "#2 b@x.co  60%  {}",
+            below_threshold("5h 10% · 7d 60%◂", 90.0)
+        )]
     );
     assert_eq!(text(&out.stderr), "");
 
@@ -139,7 +176,10 @@ fn once_exits_0_switched_1_error_2_no_action_and_3_blocked() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(
         untimed(&out.stdout),
-        ["#2 b@x.co  95%  switched to #1 (before it reached the limit)"]
+        [format!(
+            "#2 b@x.co  95%  switched to #1 ({})",
+            words::trigger(Trigger::Proactive)
+        )]
     );
     assert_eq!(live_email(d.path()), "a@x.co");
 
@@ -149,9 +189,19 @@ fn once_exits_0_switched_1_error_2_no_action_and_3_blocked() {
     let out = auto(d.path(), &["--once"]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
     let line = &untimed(&out.stdout)[0];
+    let exhausted = words::no_switch(
+        NoSwitchReason::AllExhausted,
+        &NoSwitchFacts {
+            detail: "",
+            used_pct: None,
+            windows: None,
+            threshold: 90.0,
+            frees_at: Some(""),
+            display_name: "",
+        },
+    );
     assert!(
-        line.starts_with("#2 b@x.co  95%  every account is near its limit; the first frees up at ")
-            && line.ends_with(" (2h40m)"),
+        line.starts_with(&format!("#2 b@x.co  95%  {exhausted}")) && line.ends_with(" (2h40m)"),
         "{line}"
     );
 
@@ -218,7 +268,10 @@ fn dry_run_says_what_it_would_switch_and_writes_nothing() {
     let out = auto(d.path(), &["--once", "--dry-run"]);
     assert_eq!(
         untimed(&out.stdout),
-        ["#2 b@x.co  95%  would switch to #1 (before it reached the limit)"]
+        [format!(
+            "#2 b@x.co  95%  would switch to #1 ({})",
+            words::trigger(Trigger::Proactive)
+        )]
     );
 }
 
@@ -380,17 +433,20 @@ fn a_second_loop_refuses_and_once_reports_engine_running_while_one_runs() {
 
     let out = auto(d.path(), &[]);
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        text(&out.stderr),
-        "tagteam: auto-switch already runs for Claude Code\n"
+    let message = refusal(&out.stderr);
+    assert!(
+        message.contains("Claude Code") && !message.contains("pid"),
+        "{message}"
     );
     assert_eq!(out.stdout, b"");
     let out = auto(d.path(), &["--json"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
-        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        json!({"schemaVersion": 1, "error": {"type": "engine-running",
-               "message": "auto-switch already runs for Claude Code"}})
+        refusal_json(&out.stdout),
+        (
+            json!({"schemaVersion": 1, "error": {"type": "engine-running", "message": null}}),
+            message
+        )
     );
 
     let out = auto(d.path(), &["--once", "--json"]);
@@ -405,9 +461,12 @@ fn a_second_loop_refuses_and_once_reports_engine_running_while_one_runs() {
     let out = auto(d.path(), &["--once"]);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(out.stdout, b"");
-    assert_eq!(
-        untimed(&out.stderr),
-        ["warning: auto-switch already runs for Claude Code in another process; skipping it"]
+    let warnings = untimed(&out.stderr);
+    assert!(
+        warnings.len() == 1
+            && warnings[0].starts_with("warning: ")
+            && warnings[0].contains("Claude Code"),
+        "{warnings:?}"
     );
 
     first.signal(libc::SIGTERM);
@@ -459,7 +518,10 @@ fn bad_flag_values_are_usage_errors() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert_eq!(
         untimed(&out.stdout),
-        ["#2 b@x.co  60%  no switch needed (5h 10% · 7d 60%◂, switches at 99.9%)"]
+        [format!(
+            "#2 b@x.co  60%  {}",
+            below_threshold("5h 10% · 7d 60%◂", 99.9)
+        )]
     );
 }
 
@@ -487,24 +549,32 @@ fn auto_names_the_daemon_when_the_daemon_holds_the_engine_lock() {
         )
     };
     fs::write(locks.join("daemon.lock"), daemon_record(me.start)).unwrap();
-    let message = format!(
-        "auto-switch already runs for Claude Code (the daemon, pid {}; pause it with tagteam config set daemon.autoswitch false)",
-        me.pid
-    );
     let out = auto(d.path(), &[]);
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(text(&out.stderr), format!("tagteam: {message}\n"));
+    let message = refusal(&out.stderr);
+    for token in [
+        "Claude Code",
+        "daemon",
+        &format!("pid {}", me.pid),
+        "tagteam config set daemon.autoswitch false",
+    ] {
+        assert!(message.contains(token), "{token}: {message}");
+    }
     let out = auto(d.path(), &["--json"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
-        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        json!({"schemaVersion": 1, "error": {"type": "engine-running", "message": message}})
+        refusal_json(&out.stdout),
+        (
+            json!({"schemaVersion": 1, "error": {"type": "engine-running", "message": null}}),
+            message
+        )
     );
     // daemon.lock naming another start time: the holder is not the daemon.
     fs::write(locks.join("daemon.lock"), daemon_record(me.start + 1)).unwrap();
-    assert_eq!(
-        text(&auto(d.path(), &[]).stderr),
-        "tagteam: auto-switch already runs for Claude Code\n"
+    let message = refusal(&auto(d.path(), &[]).stderr);
+    assert!(
+        message.contains("Claude Code") && !message.contains("daemon") && !message.contains("pid"),
+        "{message}"
     );
 }
 
@@ -529,13 +599,11 @@ fn auto_names_a_tagteam_window_when_a_tui_holds_the_engine_lock() {
     .unwrap();
     let out = auto(d.path(), &[]);
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        text(&out.stderr),
-        format!(
-            "tagteam: auto-switch already runs for Claude Code (a tagteam window, pid {}; press P there to pause it, or quit it)\n",
-            me.pid
-        )
-    );
+    let message = refusal(&out.stderr);
+    for token in ["Claude Code", "window", &format!("pid {}", me.pid)] {
+        assert!(message.contains(token), "{token}: {message}");
+    }
+    assert!(!message.contains("daemon"), "{message}");
 }
 
 #[test]

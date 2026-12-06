@@ -1515,6 +1515,71 @@ mod tests {
     }
 
     #[test]
+    fn the_account_and_vault_refusals_read_as_their_sentences() {
+        assert_eq!(
+            EngineError::NeedsRelogin {
+                position: 2,
+                label: "a@x.co".into(),
+                remedy: "run `tagteam login`".into(),
+            }
+            .to_string(),
+            "a@x.co (position 2) needs a new login: its stored refresh token can no longer be used; run `tagteam login`"
+        );
+        assert_eq!(
+            EngineError::RescuePending {
+                position: 3,
+                label: "b@x.co".into(),
+                detail: "the vault is read-only".into(),
+            }
+            .to_string(),
+            "b@x.co (position 3) has a refreshed token that is not in the vault yet: the vault is read-only; retry once the vault can be written"
+        );
+        assert_eq!(
+            EngineError::NoSuchDisplaced("d-1".into()).to_string(),
+            "no displaced credential matches \"d-1\"; `tagteam displaced` lists them"
+        );
+        assert_eq!(
+            EngineError::NoSuchAccount("ghost".into()).to_string(),
+            "no account matches \"ghost\""
+        );
+        assert_eq!(
+            EngineError::AccountBroken {
+                position: 4,
+                reason: "its credential is dead".into(),
+            }
+            .to_string(),
+            "position 4 cannot be exported: its credential is dead"
+        );
+        assert_eq!(
+            EngineError::RecoveryBlocked {
+                provider: "claude-code".into(),
+                app: "Claude Code",
+                lock: PathBuf::from("/p/refresh.lock"),
+            }
+            .to_string(),
+            "an interrupted switch for claude-code could not be recovered yet: timed out waiting for the lock /p/refresh.lock; retry once Claude Code is idle"
+        );
+        assert_eq!(
+            EngineError::RecoveryMoved {
+                provider: "claude-code".into(),
+                app: "Claude Code",
+            }
+            .to_string(),
+            "an interrupted switch for claude-code could not be recovered yet: Claude Code changed its credential while it was being recovered; retry to settle it"
+        );
+        assert_eq!(
+            EngineError::AtPath {
+                path: PathBuf::from("/data/displaced"),
+                source: Box::new(EngineError::DeletionRefused {
+                    why: DeletionRefusal::LiveLoginInside(GuardScope::ProfileEntry),
+                }),
+            }
+            .to_string(),
+            "/data/displaced: the live login's files are inside what this would delete, since the environment names it; nothing was deleted (tagteam never deletes the live login)"
+        );
+    }
+
+    #[test]
     fn the_daemon_advice_runs_the_stop_command_with_the_profile_only_when_there_is_one() {
         let cc = tagteam_cc::ClaudeCode::new(
             std::sync::Arc::new(tagteam_provider::FakeKeychain::new()),
@@ -1546,9 +1611,15 @@ mod tests {
                 detail: "torn".into(),
             }],
         };
+        let (supervisor, stop) = (
+            cc.words().supervisor.unwrap(),
+            cc.words().supervisor_stop.unwrap(),
+        );
         assert_eq!(
             SessionOwner::of(&state, &cc).reason("position 1 (a@x.co)"),
-            "position 1 (a@x.co) is in use by a `tagteam run` session and by a Claude Code background daemon, and also '/p/daemon.lock' cannot be read (torn); exit that session; stop it with `claude daemon stop --any` run with CLAUDE_CONFIG_DIR set to '/p'; if nothing is running at that pid, delete '/p/daemon.lock'; if nothing runs as Claude Code for that profile, delete the lock, then retry"
+            format!(
+                "position 1 (a@x.co) is in use by a `tagteam run` session and by {supervisor}, and also '/p/daemon.lock' cannot be read (torn); exit that session; stop it with `{stop}` run with CLAUDE_CONFIG_DIR set to '/p'; if nothing is running at that pid, delete '/p/daemon.lock'; if nothing runs as Claude Code for that profile, delete the lock, then retry"
+            )
         );
         let daemon_only = SessionState::Owned {
             profile: PathBuf::from("/p"),
@@ -1558,7 +1629,7 @@ mod tests {
         };
         assert_eq!(
             SessionOwner::of(&daemon_only, &cc).who(),
-            "is in use by a Claude Code background daemon"
+            format!("is in use by {supervisor}")
         );
         assert_eq!(
             EngineError::NoLiveLogin { launch: "claude" }.to_string(),

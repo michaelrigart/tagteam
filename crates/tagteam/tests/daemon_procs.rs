@@ -402,7 +402,7 @@ fn a_second_daemon_waits_and_takes_over_when_the_first_stops() {
 
     let mut second = Guarded::spawn(daemon_cmd(root, &[]));
     let second_pid = second.pid();
-    let notice = format!("a daemon already runs (pid {first_pid}); waiting for it to stop");
+    let notice = format!("pid {first_pid}");
     second.wait_for_output(START, "the waiting notice", |out, err| {
         out.contains(&notice) || err.contains(&notice)
     });
@@ -618,10 +618,7 @@ fn a_replaced_program_file_stops_the_daemon_with_exit_75() {
             );
         } else {
             let all = text(&out.stdout) + &text(&out.stderr);
-            assert!(
-                all.contains("tagteam was upgraded; start the daemon again"),
-                "{all}"
-            );
+            assert!(all.contains("upgrade"), "{all}");
         }
         assert_stopped_cleanly(root);
     }
@@ -649,7 +646,7 @@ fn a_program_replaced_while_a_second_daemon_waits_is_an_upgrade_at_its_first_wat
         .env("TAGTEAM_TEST_DAEMON_PROGRAM", &program);
     let mut second = Guarded::spawn(c);
     // The notice comes from the `daemon.lock` wait, so the stamp has been taken by now.
-    let notice = format!("a daemon already runs (pid {first_pid}); waiting for it to stop");
+    let notice = format!("pid {first_pid}");
     second.wait_for_output(START, "the waiting notice", |out, err| {
         out.contains(&notice) || err.contains(&notice)
     });

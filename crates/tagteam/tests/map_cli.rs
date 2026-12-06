@@ -13,6 +13,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use tagteam_core::{AccountId, ProviderId};
+use tagteam_engine::mappings::MappingProblem;
 use tagteam_engine::store::{NewAccount, Store};
 use tagteam_provider::{Env, FileKeychain, Identity, MARKER_FILE};
 
@@ -132,9 +133,18 @@ fn map_lists_every_mapping_in_path_order() {
             json!({"path": x_real, "provider": "claude-code", "number": 1, "id": a, "email": "a@x.co"})
         ]
     );
-    cmd(d.path()).arg("map").assert().success().stdout(format!(
-        "{x_real}  1  a@x.co  (database; `tagteam map` moves it to the file)\n{y_real}  2  b@x.co\n"
-    ));
+    let out = cmd(d.path()).arg("map").assert().success();
+    let listing = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert!(listing.ends_with('\n'), "{listing:?}");
+    let lines: Vec<&str> = listing.lines().collect();
+    assert_eq!(lines.len(), 2, "{listing}");
+    assert!(
+        lines[0].starts_with(&format!("{x_real}  1  a@x.co  ("))
+            && lines[0].contains("database")
+            && lines[0].contains("`tagteam map`"),
+        "{listing}"
+    );
+    assert_eq!(lines[1], format!("{y_real}  2  b@x.co"));
 }
 
 #[test]
@@ -410,9 +420,10 @@ fn removing_an_account_warns_about_an_entry_that_still_names_several() {
     assert!(err.contains("~/client"), "{err}");
     assert!(err.contains("a@x.co (position 1)"), "{err}");
     assert!(
-        err.contains("it still names more than one account"),
+        err.starts_with("warning: ") && err.trim_end().lines().count() == 1,
         "{err}"
     );
+    assert!(err.contains("still"), "{err}");
 }
 
 #[test]
@@ -710,7 +721,10 @@ fn the_listing_reports_every_problem() {
     let human = cmd(d.path()).arg("map").assert().success();
     let human = String::from_utf8(human.get_output().stdout.clone()).unwrap();
     assert!(
-        human.contains("-  \"nobody\"  (names no account here)"),
+        human.contains(&format!(
+            "-  \"nobody\"  ({})",
+            MappingProblem::NoAccount.describe()
+        )),
         "{human}"
     );
 }

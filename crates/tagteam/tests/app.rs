@@ -14,11 +14,14 @@ use tagteam_cc::CLAUDE_CODE;
 use tagteam_cc::live::Platform;
 use tagteam_cc::{CcPaths, ClaudeCode, ItemKind, keychain_account, keychain_service};
 use tagteam_core::{ProviderId, WindowKind};
+use tagteam_engine::error::EngineError;
 use tagteam_engine::registry::ProviderRegistry;
 use tagteam_engine::settings::Settings;
 use tagteam_engine::store::Store;
 use tagteam_engine::transfer;
-use tagteam_provider::{Cancel, Env, FakeKeychain, FlockGuard};
+use tagteam_engine::views::{UsageStatus, UsageView};
+use tagteam_engine::words;
+use tagteam_provider::{Cancel, Env, FakeKeychain, FlockGuard, Provider, ProviderWords};
 
 /// Claude Code, the provider an import file is read for.
 fn registry() -> ProviderRegistry {
@@ -26,6 +29,58 @@ fn registry() -> ProviderRegistry {
         Arc::new(FakeKeychain::new()),
         Platform::MacOs,
     )))
+}
+
+/// What an account's row says when its usage fetch failed before it was sent, and is retried
+/// within 30 s (§8.3): the engine's words for that status.
+fn failed_pre_send() -> String {
+    words::usage_words(
+        &UsageView {
+            status: UsageStatus::Unavailable,
+            windows: None,
+            decision_grade: false,
+            fetched_at: None,
+            age_s: None,
+            error: Some("pre-send".to_owned()),
+            retry_at: Some(30),
+            next_poll_at: None,
+        },
+        0,
+    )
+}
+
+/// The engine's refusal of an account reference no stored account matches.
+fn no_such_account(reference: &str) -> String {
+    EngineError::NoSuchAccount(reference.to_owned()).to_string()
+}
+
+/// The provider's words, whose hints a switch ends on.
+fn provider_words() -> &'static ProviderWords {
+    ClaudeCode::new(Arc::new(FakeKeychain::new()), Platform::MacOs).words()
+}
+
+/// A switch's report: the first line names the account switched to and its position, and
+/// `hint` follows on its own line.
+fn assert_switched(out: &str, to: &str, position: u32, hint: &str) {
+    let (first, rest) = out.split_once('\n').expect("a line end");
+    assert_names(first, to, position);
+    assert_eq!(rest, format!("{hint}\n"));
+}
+
+/// `status` for a live login no account holds: one line naming it, with no position.
+fn assert_unmanaged_status(out: &str, email: &str) {
+    assert!(
+        out.lines().count() == 1 && out.contains(email) && !out.contains("position"),
+        "{out}"
+    );
+}
+
+/// A line that names `account` at `position`.
+fn assert_names(line: &str, account: &str, position: u32) {
+    assert!(
+        line.contains(account) && line.contains(&format!("(position {position})")),
+        "{line}"
+    );
 }
 
 const UNLOCK: &str = "The login keychain is locked (common over SSH). Unlock it now?";
@@ -349,14 +404,17 @@ fn a_vault_keychain_of_its_own_holds_the_vault_and_nothing_else() {
 #[test]
 fn an_empty_list_says_how_to_start() {
     let h = H::new();
-    assert_eq!(
-        h.ok(&["list"]),
-        "No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `claude` holds now.\n"
-    );
-    assert_eq!(
-        h.ok(&[]),
-        "No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `claude` holds now.\n"
-    );
+    for out in [h.ok(&["list"]), h.ok(&[])] {
+        assert_eq!(out.lines().count(), 1, "{out}");
+        for command in [
+            "`tagteam login`",
+            "`tagteam switch 1`",
+            "`tagteam add`",
+            "`claude`",
+        ] {
+            assert!(out.contains(command), "{out}");
+        }
+    }
     // Review Focus 4: a command that changes nothing creates nothing (§5).
     assert!(!h.env.data_dir().exists());
 }
@@ -372,35 +430,49 @@ fn add_list_status_and_switch_read_like_this() {
     h.login("b@x.co", "rt-b");
     assert_eq!(h.ok(&["add"]), "Added b@x.co at position 2.\n");
     // Every endpoint is offline: each account's fetch fails before sending (§8.3).
+    let failed = failed_pre_send();
     assert_eq!(
         h.ok(&["list"]),
-        concat!(
-            "    #  ACCOUNT\n",
-            "    1  work (a@x.co)  usage check failed (pre-send, retry <1m)\n",
-            " *  2  b@x.co         usage check failed (pre-send, retry <1m)\n",
+        format!(
+            concat!(
+                "    #  ACCOUNT\n",
+                "    1  work (a@x.co)  {}\n",
+                " *  2  b@x.co         {}\n",
+            ),
+            failed, failed
         )
     );
-    assert_eq!(
-        h.ok(&["status"]),
-        "Live: b@x.co (position 2 of 2)\n  usage check failed (pre-send, retry <1m)\n"
+    let status = h.ok(&["status"]);
+    let (live, reading) = status.split_once('\n').expect("a line end");
+    assert!(
+        live.contains("b@x.co") && live.contains("(position 2 of 2)"),
+        "{live}"
     );
-    assert_eq!(
-        h.ok(&["switch", "work"]),
-        "Switched to work (a@x.co) (position 1).\nClaude Code picks this up within about 30 s; restart it to apply now.\n"
+    assert_eq!(reading, format!("  {failed}\n"));
+    assert_switched(
+        &h.ok(&["switch", "work"]),
+        "work (a@x.co)",
+        1,
+        provider_words().after_switch_keychain,
     );
     // The switch re-planned nothing: neither account has a reading, so both stay as the
     // `list` above left them, inside the 30 s backoff of their failed fetch.
     assert_eq!(
         h.ok(&["ls"]),
-        concat!(
-            "    #  ACCOUNT\n",
-            " *  1  work (a@x.co)  usage check failed (pre-send, retry <1m)\n",
-            "    2  b@x.co         usage check failed (pre-send, retry <1m)\n",
+        format!(
+            concat!(
+                "    #  ACCOUNT\n",
+                " *  1  work (a@x.co)  {}\n",
+                "    2  b@x.co         {}\n",
+            ),
+            failed, failed
         )
     );
-    assert_eq!(
-        h.ok(&["switch"]),
-        "Switched to b@x.co (position 2).\nClaude Code picks this up within about 30 s; restart it to apply now.\n"
+    assert_switched(
+        &h.ok(&["switch"]),
+        "b@x.co",
+        2,
+        provider_words().after_switch_keychain,
     );
     assert_eq!(h.ok(&["switch", "2"]), "b@x.co is already active\n");
 }
@@ -463,11 +535,11 @@ fn errors_are_one_json_object_with_a_stable_type() {
     assert_eq!(code, 1);
     assert_eq!(
         serde_json::from_str::<Value>(&out).unwrap(),
-        json!({"schemaVersion": 1, "error": {"type": "no-such-account", "message": "no account matches \"9\""}})
+        json!({"schemaVersion": 1, "error": {"type": "no-such-account", "message": no_such_account("9")}})
     );
     let (code, out, err) = h.run(&["switch", "9"], &mut Scripted::none());
     assert_eq!((code, out.as_str()), (1, ""));
-    assert_eq!(err, "tagteam: no account matches \"9\"\n");
+    assert_eq!(err, format!("tagteam: {}\n", no_such_account("9")));
 }
 
 const ADD_STRANGER_FIRST: &str = "Add the current login (stranger@x.co) first?";
@@ -488,10 +560,9 @@ fn an_unmanaged_login_is_offered_for_adding_on_a_terminal() {
     let (code, out, _) = h.run(&["switch", "1"], &mut yes);
     assert_eq!(code, 0);
     assert_eq!(yes.asked, [ADD_STRANGER_FIRST]);
-    assert!(
-        out.starts_with("Added stranger@x.co at position 2.\nSwitched to a@x.co (position 1).\n"),
-        "{out}"
-    );
+    let mut lines = out.lines();
+    assert_eq!(lines.next(), Some("Added stranger@x.co at position 2."));
+    assert_names(lines.next().unwrap_or_default(), "a@x.co", 1);
 }
 
 #[test]
@@ -525,12 +596,16 @@ fn with_no_store_adding_from_a_switch_checks_the_keychain_first() {
     assert!(!h.env.data_dir().exists());
 }
 
-/// The stderr notice for a write the Keychain refused, which went to `path` instead.
-fn fell_back(path: &Path) -> String {
-    format!(
-        "warning: the Keychain refused the write, so the credential was stored in {} instead\n",
-        path.display()
-    )
+/// The stderr notice for a write the Keychain refused, which went to `path` instead: one
+/// warning line that names it.
+fn assert_fell_back(err: &str, path: &Path) {
+    assert!(
+        err.starts_with("warning: ")
+            && err.ends_with('\n')
+            && err.lines().count() == 1
+            && err.contains(&path.display().to_string()),
+        "{err}"
+    );
 }
 
 #[test]
@@ -542,22 +617,18 @@ fn an_oauth_write_the_keychain_refuses_is_reported_where_it_went() {
     h.login("b@x.co", "rt-b");
     h.ok(&["add"]);
     let oauth_item = keychain_service(&h.env, ItemKind::OAuth);
-    let notice = fell_back(&CcPaths::resolve(&h.env).credentials_file);
+    let credentials_file = CcPaths::resolve(&h.env).credentials_file;
     h.kc.set_fail_write(&oauth_item, true);
     let (code, out, err) = h.run(&["switch", "1"], &mut Scripted::none());
-    assert_eq!(
-        (code, out.as_str(), err.as_str()),
-        (
-            0,
-            "Switched to a@x.co (position 1).\nActive on your next message.\n",
-            notice.as_str()
-        )
-    );
+    assert_eq!(code, 0);
+    assert_fell_back(&err, &credentials_file);
+    assert_switched(&out, "a@x.co", 1, provider_words().after_switch_file);
     let (v, err) = h.switch_json(&["switch", "2", "--json"]);
     assert_eq!(
-        (v["switched"].clone(), v["credentialStore"].clone(), err),
-        (json!(true), json!("file"), notice)
+        (v["switched"].clone(), v["credentialStore"].clone()),
+        (json!(true), json!("file"))
     );
+    assert_fell_back(&err, &credentials_file);
     // Once the Keychain takes the write again, nothing is reported.
     h.kc.set_fail_write(&oauth_item, false);
     let (v, err) = h.switch_json(&["switch", "1", "--json"]);
@@ -576,9 +647,10 @@ fn an_api_key_write_the_keychain_refuses_is_reported_where_it_went() {
     h.kc.set_fail_write(&key_item, true);
     let (v, err) = h.switch_json(&["switch", "2", "--json"]);
     assert_eq!(
-        (v["switched"].clone(), v["credentialStore"].clone(), err),
-        (json!(true), json!("file"), fell_back(&config))
+        (v["switched"].clone(), v["credentialStore"].clone()),
+        (json!(true), json!("file"))
     );
+    assert_fell_back(&err, &config);
     assert!(
         std::fs::read_to_string(&config)
             .unwrap()
@@ -595,10 +667,12 @@ fn an_api_key_write_the_keychain_refuses_is_reported_where_it_went() {
     // And in human mode.
     h.kc.set_fail_write(&key_item, true);
     let (code, out, err) = h.run(&["switch", "2"], &mut Scripted::none());
-    assert_eq!((code, err), (0, fell_back(&config)));
-    assert!(
-        out.starts_with("Switched to api-key-2@token.local (position 2).\n"),
-        "{out}"
+    assert_eq!(code, 0);
+    assert_fell_back(&err, &config);
+    assert_names(
+        out.lines().next().unwrap_or_default(),
+        "api-key-2@token.local",
+        2,
     );
 }
 
@@ -614,12 +688,9 @@ fn declining_the_unmanaged_login_offer_cancels_and_adds_nothing() {
     assert_eq!(no.asked, [ADD_STRANGER_FIRST]);
     assert_eq!(
         h.ok(&["list"]),
-        "    #  ACCOUNT\n    1  a@x.co   usage check failed (pre-send, retry <1m)\n"
+        format!("    #  ACCOUNT\n    1  a@x.co   {}\n", failed_pre_send())
     );
-    assert_eq!(
-        h.ok(&["status"]),
-        "Live: stranger@x.co (not managed by tagteam)\n"
-    );
+    assert_unmanaged_status(&h.ok(&["status"]), "stranger@x.co");
 }
 
 #[test]
@@ -647,7 +718,10 @@ fn prompts_never_block_a_non_interactive_caller() {
     assert_eq!(code, 0);
     assert_eq!(
         h.ok(&["list"]),
-        "    #  ACCOUNT\n *  1  stranger@x.co  usage check failed (pre-send, retry <1m)\n"
+        format!(
+            "    #  ACCOUNT\n *  1  stranger@x.co  {}\n",
+            failed_pre_send()
+        )
     );
     let (code, _, err) = h.run(&["add-token"], &mut Scripted::none());
     assert_eq!(code, 1);
@@ -657,8 +731,9 @@ fn prompts_never_block_a_non_interactive_caller() {
 const REPLACE_A: &str = "Position 1 holds a@x.co. Replace it?";
 
 /// `list` with `a@x.co` alone and live, its fetch failed offline.
-const LIVE_A_OFFLINE: &str =
-    "    #  ACCOUNT\n *  1  a@x.co   usage check failed (pre-send, retry <1m)\n";
+fn live_a_offline() -> String {
+    format!("    #  ACCOUNT\n *  1  a@x.co   {}\n", failed_pre_send())
+}
 
 /// `a@x.co` stored at position 1, and live.
 fn with_one_login() -> H {
@@ -703,7 +778,7 @@ fn declining_add_token_over_an_occupied_position_cancels_and_keeps_the_occupant(
         )
     );
     assert_eq!(no.asked, [REPLACE_A]);
-    assert_eq!(h.ok(&["list"]), LIVE_A_OFFLINE);
+    assert_eq!(h.ok(&["list"]), live_a_offline());
 }
 
 #[test]
@@ -739,7 +814,7 @@ fn add_token_over_an_occupied_position_never_asks_off_a_terminal() {
         serde_json::from_str::<Value>(&out).unwrap()["error"]["type"],
         "needs-confirmation"
     );
-    assert_eq!(h.ok(&["list"]), LIVE_A_OFFLINE);
+    assert_eq!(h.ok(&["list"]), live_a_offline());
 }
 
 #[test]
@@ -799,7 +874,7 @@ fn a_locked_keychain_is_offered_for_unlocking_on_a_terminal() {
     assert_eq!((code, err), (1, format!("tagteam: {LOCKED}\n")));
     assert_eq!(h.kc.unlock_attempts(), 2);
     h.kc.set_locked(false);
-    assert_eq!(h.ok(&["list"]), LIVE_A_OFFLINE);
+    assert_eq!(h.ok(&["list"]), live_a_offline());
 }
 
 #[test]
@@ -885,7 +960,11 @@ fn with_no_store_switch_and_remove_run_no_lock_check() {
     let (code, out, err) = h.run(&["remove", "1"], &mut Scripted::answering(&[]));
     assert_eq!(
         (code, out.as_str(), err.as_str()),
-        (1, "", "tagteam: no account matches \"1\"\n")
+        (
+            1,
+            "",
+            format!("tagteam: {}\n", no_such_account("1")).as_str()
+        )
     );
     assert_eq!(h.kc.unlock_attempts(), 0);
     assert!(!h.env.data_dir().exists());
@@ -1036,10 +1115,13 @@ fn token_accounts_list_their_kind_from_the_provider() {
     h.ok(&["add-token", "sk-ant-api03-key"]);
     assert_eq!(
         h.ok(&["list"]),
-        concat!(
-            "    #  ACCOUNT\n",
-            "    1  setup-token-1@token.local  usage check failed (pre-send, retry <1m)  setup token\n",
-            "    2  api-key-2@token.local      api key\n",
+        format!(
+            concat!(
+                "    #  ACCOUNT\n",
+                "    1  setup-token-1@token.local  {}  setup token\n",
+                "    2  api-key-2@token.local      api key\n",
+            ),
+            failed_pre_send()
         )
     );
     let v = h.json(&["list", "--json"]);
@@ -1265,7 +1347,7 @@ fn a_signal_that_meets_no_cancellation_point_is_too_late_and_changes_nothing() {
     assert_eq!((code, out.as_str()), (1, ""));
     assert_eq!(
         err,
-        format!("tagteam: no account matches \"9\"\n{}", too_late("switch"))
+        format!("tagteam: {}\n{}", no_such_account("9"), too_late("switch"))
     );
 }
 
@@ -1290,10 +1372,7 @@ fn ctrl_c_at_the_offer_to_add_the_live_login_interrupts_and_adds_nothing() {
     let (code, out, err) = h.run_with_cancel(&["switch", "1"], &mut ctrl_c, &cancel);
     assert_eq!((code, out.as_str(), err.as_str()), (130, "", INTERRUPTED));
     assert_eq!(ctrl_c.asked, [ADD_STRANGER_FIRST]);
-    assert_eq!(
-        h.ok(&["status"]),
-        "Live: stranger@x.co (not managed by tagteam)\n"
-    );
+    assert_unmanaged_status(&h.ok(&["status"]), "stranger@x.co");
 }
 
 #[test]
@@ -1306,7 +1385,7 @@ fn ctrl_c_at_the_secret_prompt_interrupts_and_adds_nothing() {
     let (code, out, err) = h.run_with_cancel(&["add-token"], &mut ctrl_c, &cancel);
     assert_eq!((code, out.as_str(), err.as_str()), (130, "", INTERRUPTED));
     assert_eq!(ctrl_c.asked, ["Token: "]);
-    assert_eq!(h.ok(&["list"]), LIVE_A_OFFLINE);
+    assert_eq!(h.ok(&["list"]), live_a_offline());
 }
 
 #[test]
@@ -1365,12 +1444,23 @@ fn ctrl_c_at_a_choice_or_a_replacement_question_interrupts() {
         )
     );
     assert_eq!(ctrl_c.asked, [REPLACE_A]);
-    assert_eq!(h.ok(&["list"]), LIVE_A_OFFLINE);
+    assert_eq!(h.ok(&["list"]), live_a_offline());
 }
 
-const DELETE_ONE: &str = "Delete 1 displaced credential? It cannot be recovered.";
+/// The question before one displaced credential is deleted: it counts the entries, and asks.
+fn assert_asked_to_delete_one(asked: &[String]) {
+    assert!(
+        matches!(asked, [q] if q.contains("1 displaced credential") && q.contains('?')),
+        "{asked:?}"
+    );
+}
 const NEEDS_YES: &str =
     "displaced credentials cannot be recovered once deleted; pass --yes to delete them";
+
+/// What a purge reports for the one entry it deleted: one line, naming its ID.
+fn assert_deleted_only(out: &str, id: &str) {
+    assert!(out.lines().count() == 1 && out.contains(id), "{out}");
+}
 
 /// `a@x.co` stored, and a stranger's login that `switch 1 --force` displaced (§9.4 step 2).
 /// Returns the entry's ID and its file.
@@ -1399,18 +1489,22 @@ fn purging_asks_on_a_terminal_and_deletes_only_on_yes() {
             (1, "", "tagteam: cancelled\n"),
             "{answer:?}"
         );
-        assert_eq!(declined.asked, [DELETE_ONE]);
+        assert_asked_to_delete_one(&declined.asked);
         assert!(file.exists(), "{answer:?}");
     }
     let mut yes = Scripted::answering(&["y"]);
     let (code, out, err) = h.run(&["displaced", "--purge", id.as_str()], &mut yes);
-    assert_eq!(
-        (code, out, err),
-        (0, format!("Deleted {id}.\n"), String::new())
-    );
-    assert_eq!(yes.asked, [DELETE_ONE]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_deleted_only(&out, &id);
+    assert_asked_to_delete_one(&yes.asked);
     assert!(!file.exists());
-    assert_eq!(h.ok(&["displaced"]), "No displaced credentials.\n");
+    let none = h.ok(&["displaced"]);
+    assert!(none.lines().count() == 1 && !none.contains(&id), "{none}");
+    assert_eq!(
+        h.json(&["displaced", "--json"])["displaced"],
+        json!([]),
+        "nothing is left to list"
+    );
 }
 
 #[test]
@@ -1458,7 +1552,10 @@ fn an_unknown_id_is_refused_before_anyone_is_asked() {
     assert_eq!((code, out.as_str()), (1, ""));
     assert_eq!(
         err,
-        "tagteam: no displaced credential matches \"../../tagteam.db\"; `tagteam displaced` lists them\n"
+        format!(
+            "tagteam: {}\n",
+            EngineError::NoSuchDisplaced("../../tagteam.db".to_owned())
+        )
     );
     assert!(file.exists());
 }
@@ -1471,7 +1568,7 @@ fn a_signal_at_the_purge_question_interrupts_and_deletes_nothing() {
     let (code, out, err) =
         h.run_with_cancel(&["displaced", "--purge", id.as_str()], &mut ctrl_c, &cancel);
     assert_eq!((code, out.as_str(), err.as_str()), (143, "", INTERRUPTED));
-    assert_eq!(ctrl_c.asked, [DELETE_ONE]);
+    assert_asked_to_delete_one(&ctrl_c.asked);
     assert!(file.exists());
     let v: Value = serde_json::from_str(&h.ok(&["displaced", "--json"])).unwrap();
     assert_eq!(v["displaced"][0]["id"], json!(id));
@@ -1486,19 +1583,23 @@ fn a_repeated_id_counts_once_in_the_question_and_is_deleted_once() {
         &["displaced", "--purge", id.as_str(), id.as_str()],
         &mut yes,
     );
-    assert_eq!(
-        (code, out, err),
-        (0, format!("Deleted {id}.\n"), String::new())
-    );
-    assert_eq!(yes.asked, [DELETE_ONE]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_deleted_only(&out, &id);
+    assert_asked_to_delete_one(&yes.asked);
     assert!(!file.exists());
 }
 
 /// §10.5's question, after its summary.
 const PURGE_QUESTION: &str = "Delete all of this?";
 
-/// What `with_login_and_key`'s full purge summary says before the question.
-const PURGE_SUMMARY: &str = "This deletes, for good:\n  #1  a@x.co\n  #2  api-key-2@token.local\n  the store and the log\nIt never deletes or changes a live login.\n";
+/// What `with_login_and_key`'s purge summary lists before the question: both accounts, by
+/// position and email.
+fn assert_purge_summary(err: &str) {
+    assert!(
+        err.contains("#1  a@x.co") && err.contains("#2  api-key-2@token.local"),
+        "{err}"
+    );
+}
 
 /// The accounts `list --json` shows, by email.
 fn stored_emails(h: &H) -> Vec<String> {
@@ -1516,20 +1617,24 @@ fn purge_asks_on_a_terminal_and_only_a_yes_deletes() {
     let h = H::with_login_and_key();
     let mut no = Scripted::answering(&[""]);
     let (code, out, err) = h.run(&["purge"], &mut no);
-    assert_eq!(
-        (code, out.as_str(), err),
-        (1, "", format!("{PURGE_SUMMARY}tagteam: cancelled\n"))
-    );
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert_purge_summary(&err);
+    assert!(err.ends_with("tagteam: cancelled\n"), "{err}");
     assert_eq!(no.asked, [PURGE_QUESTION]);
     assert_eq!(stored_emails(&h), ["a@x.co", "api-key-2@token.local"]);
 
     let mut yes = Scripted::answering(&["y"]);
     let (code, out, err) = h.run(&["purge"], &mut yes);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(err, PURGE_SUMMARY);
-    assert_eq!(
-        out,
-        "Purged a@x.co (position 1).\nPurged api-key-2@token.local (position 2).\nEmptied the store and deleted the log.\n"
+    assert_purge_summary(&err);
+    assert!(!err.contains("tagteam: "), "{err}");
+    let lines: Vec<_> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert_names(lines[0], "a@x.co", 1);
+    assert_names(lines[1], "api-key-2@token.local", 2);
+    assert!(
+        lines[2].contains("store") && lines[2].contains("log"),
+        "{out}"
     );
     assert!(stored_emails(&h).is_empty());
 }
@@ -1567,10 +1672,9 @@ fn a_signal_at_the_purge_question_deletes_nothing() {
     let cancel = Cancel::new();
     let mut ctrl_c = Scripted::interrupted_by(&cancel, libc::SIGINT, &["y"]);
     let (code, out, err) = h.run_with_cancel(&["purge"], &mut ctrl_c, &cancel);
-    assert_eq!(
-        (code, out.as_str(), err),
-        (130, "", format!("{PURGE_SUMMARY}{INTERRUPTED}"))
-    );
+    assert_eq!((code, out.as_str()), (130, ""));
+    assert_purge_summary(&err);
+    assert!(err.ends_with(INTERRUPTED), "{err}");
     assert_eq!(stored_emails(&h).len(), 2);
 }
 
@@ -1594,27 +1698,18 @@ fn purge_checks_a_locked_keychain_before_the_question() {
 fn keychain_orphans_is_named_in_the_summary_only_where_there_is_a_keychain() {
     // §10.5: it deletes `tagteam` Keychain items; Linux keeps its vault in `vault/`.
     let h = H::new();
-    let summary = |keychain: &str| {
-        format!(
-            "This deletes, for good:\n  no account\n  the store and the log\n{keychain}It never deletes or changes a live login.\ntagteam: cancelled\n"
-        )
-    };
     let mut no = Scripted::answering(&["n"]);
     let (code, _, err) = h.run(&["purge", "--keychain-orphans"], &mut no);
-    assert_eq!(
-        (code, err),
-        (
-            1,
-            summary(
-                "  every `tagteam` Keychain item no account names, for every tagteam data directory on this Mac\n"
-            )
-        )
-    );
+    assert_eq!(code, 1);
+    assert!(err.ends_with("tagteam: cancelled\n"), "{err}");
+    assert!(err.contains("Keychain"), "{err}");
     let mut no = Scripted::answering(&["n"]);
     let (code, _, err) = h.run_in(&["purge", "--keychain-orphans"], &mut no, |c| {
         c.platform = Platform::Linux
     });
-    assert_eq!((code, err), (1, summary("")));
+    assert_eq!(code, 1);
+    assert!(err.ends_with("tagteam: cancelled\n"), "{err}");
+    assert!(!err.contains("Keychain"), "{err}");
 }
 
 /// `a@x.co` stored at position 1 and live, and the path `export` writes to in `h`'s root.
@@ -1675,9 +1770,13 @@ fn a_destination_that_cannot_be_written_refuses_before_any_prompt_or_vault_read(
     let dir = root.to_str().unwrap();
     let (code, _, err) = h.run(&["export", dir], &mut Scripted::answering(&[]));
     assert_eq!(code, 1);
-    assert_eq!(
-        err,
-        format!("tagteam: {dir} is a directory; name a file to export to\n")
+    assert!(
+        err.starts_with("tagteam: ")
+            && err.ends_with('\n')
+            && err.lines().count() == 1
+            && err.contains(dir)
+            && err.contains("directory"),
+        "{err}"
     );
 
     let theirs = root.join("theirs");
@@ -1692,10 +1791,7 @@ fn a_destination_that_cannot_be_written_refuses_before_any_prompt_or_vault_read(
     std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(code, 1);
     assert!(
-        err.starts_with(&format!(
-            "tagteam: cannot create the export in {}: ",
-            theirs.display()
-        )),
+        err.starts_with("tagteam: ") && err.contains(&theirs.display().to_string()),
         "{err}"
     );
 
@@ -1772,12 +1868,14 @@ fn another_home_imports_a_passphrase_export_asking_for_it_once() {
         "a@x.co"
     );
     let (code, _, err) = to.run(&["import", &path], &mut Scripted::answering(&["wrong"]));
-    assert_eq!(
-        (code, err.as_str()),
-        (
-            1,
-            "tagteam: the passphrase is wrong, or the file is damaged\n"
-        )
+    assert_eq!(code, 1);
+    assert!(
+        err.starts_with("tagteam: ")
+            && err.ends_with('\n')
+            && err.lines().count() == 1
+            && err.contains("passphrase")
+            && err.contains("wrong"),
+        "{err}"
     );
 }
 
@@ -1999,7 +2097,7 @@ fn an_account_removed_elsewhere_is_not_found_rather_than_redirected() {
     let before = snapshot(&h);
     let (code, _, err) = h.run(&guarded(&a, &["disable", "1"]), &mut Scripted::none());
     assert_eq!(code, 1);
-    assert_eq!(err, "tagteam: no account matches \"1\"\n");
+    assert_eq!(err, format!("tagteam: {}\n", no_such_account("1")));
     assert_eq!(snapshot(&h), before);
 }
 

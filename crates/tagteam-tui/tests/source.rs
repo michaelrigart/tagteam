@@ -24,7 +24,7 @@ use tagteam_engine::tokens::{
     RefreshOutcome, RowAccount, TokenGrouping, TokenPeriod, TokenQuery, tokens_lock_path,
 };
 use tagteam_engine::vault::{KeychainVault, SERVICE, Vault};
-use tagteam_engine::{Engine, EngineConfig, EventKind, EventSource};
+use tagteam_engine::{Engine, EngineConfig, EngineError, EventKind, EventSource};
 use tagteam_fake::{FAKE_AGENT, FakeAgent, FakeUsage, append_transcript, usage_line_json};
 use tagteam_provider::http::Method;
 use tagteam_provider::liveness::FakeProcessProbe;
@@ -614,7 +614,10 @@ fn a_failed_read_carries_the_engines_kind_and_words() {
         )
         .unwrap_err();
     assert_eq!(e.kind, "no-such-account");
-    assert_eq!(e.message, "no account matches \"gone\"");
+    assert_eq!(
+        e.message,
+        EngineError::NoSuchAccount("gone".into()).to_string()
+    );
 }
 
 #[test]

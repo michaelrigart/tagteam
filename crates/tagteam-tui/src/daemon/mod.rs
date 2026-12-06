@@ -736,6 +736,7 @@ mod tests {
     use tagteam_core::Pace;
     use tagteam_daemon::client::ClientError;
     use tagteam_engine::views::{UsageStatus, UsageView};
+    use tagteam_engine::words::{self, NoSwitchFacts};
 
     use super::*;
     use crate::msg::{LaneReport, Msg};
@@ -753,6 +754,22 @@ mod tests {
             provider: "claude-code".into(),
             raw: json!({"schemaVersion": 1, "event": kind, "ts": "2026-09-21T14:13:20Z"}),
         }
+    }
+
+    /// The engine's `below-threshold` sentence at the 90% threshold, with the windows or the
+    /// usage the test sets.
+    fn below_threshold(windows: Option<&str>, used_pct: Option<f64>) -> String {
+        words::no_switch(
+            NoSwitchReason::BelowThreshold,
+            &NoSwitchFacts {
+                detail: "",
+                used_pct,
+                windows,
+                threshold: 90.0,
+                frees_at: None,
+                display_name: "",
+            },
+        )
     }
 
     fn usage() -> Event {
@@ -1076,7 +1093,7 @@ mod tests {
         update(&mut state, below(), NOW_MS);
         assert_eq!(
             draw(&state, 80, 24)[1],
-            hinted("   14:13  no switch needed (switches at 90%)")
+            hinted(&format!("   14:13  {}", below_threshold(None, None)))
         );
         let unmatched = json!({"active": {"number": 1}, "headroomPct": {"1": 23.0},
             "windowsPct": {"1": {"5h": 40.0}}});
@@ -1087,7 +1104,7 @@ mod tests {
         update(&mut state, below(), NOW_MS);
         assert_eq!(
             draw(&state, 80, 24)[1],
-            hinted("   14:13  no switch needed (switches at 90%)"),
+            hinted(&format!("   14:13  {}", below_threshold(None, None))),
             "no window near the account's usage"
         );
         // The view's account holds the poll's windows: its binding window is 7d.
@@ -1103,7 +1120,10 @@ mod tests {
         update(&mut state, below(), NOW_MS);
         assert_eq!(
             draw(&state, 80, 24)[1],
-            hinted("   14:13  no switch needed (5h 40% · 7d 77%◂, switches at 90%)"),
+            hinted(&format!(
+                "   14:13  {}",
+                below_threshold(Some("5h 40% · 7d 77%◂"), None)
+            )),
             "the binding window's usage"
         );
     }
@@ -1199,7 +1219,7 @@ mod tests {
             let mut state = viewing_under(Some(models), &VIEW_TIE);
             let line = auto_line(&mut state, 1, serde_json::from_str(TIE).unwrap());
             assert!(
-                line.contains("no switch needed (53%, switches at 90%)") && !line.contains('◂'),
+                line.contains(&below_threshold(None, Some(53.0))) && !line.contains('◂'),
                 "{models:?}: {line}"
             );
         }
@@ -1247,18 +1267,14 @@ mod tests {
         let mut state = viewing(&VIEW_TIE);
         let polled = json!({"5h": 9.0, "7d": 20.0, "scoped:Fable": 40.0, "scoped:Opus": 53.0});
         let line = auto_line(&mut state, 1, polled);
-        assert!(
-            line.contains(
-                "no switch needed (5h 9% · 7d 20% · Fable 40% · Opus 53%◂, switches at 90%)"
-            ),
-            "{line}"
-        );
+        let said = below_threshold(Some("5h 9% · 7d 20% · Fable 40% · Opus 53%◂"), None);
+        assert!(line.contains(&said), "{line}");
     }
 
     #[test]
     fn a_view_that_is_not_the_polls_leaves_the_auto_line_without_windows() {
         let tie: serde_json::Value = serde_json::from_str(TIE).unwrap();
-        let bare = "no switch needed (53%, switches at 90%)";
+        let bare = &below_threshold(None, Some(53.0));
         // The view has not read the account's windows yet.
         let mut state = viewing(&VIEW_TIE);
         let mut snap = snapshot(many(2));
@@ -1293,12 +1309,8 @@ mod tests {
         let mut state = viewing(&VIEW_TIE);
         let moved = json!({"5h": 9.6, "7d": 30.0, "scoped:Fable": 40.0, "scoped:Opus": 53.0});
         let line = auto_line(&mut state, 1, moved);
-        assert!(
-            line.contains(
-                "no switch needed (5h 10% · 7d 30% · Fable 40% · Opus 53%◂, switches at 90%)"
-            ),
-            "{line}"
-        );
+        let said = below_threshold(Some("5h 10% · 7d 30% · Fable 40% · Opus 53%◂"), None);
+        assert!(line.contains(&said), "{line}");
         // The view's 5h was 9.4 and rounded to 9; the poll's 9.6 shows as 10.
         let mut windows = VIEW_TIE;
         windows[0].3 = 9.4;
@@ -1372,10 +1384,8 @@ mod tests {
         let mut state = viewing(&windows);
         let polled = json!({"scoped:Fable": 52.9, "scoped:Opus": 53.2});
         let line = auto_line_at(&mut state, 1, 46.8, polled);
-        assert!(
-            line.contains("no switch needed (Fable 53% · Opus 53%◂, switches at 90%)"),
-            "{line}"
-        );
+        let said = below_threshold(Some("Fable 53% · Opus 53%◂"), None);
+        assert!(line.contains(&said), "{line}");
     }
 
     #[test]
