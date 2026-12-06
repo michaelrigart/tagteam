@@ -35,34 +35,6 @@ fn models(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_defaults_are_the_specs_table() {
-    let d = Settings::default();
-    assert_eq!(d.default_provider, None);
-    assert_eq!(d.threshold, 90.0);
-    assert_eq!(d.ceiling, 100.0);
-    assert_eq!(d.interval_seconds, 60);
-    assert_eq!(d.cooldown_seconds, 300);
-    assert_eq!(d.hysteresis_pct, 10.0);
-    assert_eq!(d.strategy, AutoStrategy::Best);
-    assert!(!d.include_api_key_accounts);
-    assert_eq!(d.unhealthy_ticks, 3);
-    assert_eq!(d.models, Vec::<String>::new());
-    assert_eq!(d.history_retention_days, 180);
-    assert_eq!(d.tokens_retention_days, 365);
-    assert_eq!(
-        d.statusline_format,
-        "{account} · 5h {5h}% · 7d {7d}%{stale}"
-    );
-    assert_eq!(d.color, ColorMode::Auto);
-    assert_eq!(d.accounts_view, AccountsView::List);
-    assert!(d.share_extra.is_empty());
-    assert!(d.prices.is_empty());
-    assert!(d.daemon_autoswitch);
-    assert!(d.notify_enabled);
-    assert_eq!(d.notify_events, NotifyEvent::ALL);
-}
-
-#[test]
 fn a_missing_file_gives_the_defaults_without_a_warning() {
     let dir = tempfile::tempdir().unwrap();
     let env = Env::for_test(dir.path());
@@ -1024,6 +996,24 @@ fn a_providers_autoswitch_table_comes_first_for_every_key() {
         (120, AutoStrategy::ConsumeFirst)
     );
     assert!(warnings.is_empty(), "{warnings:?}");
+
+    // A provider table that sets only some keys leaves the rest to the global table.
+    let (settings, warnings) = load(&format!(
+        "{global}\n[provider.claude-code.autoswitch]\ninterval_seconds = 30\nstrategy = \"best\"\ninclude_api_key_accounts = false\n"
+    ));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        (
+            settings.interval_seconds,
+            settings.cooldown_seconds,
+            settings.hysteresis_pct,
+            settings.strategy,
+            settings.include_api_key_accounts,
+            settings.unhealthy_ticks
+        ),
+        (30, 600, 5.0, AutoStrategy::Best, false, 5),
+        "the three keys the provider table lacks read from the global table, a whole number as a float"
+    );
 }
 
 #[test]
@@ -1336,6 +1326,9 @@ fn every_key_reads_back_its_default_from_the_settings() {
             ("keychain.file_fallback", Value::Bool(true)),
         ]
     );
+    // `value()` shows no default provider as an empty string and holds no prices.
+    assert_eq!(d.default_provider, None);
+    assert!(d.prices.is_empty());
 }
 
 #[test]
@@ -1482,34 +1475,6 @@ fn every_numeric_key_reads_its_bounds_and_defaults_just_outside_them() {
     assert_eq!(
         numeric, 8,
         "threshold, ceiling, three seconds and ticks, hysteresis, two retentions"
-    );
-}
-
-#[test]
-fn the_auto_switch_keys_are_read_from_the_provider_s_table_first() {
-    let text = "[autoswitch]\ninterval_seconds = 120\ncooldown_seconds = 600\nhysteresis_pct = 5\n\
-                strategy = \"best\"\ninclude_api_key_accounts = false\nunhealthy_ticks = 2\n\n\
-                [provider.claude-code.autoswitch]\ninterval_seconds = 30\nstrategy = \"consume-first\"\n\
-                include_api_key_accounts = true\n";
-    let (s, warnings) = load(text);
-    assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(
-        (
-            s.interval_seconds,
-            s.cooldown_seconds,
-            s.hysteresis_pct,
-            s.strategy,
-            s.include_api_key_accounts,
-            s.unhealthy_ticks
-        ),
-        (30, 600, 5.0, AutoStrategy::ConsumeFirst, true, 2),
-        "a whole number reads as a float key's value"
-    );
-    let (s, _) = load_as(text, "fake-agent");
-    assert_eq!(
-        (s.interval_seconds, s.strategy, s.include_api_key_accounts),
-        (120, AutoStrategy::Best, false),
-        "another provider's table does not apply"
     );
 }
 
@@ -1995,7 +1960,7 @@ const SAMPLES: [(&str, &str); 20] = [
     ("usage.history_retention_days", "3650"),
     ("tokens.retention_days", "30"),
     ("statusline.format", "{account} {5h}%"),
-    ("run.share_extra", ""),
+    ("run.share_extra", "hook-data, .my-tool"),
     ("ui.color", "always"),
     ("ui.accounts_view", "compact"),
     ("daemon.autoswitch", "no"),
@@ -2046,6 +2011,11 @@ fn every_key_s_written_value_is_stored_in_the_settings_it_loads_into() {
     for (name, raw) in SAMPLES {
         let key = reg(name);
         let value = key.parse_arg(raw).unwrap();
+        assert_ne!(
+            value,
+            Settings::default().value(key),
+            "{name}: a sample equal to the default cannot show a missing arm"
+        );
         let text = written(key, &value);
         let dir = tempfile::tempdir().unwrap();
         let env = Env::for_test(dir.path());
@@ -2224,46 +2194,6 @@ fn a_settings_error_tells_the_user_what_to_do() {
 }
 
 // ---- Token report Task 13: retention and price overrides (token report spec §4, §8.2) ----
-
-#[test]
-fn retention_days_reads_and_clamps_like_every_key() {
-    // Spec §4 Retention: `tokens.retention_days`, 30 to 3650, 365 by default, the same for
-    // every provider.
-    for days in [30u32, 365, 3650] {
-        let (s, warnings) = load(&format!("[tokens]\nretention_days = {days}\n"));
-        assert_eq!(s.tokens_retention_days, days);
-        assert!(warnings.is_empty(), "{warnings:?}");
-    }
-    for text in ["29", "3651", "0", "-5", "1.5", "\"90\"", "true"] {
-        let (s, warnings) = load(&format!("[tokens]\nretention_days = {text}\n"));
-        assert_eq!(s.tokens_retention_days, 365, "{text}");
-        assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-        assert!(
-            warnings[0].ends_with(
-                ": `tokens.retention_days` must be a whole number of days from 30 to 3650 (ignored)"
-            ),
-            "{warnings:?}"
-        );
-    }
-    let i = inspect_as(
-        "[provider.claude-code.tokens]\nretention_days = 40\n",
-        PROVIDER,
-    );
-    let s = state(&i, "tokens.retention_days");
-    assert_eq!(
-        (&s.value, s.source),
-        (&Value::Int(365), Source::Default),
-        "no provider table holds it"
-    );
-    assert_eq!(i.unknown, ["provider.claude-code.tokens.retention_days"]);
-    let key = reg("tokens.retention_days");
-    assert_eq!(key.parse_arg("90"), Ok(Value::Int(90)));
-    assert_eq!(
-        key.parse_arg("29"),
-        Err("must be a whole number of days from 30 to 3650".to_owned()),
-        "a typed value is never clamped"
-    );
-}
 
 /// A card with the given fields, the rest unset.
 fn card(

@@ -1774,14 +1774,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn each_key_applies_the_value_it_shows() {
-        let default = Settings::default();
-        for key in KEYS {
-            let mut settings = Settings::default();
-            settings.apply(key, default.value(key));
-            assert_eq!(settings.value(key), default.value(key), "`{}`", key.name);
-        }
-    }
 }
