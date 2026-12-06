@@ -5,58 +5,28 @@
 
 use std::collections::BTreeMap;
 
-use tagteam_core::ProviderId;
+use tagteam_core::{ProviderId, str_enum};
 use tagteam_engine::auto::{AutoEvent, EventSink};
 
 use crate::notify::Notice;
 
-/// D4.3: what a provider job does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Auto,
-    Collect,
-    Waiting,
-    Idle,
-}
-
-impl Mode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Mode::Auto => "auto",
-            Mode::Collect => "collect",
-            Mode::Waiting => "waiting",
-            Mode::Idle => "idle",
-        }
-    }
-
-    pub const ALL: [Self; 4] = [Mode::Auto, Mode::Collect, Mode::Waiting, Mode::Idle];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s)
+str_enum! {
+    /// D4.3: what a provider job does.
+    pub enum Mode {
+        Auto => "auto",
+        Collect => "collect",
+        Waiting => "waiting",
+        Idle => "idle",
     }
 }
 
-/// D4.3: what a `waiting` job waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaitingFor {
-    /// Another live process is the provider's engine (§11.1).
-    EngineLock,
-    /// The store's schema is newer than this build (D4.1 step 4).
-    Schema,
-}
-
-impl WaitingFor {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WaitingFor::EngineLock => "engine-lock",
-            WaitingFor::Schema => "schema",
-        }
-    }
-
-    pub const ALL: [Self; 2] = [WaitingFor::EngineLock, WaitingFor::Schema];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s)
+str_enum! {
+    /// D4.3: what a `waiting` job waits for.
+    pub enum WaitingFor {
+        /// Another live process is the provider's engine (§11.1).
+        EngineLock => "engine-lock",
+        /// The store's schema is newer than this build (D4.1 step 4).
+        Schema => "schema",
     }
 }
 
@@ -67,27 +37,12 @@ pub struct Backoff {
     pub until: i64,
 }
 
-/// Why the scheduler stopped: a signal (D4.6), a replaced binary or a newer schema (D4.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopReason {
-    Signal,
-    Upgrade,
-    Schema,
-}
-
-impl StopReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StopReason::Signal => "signal",
-            StopReason::Upgrade => "upgrade",
-            StopReason::Schema => "schema",
-        }
-    }
-
-    pub const ALL: [Self; 3] = [StopReason::Signal, StopReason::Upgrade, StopReason::Schema];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s)
+str_enum! {
+    /// Why the scheduler stopped: a signal (D4.6), a replaced binary or a newer schema (D4.5).
+    pub enum StopReason {
+        Signal => "signal",
+        Upgrade => "upgrade",
+        Schema => "schema",
     }
 }
 
@@ -263,75 +218,6 @@ mod tests {
             StopReason::ALL.map(StopReason::as_str),
             ["signal", "upgrade", "schema"]
         );
-    }
-
-    #[test]
-    fn every_mode_parses_from_its_own_spelling() {
-        for mode in Mode::ALL {
-            assert_eq!(Mode::parse(mode.as_str()), Some(mode));
-        }
-        assert_eq!(Mode::parse("Auto"), None, "case-sensitive");
-        assert_eq!(Mode::parse("paused"), None);
-    }
-
-    #[test]
-    fn every_waiting_for_parses_from_its_own_spelling() {
-        for waiting_for in WaitingFor::ALL {
-            assert_eq!(WaitingFor::parse(waiting_for.as_str()), Some(waiting_for));
-        }
-        assert_eq!(WaitingFor::parse("Schema"), None, "case-sensitive");
-        assert_eq!(WaitingFor::parse("upgrade"), None);
-    }
-
-    #[test]
-    fn every_mode_is_listed_in_all() {
-        fn listed(v: Mode) {
-            match v {
-                Mode::Auto | Mode::Collect | Mode::Waiting | Mode::Idle => {
-                    assert!(Mode::ALL.contains(&v), "{v:?} is missing from ALL")
-                }
-            }
-        }
-        listed(Mode::Auto);
-        listed(Mode::Collect);
-        listed(Mode::Waiting);
-        listed(Mode::Idle);
-    }
-
-    #[test]
-    fn every_waiting_for_is_listed_in_all() {
-        fn listed(v: WaitingFor) {
-            match v {
-                WaitingFor::EngineLock | WaitingFor::Schema => {
-                    assert!(WaitingFor::ALL.contains(&v), "{v:?} is missing from ALL")
-                }
-            }
-        }
-        listed(WaitingFor::EngineLock);
-        listed(WaitingFor::Schema);
-    }
-
-    #[test]
-    fn every_stop_reason_parses_from_its_own_spelling() {
-        for reason in StopReason::ALL {
-            assert_eq!(StopReason::parse(reason.as_str()), Some(reason));
-        }
-        assert_eq!(StopReason::parse("Signal"), None, "case-sensitive");
-        assert_eq!(StopReason::parse("power"), None);
-    }
-
-    #[test]
-    fn every_stop_reason_is_listed_in_all() {
-        fn listed(v: StopReason) {
-            match v {
-                StopReason::Signal | StopReason::Upgrade | StopReason::Schema => {
-                    assert!(StopReason::ALL.contains(&v), "{v:?} is missing from ALL")
-                }
-            }
-        }
-        listed(StopReason::Signal);
-        listed(StopReason::Upgrade);
-        listed(StopReason::Schema);
     }
 
     #[test]
