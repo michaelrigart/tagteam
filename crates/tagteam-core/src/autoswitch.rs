@@ -16,43 +16,18 @@ crate::str_enum! {
     }
 }
 
-/// Why an automatic switch moves (§11.2 step 5), spelled as `events.trigger` and the `switch`
-/// event spell it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-    Proactive,
-    AtLimit,
-    Failover,
-    ConsumeFirst,
+crate::str_enum! {
+    /// Why an automatic switch moves (§11.2 step 5), spelled as `events.trigger` and the `switch`
+    /// event spell it.
+    pub enum Trigger {
+        Proactive => "proactive",
+        AtLimit => "at-limit",
+        Failover => "failover",
+        ConsumeFirst => "consume-first",
+    }
 }
 
 impl Trigger {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Trigger::Proactive => "proactive",
-            Trigger::AtLimit => "at-limit",
-            Trigger::Failover => "failover",
-            Trigger::ConsumeFirst => "consume-first",
-        }
-    }
-
-    pub const ALL: [Self; 4] = [
-        Trigger::Proactive,
-        Trigger::AtLimit,
-        Trigger::Failover,
-        Trigger::ConsumeFirst,
-    ];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "proactive" => Some(Trigger::Proactive),
-            "at-limit" => Some(Trigger::AtLimit),
-            "failover" => Some(Trigger::Failover),
-            "consume-first" => Some(Trigger::ConsumeFirst),
-            _ => None,
-        }
-    }
-
     /// `at-limit` and `failover` must move: they bypass the cooldown and every anti-flap gate
     /// (§11.2 steps 6 and 8).
     fn must_move(self) -> bool {
@@ -150,77 +125,32 @@ pub enum Outcome {
     Blocked,
 }
 
-/// Every `no-switch` reason (§11.4), kebab-case via `as_str`. `decide` returns the first
-/// group; the engine reports the second (§11.1, §11.2 steps 2, 11, 12).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoSwitchReason {
-    UnmanagedActiveAccount,
-    NoActiveAccount,
-    ActiveApiKey,
-    BelowThreshold,
-    ActiveUsageUnknown,
-    Cooldown,
-    NoCandidates,
-    NoComparison,
-    ResetUnknown,
-    AlreadyConsumingSoonest,
-    NoQualifyingCandidate,
-    StaleUsage,
-    AllExhausted,
-    // engine-reported
-    EngineRunning,
-    InterruptedSwitch,
-    LiveChanged,
-    NoViableTarget,
+crate::str_enum! {
+    /// Every `no-switch` reason (§11.4), kebab-case via `as_str`. `decide` returns the first
+    /// group; the engine reports the second (§11.1, §11.2 steps 2, 11, 12).
+    pub enum NoSwitchReason {
+        UnmanagedActiveAccount => "unmanaged-active-account",
+        NoActiveAccount => "no-active-account",
+        ActiveApiKey => "active-api-key",
+        BelowThreshold => "below-threshold",
+        ActiveUsageUnknown => "active-usage-unknown",
+        Cooldown => "cooldown",
+        NoCandidates => "no-candidates",
+        NoComparison => "no-comparison",
+        ResetUnknown => "reset-unknown",
+        AlreadyConsumingSoonest => "already-consuming-soonest",
+        NoQualifyingCandidate => "no-qualifying-candidate",
+        StaleUsage => "stale-usage",
+        AllExhausted => "all-exhausted",
+        // engine-reported
+        EngineRunning => "engine-running",
+        InterruptedSwitch => "interrupted-switch",
+        LiveChanged => "live-changed",
+        NoViableTarget => "no-viable-target",
+    }
 }
 
 impl NoSwitchReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            NoSwitchReason::UnmanagedActiveAccount => "unmanaged-active-account",
-            NoSwitchReason::NoActiveAccount => "no-active-account",
-            NoSwitchReason::ActiveApiKey => "active-api-key",
-            NoSwitchReason::BelowThreshold => "below-threshold",
-            NoSwitchReason::ActiveUsageUnknown => "active-usage-unknown",
-            NoSwitchReason::Cooldown => "cooldown",
-            NoSwitchReason::NoCandidates => "no-candidates",
-            NoSwitchReason::NoComparison => "no-comparison",
-            NoSwitchReason::ResetUnknown => "reset-unknown",
-            NoSwitchReason::AlreadyConsumingSoonest => "already-consuming-soonest",
-            NoSwitchReason::NoQualifyingCandidate => "no-qualifying-candidate",
-            NoSwitchReason::StaleUsage => "stale-usage",
-            NoSwitchReason::AllExhausted => "all-exhausted",
-            NoSwitchReason::EngineRunning => "engine-running",
-            NoSwitchReason::InterruptedSwitch => "interrupted-switch",
-            NoSwitchReason::LiveChanged => "live-changed",
-            NoSwitchReason::NoViableTarget => "no-viable-target",
-        }
-    }
-
-    pub const ALL: [Self; 17] = [
-        NoSwitchReason::UnmanagedActiveAccount,
-        NoSwitchReason::NoActiveAccount,
-        NoSwitchReason::ActiveApiKey,
-        NoSwitchReason::BelowThreshold,
-        NoSwitchReason::ActiveUsageUnknown,
-        NoSwitchReason::Cooldown,
-        NoSwitchReason::NoCandidates,
-        NoSwitchReason::NoComparison,
-        NoSwitchReason::ResetUnknown,
-        NoSwitchReason::AlreadyConsumingSoonest,
-        NoSwitchReason::NoQualifyingCandidate,
-        NoSwitchReason::StaleUsage,
-        NoSwitchReason::AllExhausted,
-        NoSwitchReason::EngineRunning,
-        NoSwitchReason::InterruptedSwitch,
-        NoSwitchReason::LiveChanged,
-        NoSwitchReason::NoViableTarget,
-    ];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s)
-    }
-
     /// §11.2 and §11.4: what each reason does to `--once`'s exit code, the engine-reported
     /// reasons included. A healthy account below the threshold is never BLOCKED (Appendix B #26).
     pub fn outcome(self) -> Outcome {
@@ -1212,88 +1142,6 @@ mod tests {
                 "no-viable-target",
             ]
         );
-    }
-
-    #[test]
-    fn every_no_switch_reason_parses_from_its_own_spelling() {
-        for reason in NoSwitchReason::ALL {
-            assert_eq!(NoSwitchReason::parse(reason.as_str()), Some(reason));
-        }
-        assert_eq!(NoSwitchReason::parse("Cooldown"), None, "case-sensitive");
-        assert_eq!(NoSwitchReason::parse("paused"), None);
-        assert_eq!(NoSwitchReason::parse(""), None);
-    }
-
-    #[test]
-    fn every_trigger_parses_from_its_own_spelling() {
-        for trigger in Trigger::ALL {
-            assert_eq!(Trigger::parse(trigger.as_str()), Some(trigger));
-        }
-    }
-
-    #[test]
-    fn every_no_switch_reason_is_listed_in_all() {
-        fn listed(v: NoSwitchReason) {
-            match v {
-                NoSwitchReason::UnmanagedActiveAccount
-                | NoSwitchReason::NoActiveAccount
-                | NoSwitchReason::ActiveApiKey
-                | NoSwitchReason::BelowThreshold
-                | NoSwitchReason::ActiveUsageUnknown
-                | NoSwitchReason::Cooldown
-                | NoSwitchReason::NoCandidates
-                | NoSwitchReason::NoComparison
-                | NoSwitchReason::ResetUnknown
-                | NoSwitchReason::AlreadyConsumingSoonest
-                | NoSwitchReason::NoQualifyingCandidate
-                | NoSwitchReason::StaleUsage
-                | NoSwitchReason::AllExhausted
-                | NoSwitchReason::EngineRunning
-                | NoSwitchReason::InterruptedSwitch
-                | NoSwitchReason::LiveChanged
-                | NoSwitchReason::NoViableTarget => {
-                    assert!(
-                        NoSwitchReason::ALL.contains(&v),
-                        "{v:?} is missing from ALL"
-                    )
-                }
-            }
-        }
-        listed(NoSwitchReason::UnmanagedActiveAccount);
-        listed(NoSwitchReason::NoActiveAccount);
-        listed(NoSwitchReason::ActiveApiKey);
-        listed(NoSwitchReason::BelowThreshold);
-        listed(NoSwitchReason::ActiveUsageUnknown);
-        listed(NoSwitchReason::Cooldown);
-        listed(NoSwitchReason::NoCandidates);
-        listed(NoSwitchReason::NoComparison);
-        listed(NoSwitchReason::ResetUnknown);
-        listed(NoSwitchReason::AlreadyConsumingSoonest);
-        listed(NoSwitchReason::NoQualifyingCandidate);
-        listed(NoSwitchReason::StaleUsage);
-        listed(NoSwitchReason::AllExhausted);
-        listed(NoSwitchReason::EngineRunning);
-        listed(NoSwitchReason::InterruptedSwitch);
-        listed(NoSwitchReason::LiveChanged);
-        listed(NoSwitchReason::NoViableTarget);
-    }
-
-    #[test]
-    fn every_trigger_is_listed_in_all() {
-        fn listed(v: Trigger) {
-            match v {
-                Trigger::Proactive
-                | Trigger::AtLimit
-                | Trigger::Failover
-                | Trigger::ConsumeFirst => {
-                    assert!(Trigger::ALL.contains(&v), "{v:?} is missing from ALL")
-                }
-            }
-        }
-        listed(Trigger::Proactive);
-        listed(Trigger::AtLimit);
-        listed(Trigger::Failover);
-        listed(Trigger::ConsumeFirst);
     }
 
     #[test]

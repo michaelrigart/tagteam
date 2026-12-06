@@ -5,39 +5,22 @@
 
 use serde_json::{Map, Value};
 
-/// What a window measures, which decides how the rest of the system treats it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WindowKind {
-    /// A short rolling window (Claude Code's 5 h).
-    Short,
-    /// The long window that gates a week or a month (Claude Code's 7 d).
-    Long,
-    /// Money spent against a limit. Never relevant to a decision.
-    Spend,
-    /// A window scoped to one model or product (Claude Code's weekly per-model windows).
-    Scoped,
+crate::str_enum! {
+    /// What a window measures, which decides how the rest of the system treats it.
+    #[derive(Hash)]
+    pub enum WindowKind {
+        /// A short rolling window (Claude Code's 5 h).
+        Short => "short",
+        /// The long window that gates a week or a month (Claude Code's 7 d).
+        Long => "long",
+        /// Money spent against a limit. Never relevant to a decision.
+        Spend => "spend",
+        /// A window scoped to one model or product (Claude Code's weekly per-model windows).
+        Scoped => "scoped",
+    }
 }
 
 impl WindowKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WindowKind::Short => "short",
-            WindowKind::Long => "long",
-            WindowKind::Spend => "spend",
-            WindowKind::Scoped => "scoped",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "short" => Some(WindowKind::Short),
-            "long" => Some(WindowKind::Long),
-            "spend" => Some(WindowKind::Spend),
-            "scoped" => Some(WindowKind::Scoped),
-            _ => None,
-        }
-    }
-
     /// Whether §8.7's average-pace fallback and `aheadOfPace` cover this kind (when the window
     /// also has a period).
     pub fn has_pace(self) -> bool {
