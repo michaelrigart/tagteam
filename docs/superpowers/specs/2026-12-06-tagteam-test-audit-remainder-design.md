@@ -334,3 +334,7 @@ written once A's pull request is open.
    (`xr-1796580159-54cd473d`) failed on its usage limit; a second model reviewed increment A's plan
    cold in its place, and its findings were applied before execution. To reverse: review the plan
    again once the usual reviewer is back.
+3. **Increment B's plan review ran on a stand-in reviewer as well.** The usual reviewer's plan
+   review (`xr-1796585976-7bff554d`) failed on its usage limit; a second model reviewed increment B's
+   plan cold in its place, and its findings were applied before execution. To reverse: review the
+   plan again once the usual reviewer is back.
