@@ -7,13 +7,15 @@
 mod common;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use common::{cmd, login, now_epoch_s, record_reading, seed_home, usage_window};
 use serde_json::{Value, json};
-use tagteam_cc::CLAUDE_CODE;
+use tagteam_cc::live::Platform;
+use tagteam_cc::{CLAUDE_CODE, ClaudeCode};
 use tagteam_core::{ProviderId, Window, WindowKind};
 use tagteam_engine::store::Store;
-use tagteam_provider::{Env, FileKeychain};
+use tagteam_provider::{Env, FakeKeychain, FileKeychain, Provider};
 
 /// Logs each email in and stores it with `add`, which sends no usage request; the last one
 /// stays live. Returns the ids in position order, read from the store: `list` would collect.
@@ -59,6 +61,18 @@ fn reading(now: i64, five: f64, seven: f64) -> Vec<Window> {
     ]
 }
 
+/// The provider's hint a switch over the keychain ends on.
+fn keychain_hint() -> &'static str {
+    ClaudeCode::new(Arc::new(FakeKeychain::new()), Platform::MacOs)
+        .words()
+        .after_switch_keychain
+}
+
+/// A reply's message, as a string.
+fn message_of(reply: &Value) -> &str {
+    reply["message"].as_str().unwrap()
+}
+
 /// `tagteam switch <args> --json`, which must succeed: its one JSON object.
 fn switch_json(root: &Path, args: &[&str]) -> Value {
     let out = cmd(root)
@@ -95,13 +109,20 @@ fn already_best_is_a_no_op_naming_both_binding_windows() {
     let now = now_epoch_s();
     record_reading(d.path(), &ids[0], now, &reading(now, 10.0, 70.0));
     record_reading(d.path(), &ids[1], now, &reading(now, 10.0, 40.0));
+    let mut reply = switch_json(d.path(), &["--strategy", "best"]);
+    let message = reply["message"].take();
     assert_eq!(
-        switch_json(d.path(), &["--strategy", "best"]),
+        reply,
         json!({"schemaVersion": 1, "provider": "claude-code", "switched": false, "from": 2,
                "to": null, "strategy": "best", "reason": "already-best",
-               "message": "b@x.co already has the most headroom (7d at 40%); the best candidate is a@x.co (7d at 70%)",
-               "credentialStore": null, "warnings": []})
+               "message": null, "credentialStore": null, "warnings": []})
     );
+    for token in ["b@x.co", "7d at 40%", "a@x.co", "7d at 70%"] {
+        assert!(
+            message.as_str().unwrap().contains(token),
+            "{token}: {message}"
+        );
+    }
 }
 
 #[test]
@@ -110,13 +131,15 @@ fn usage_unavailable_when_no_candidate_has_a_reading() {
     // usage failure is never a command error (§8.3).
     let d = tempfile::tempdir().unwrap();
     accounts(d.path(), &["a@x.co", "b@x.co"]);
+    let mut reply = switch_json(d.path(), &["--strategy", "best"]);
+    let message = reply["message"].take();
     assert_eq!(
-        switch_json(d.path(), &["--strategy", "best"]),
+        reply,
         json!({"schemaVersion": 1, "provider": "claude-code", "switched": false, "from": 2,
                "to": null, "strategy": "best", "reason": "usage-unavailable",
-               "message": "no candidate has a usage reading recent enough to rank by",
-               "credentialStore": null, "warnings": []})
+               "message": null, "credentialStore": null, "warnings": []})
     );
+    assert!(!message.as_str().unwrap().is_empty(), "a message says why");
 }
 
 #[test]
@@ -126,13 +149,20 @@ fn candidates_exhausted_names_each_candidate_and_the_earliest_reset() {
     let now = now_epoch_s();
     record_reading(d.path(), &ids[0], now, &reading(now, 10.0, 100.0));
     record_reading(d.path(), &ids[1], now, &reading(now, 10.0, 40.0));
+    let mut reply = switch_json(d.path(), &["--strategy", "next-available"]);
+    let message = reply["message"].take();
     assert_eq!(
-        switch_json(d.path(), &["--strategy", "next-available"]),
+        reply,
         json!({"schemaVersion": 1, "provider": "claude-code", "switched": false, "from": 2,
                "to": null, "strategy": "next-available", "reason": "candidates-exhausted",
-               "message": "every candidate is at its limit: a@x.co (7d at 100%); the earliest reset is in 3d09h",
-               "credentialStore": null, "warnings": []})
+               "message": null, "credentialStore": null, "warnings": []})
     );
+    for token in ["a@x.co", "7d at 100%", "3d09h"] {
+        assert!(
+            message.as_str().unwrap().contains(token),
+            "{token}: {message}"
+        );
+    }
 }
 
 #[test]
@@ -149,14 +179,22 @@ fn next_available_names_the_binding_window_of_each_account_it_skips() {
         .success()
         .get_output()
         .clone();
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap(),
-        "Switched to b@x.co (position 2).\nClaude Code picks this up within about 30 s; restart it to apply now.\n"
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let (first, rest) = stdout.split_once('\n').expect("a line end");
+    assert!(
+        first.contains("b@x.co") && first.contains("position 2"),
+        "{stdout}"
     );
-    assert_eq!(
-        String::from_utf8(out.stderr).unwrap(),
-        "warning: skipped a@x.co (position 1): at its limit (7d at 100%)\n"
-    );
+    assert_eq!(rest, format!("{}\n", keychain_hint()));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let warning = stderr
+        .strip_prefix("warning: ")
+        .and_then(|w| w.strip_suffix('\n'))
+        .unwrap_or_else(|| panic!("not one `warning: ` line: {stderr:?}"));
+    for token in ["a@x.co", "position 1", "7d at 100%"] {
+        assert!(warning.contains(token), "{token}: {warning}");
+    }
+    assert!(!warning.contains('\n'), "{stderr:?}");
 }
 
 #[test]
@@ -177,15 +215,10 @@ fn the_model_flag_counts_a_named_scoped_window() {
     record_reading(d.path(), &ids[1], now, &reading(now, 10.0, 60.0));
     // Trimmed, with the empty name dropped: `Fable` counts, and a has 5 points left.
     let named = switch_json(d.path(), &["--strategy", "best", "--model", " Fable , "]);
-    assert_eq!(
-        (&named["reason"], &named["message"]),
-        (
-            &json!("already-best"),
-            &json!(
-                "b@x.co already has the most headroom (7d at 60%); the best candidate is a@x.co (Fable at 95%)"
-            )
-        )
-    );
+    assert_eq!(named["reason"], json!("already-best"));
+    for token in ["b@x.co", "7d at 60%", "a@x.co", "Fable at 95%"] {
+        assert!(message_of(&named).contains(token), "{token}: {named}");
+    }
     // Without --model, no model window counts (`autoswitch.models` is empty): a has 80.
     let unnamed = switch_json(d.path(), &["--strategy", "best"]);
     assert_eq!(

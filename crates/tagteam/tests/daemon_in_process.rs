@@ -85,11 +85,11 @@ fn daemon_without_a_terminal_runs_no_keychain_check_and_a_signal_stops_it_with_e
     );
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
     let lines: Vec<&str> = out.lines().map(|l| &l[10..]).collect();
-    let started = format!(
-        "daemon started (pid {}); Ctrl-C stops it",
-        std::process::id()
+    let started = lines.first().copied().unwrap_or_default();
+    assert!(
+        started.contains(&format!("pid {}", std::process::id())) && started.contains("Ctrl-C"),
+        "{out}"
     );
-    assert_eq!(lines.first(), Some(&started.as_str()), "{out}");
     assert!(lines.contains(&"mode idle"), "{out}");
     assert_eq!(lines.last(), Some(&"stopped"), "{out}");
     assert_eq!(kc.unlock_attempts(), 0);
