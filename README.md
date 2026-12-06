@@ -105,19 +105,24 @@ mkdir -p ~/.zfunc
 tagteam completions zsh > ~/.zfunc/_tagteam
 ```
 
-Then add these lines to `~/.zshrc`. `compinit` has to run after the `fpath` line, so leave out
-the `compinit` line only when a later line in `~/.zshrc` already runs it. A framework such as
-Oh My Zsh runs `compinit` when it loads, so put the `fpath` line above the line that loads the
-framework:
+Then add this line to `~/.zshenv`, creating the file if there is none. zsh reads that file
+before anything that runs `compinit`, such as `~/.zshrc` or a framework like Oh My Zsh, so it
+does not matter what those do or in which order:
 
 ```sh
 fpath=(~/.zfunc $fpath)
-autoload -Uz compinit && compinit
 ```
 
-Open a new shell. If it does not complete `tagteam`, run `rm -f "$_comp_dumpfile"` in it, which
-deletes the completion cache `compinit` read, and open another. The script is a snapshot of the
-installed version: write it again after upgrading tagteam.
+Open a new shell, type `tagteam` and a space, and press Tab. If nothing completes:
+
+- If `whence -w compdef` prints `compdef: none`, nothing runs `compinit`. Add
+  `autoload -Uz compinit && compinit` at the end of `~/.zshrc` and open another shell.
+- Otherwise run `rm -f "$_comp_dumpfile"`, which deletes the completion cache `compinit` read,
+  and open another shell.
+
+The script is a snapshot of the installed version. After upgrading tagteam, write it again with
+`tagteam completions zsh >| ~/.zfunc/_tagteam`; the `>|` replaces the old file even where the
+`noclobber` option is set.
 
 ## Quick start
 
