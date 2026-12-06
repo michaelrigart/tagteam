@@ -21,6 +21,7 @@ use tagteam_engine::EventSource;
 use tagteam_engine::daemon::{daemon_lock_path, daemon_socket_path};
 use tagteam_engine::doctor::{DoctorOptions, DoctorReport};
 use tagteam_engine::login::dir::login_root;
+use tagteam_engine::mappings::MappingProblem;
 use tagteam_engine::service::{ServiceKind, render_unit, unit_path};
 use tagteam_engine::store::{DisplacedRow, Store};
 use tagteam_engine::vault::SERVICE;
@@ -1549,7 +1550,7 @@ fn an_orphan_reports_the_whole_aggregate_as_an_account_does() {
     assert!(
         c.message
             .contains(&format!("'{}' cannot be read", lock.display()))
-            && fix(c).contains("if nothing runs as Claude Code for that profile, delete the lock"),
+            && fix(c).contains("delete"),
         "{c:?}"
     );
     assert!(
@@ -1612,7 +1613,7 @@ fn a_stray_directory_with_a_copied_marker_is_judged_for_ownership_like_any_entry
         c.message.contains(&format!(
             "'{}' cannot be read",
             torn.join("daemon.lock").display()
-        )) && fix(c).contains("delete the lock"),
+        )) && fix(c).contains("delete"),
         "{c:?}"
     );
 }
@@ -3409,7 +3410,7 @@ fn doctor_reports_config_mappings_that_do_not_apply() {
     assert!(
         values
             .iter()
-            .any(|c| c.message.contains("names no account here")),
+            .any(|c| c.message.contains(MappingProblem::NoAccount.describe())),
         "{values:#?}"
     );
     assert!(

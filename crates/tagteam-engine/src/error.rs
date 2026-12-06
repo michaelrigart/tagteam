@@ -1584,9 +1584,15 @@ mod tests {
                 detail: "torn".into(),
             }],
         };
+        let (supervisor, stop) = (
+            cc.words().supervisor.unwrap(),
+            cc.words().supervisor_stop.unwrap(),
+        );
         assert_eq!(
             SessionOwner::of(&state, &cc).reason("position 1 (a@x.co)"),
-            "position 1 (a@x.co) is in use by a `tagteam run` session and by a Claude Code background daemon, and also '/p/daemon.lock' cannot be read (torn); exit that session; stop it with `claude daemon stop --any` run with CLAUDE_CONFIG_DIR set to '/p'; if nothing is running at that pid, delete '/p/daemon.lock'; if nothing runs as Claude Code for that profile, delete the lock, then retry"
+            format!(
+                "position 1 (a@x.co) is in use by a `tagteam run` session and by {supervisor}, and also '/p/daemon.lock' cannot be read (torn); exit that session; stop it with `{stop}` run with CLAUDE_CONFIG_DIR set to '/p'; if nothing is running at that pid, delete '/p/daemon.lock'; if nothing runs as Claude Code for that profile, delete the lock, then retry"
+            )
         );
         let daemon_only = SessionState::Owned {
             profile: PathBuf::from("/p"),
@@ -1596,7 +1602,7 @@ mod tests {
         };
         assert_eq!(
             SessionOwner::of(&daemon_only, &cc).who(),
-            "is in use by a Claude Code background daemon"
+            format!("is in use by {supervisor}")
         );
         assert_eq!(
             EngineError::NoLiveLogin { launch: "claude" }.to_string(),

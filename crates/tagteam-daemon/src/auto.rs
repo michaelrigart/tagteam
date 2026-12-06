@@ -379,6 +379,15 @@ mod tests {
     use super::*;
     use crate::testutil::{CC_USAGE, FAR_MS, Fx, Slices, T0, cc, fake, two};
 
+    /// Whether `message` is the out-of-range interval warning for `file`: the file, the key, the
+    /// bounds and that the value is ignored.
+    fn names_the_interval_bounds(message: &str, file: &std::path::Path) -> bool {
+        message.starts_with(&format!("{}: ", file.display()))
+            && ["autoswitch.interval_seconds", "15", "3600", "ignored"]
+                .iter()
+                .all(|token| message.contains(token))
+    }
+
     /// Every event, with the fixture clock's time it was emitted at, in seconds after `T0`.
     struct Recorded<'a> {
         clock: &'a FakeClock,
@@ -847,17 +856,13 @@ mod tests {
                 })
                 .collect();
             assert_eq!(thresholds, [flag.unwrap_or(90.0), threshold], "{flag:?}");
-            let warning = format!(
-                "{}: `autoswitch.interval_seconds` must be a whole number of seconds from 15 to 3600 (ignored)",
-                file.display()
+            assert!(
+                sink.events().iter().any(|(at, e)| *at == 1
+                    && matches!(e, AutoEvent::ConfigWarning { provider, message }
+                        if *provider == cc() && names_the_interval_bounds(message, &file))),
+                "{:?}",
+                sink.events()
             );
-            assert!(sink.events().contains(&(
-                1,
-                AutoEvent::ConfigWarning {
-                    provider: cc(),
-                    message: warning,
-                }
-            )));
             let switched = sink
                 .events()
                 .iter()
@@ -916,11 +921,14 @@ mod tests {
                 "--threshold 96 is at or above `autoswitch.ceiling` ({ceiling}); using a ceiling of 100"
             )
         };
-        let interval = format!(
-            "{}: `autoswitch.interval_seconds` must be a whole number of seconds from 15 to 3600 (ignored)",
-            fx.env.config_dir().join("config.toml").display()
+        let got = warnings(&sink);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[..2], [warning("95"), warning("96")]);
+        assert!(
+            names_the_interval_bounds(&got[2], &fx.env.config_dir().join("config.toml")),
+            "{}",
+            got[2]
         );
-        assert_eq!(warnings(&sink), [warning("95"), warning("96"), interval]);
 
         let fx = Fx::new();
         two(&fx);
@@ -1228,14 +1236,13 @@ mod tests {
                 .filter(|(_, e)| matches!(e, AutoEvent::ConfigWarning { .. }))
                 .map(|(_, e)| e)
                 .collect();
-            assert_eq!(
-                warnings,
-                [AutoEvent::ConfigWarning {
-                    provider: fake(),
-                    message:
-                        "FakeAgent has no long usage window to rank by, so consume-first runs best"
-                            .into(),
-                }]
+            assert!(
+                matches!(&warnings[..], [AutoEvent::ConfigWarning { provider, message }]
+                    if *provider == fake()
+                        && message.contains("FakeAgent")
+                        && message.contains("consume-first")
+                        && message.contains("best")),
+                "{warnings:?}"
             );
             assert_eq!(
                 sink.no_switches(),

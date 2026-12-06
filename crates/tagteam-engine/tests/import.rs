@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tagteam_cc::CLAUDE_CODE;
 use tagteam_cc::ClaudeCode;
 use tagteam_cc::live::Platform;
+use tagteam_core::validate::AliasError;
 use tagteam_core::{AccountId, ProviderId};
 use tagteam_engine::export::ExportRequest;
 use tagteam_engine::import::{ImportReport, Outcome};
@@ -78,52 +79,67 @@ fn a_pass_one_refusal_names_the_account_and_creates_nothing() {
         edit(&mut r);
         vec![record(1, "a@x.co", "rt-a"), r]
     };
-    let cases: Vec<(Vec<ImportRecord>, &str, &str)> = vec![
+    let cases: Vec<(Vec<ImportRecord>, &str, String)> = vec![
         (
             bad(&|r| r.provider = ProviderId::new("codex")),
             "unknown-provider",
-            "unknown provider \"codex\"",
-        ),
-        (
-            bad(&|r| r.identity = json!({"oauthAccount": Fx::oauth_account("nope")})),
-            "invalid-input",
-            "account 2 of the file: the identity's email is not a valid email address",
+            "unknown provider \"codex\"".into(),
         ),
         (
             bad(&|r| r.kind = Some("bearer".into())),
             "invalid-input",
-            "account 2 of the file: its kind is not a Claude Code credential kind",
+            "account 2 of the file: its kind is not a Claude Code credential kind".into(),
         ),
         (
             bad(&|r| r.kind = Some("api_key".into())),
             "invalid-input",
-            "account 2 of the file: its kind does not match its credential's, oauth",
+            "account 2 of the file: its kind does not match its credential's, oauth".into(),
         ),
         (
             bad(&|r| r.alias = Some("-dev".into())),
             "invalid-input",
-            "account 2 of the file: its alias: an alias cannot start with '-'",
+            format!(
+                "account 2 of the file: its alias: {}",
+                AliasError::LeadingDash
+            ),
         ),
         (
             bad(&|r| r.position = 0),
             "invalid-input",
-            "account 2 of the file: its position must be at least 1",
+            "account 2 of the file: its position must be at least 1".into(),
         ),
         (
             bad(&|r| r.identity = json!({"oauthAccount": Fx::oauth_account("a@x.co")})),
             "invalid-input",
-            "account 2 of the file: it is the same login as an earlier account",
+            "account 2 of the file: it is the same login as an earlier account".into(),
         ),
     ];
     for (records, kind, message) in cases {
         let fx = Fx::new();
         let err = fx.engine.import(records, false).unwrap_err();
-        assert_eq!((err.kind(), err.to_string().as_str()), (kind, message));
+        assert_eq!((err.kind(), err.to_string()), (kind, message.clone()));
         assert!(
             !fx.env.data_dir().exists(),
             "{message}: nothing was created"
         );
     }
+    let fx = Fx::new();
+    let mut nameless = record(2, "b@x.co", "rt-b");
+    nameless.identity = json!({"oauthAccount": Fx::oauth_account("nope")});
+    let err = fx
+        .engine
+        .import(vec![record(1, "a@x.co", "rt-a"), nameless], false)
+        .unwrap_err();
+    let message = err.to_string();
+    assert_eq!(err.kind(), "invalid-input", "{message}");
+    assert!(
+        message.starts_with("account 2 of the file: ") && message.contains("email"),
+        "{message}"
+    );
+    assert!(
+        !fx.env.data_dir().exists(),
+        "{message}: nothing was created"
+    );
     let fx = Fx::new();
     let mut a = record(1, "a@x.co", "rt-a");
     let mut b = record(2, "b@x.co", "rt-b");

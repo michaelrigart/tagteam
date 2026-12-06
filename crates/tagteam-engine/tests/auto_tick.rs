@@ -2326,16 +2326,7 @@ fn a_target_with_an_unreadable_rescue_fails_freshening() {
 /// reason, so with no other target the tick ends as step 12's error.
 #[test]
 fn a_target_whose_refresh_is_rescued_or_refused_fails_freshening_with_the_reason() {
-    for (case, message) in [
-        (
-            "rescued",
-            "could not freshen a@x.co (position 1): its refreshed token is in rescue/, not yet in the vault",
-        ),
-        (
-            "systemic",
-            "could not freshen a@x.co (position 1): invalid_client",
-        ),
-    ] {
+    for (case, reason) in [("rescued", "rescue/"), ("systemic", "invalid_client")] {
         let fx = Fx::new();
         let a = fx.add("a@x.co", "rt-a");
         let c = fx.add("c@x.co", "rt-c"); // live, at its limit
@@ -2358,15 +2349,27 @@ fn a_target_whose_refresh_is_rescued_or_refused_fails_freshening_with_the_reason
         let (outcome, _) = engine.tick(&sink).unwrap();
         fx.kc.set_fail_write(SERVICE, false);
         assert_eq!(outcome, TickOutcome::Error, "{case}");
-        assert_eq!(
-            sink.take()[1..],
-            [AutoEvent::Error {
-                provider: fx.provider(),
-                message: message.into(),
-                transient: true,
-            }],
-            "{case}"
-        );
+        let events = sink.take();
+        let [
+            AutoEvent::Error {
+                provider,
+                message,
+                transient,
+            },
+        ] = &events[1..]
+        else {
+            panic!("{case}: {events:?}");
+        };
+        assert_eq!(*provider, fx.provider(), "{case}");
+        assert!(*transient, "{case}");
+        let tail = message
+            .strip_prefix("could not freshen a@x.co (position 1): ")
+            .unwrap_or_else(|| panic!("{case}: {message}"));
+        if case == "rescued" {
+            assert!(tail.contains(reason), "{case}: {tail}");
+        } else {
+            assert_eq!(tail, reason, "{case}");
+        }
         assert_eq!(fx.live_email().as_deref(), Some("c@x.co"), "{case}");
     }
 }

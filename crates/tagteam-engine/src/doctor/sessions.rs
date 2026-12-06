@@ -282,13 +282,14 @@ mod tests {
         );
         assert_eq!(
             c.message,
-            "a Claude Code background daemon runs in account 1's profile, so it is session-owned until it stops"
+            format!(
+                "{} runs in account 1's profile, so it is session-owned until it stops",
+                cc.words().supervisor.unwrap()
+            )
         );
         assert_eq!(
             c.fix.as_deref(),
-            Some(
-                "stop it with `claude daemon stop --any` run with CLAUDE_CONFIG_DIR set to '/p'; if nothing is running at that pid, delete '/p/daemon.lock'"
-            )
+            Some(daemon_advice(&cc, Path::new("/p")).as_str())
         );
     }
 }

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use common::{API_KEY, Fx, add_same_email, two_accounts};
 use tagteam_core::{AccountId, ProviderId};
 use tagteam_engine::EngineError;
+use tagteam_engine::mappings::MappingProblem;
 use tagteam_engine::run::{RunPlan, RunRequest};
 use tagteam_engine::settings::config_path;
 use tagteam_provider::process::SpawnSpec;
@@ -666,12 +667,8 @@ fn a_file_mapping_that_names_no_account_runs_plain_claude_with_a_warning() {
     let file = config_path(&fx.env);
 
     for (cwd, written, what) in [
-        (&nobody, "~/work/nobody", "names no account"),
-        (
-            &ambiguous,
-            "~/work/ambiguous",
-            "names more than one account",
-        ),
+        (&nobody, "~/work/nobody", MappingProblem::NoAccount),
+        (&ambiguous, "~/work/ambiguous", MappingProblem::Ambiguous),
     ] {
         let (spec, warning) = plain(engine.plan_run(&request(None, cwd)).unwrap());
         assert!(spec.set.is_empty() && spec.remove.is_empty(), "{spec:?}");
@@ -679,7 +676,7 @@ fn a_file_mapping_that_names_no_account_runs_plain_claude_with_a_warning() {
         for part in [
             written,
             file.to_str().unwrap(),
-            what,
+            what.describe(),
             "running plain claude",
         ] {
             assert!(warning.contains(part), "{part:?} missing from {warning}");
@@ -803,7 +800,10 @@ fn with_no_store_a_file_mapping_warns_and_creates_nothing() {
     );
 
     let warning = warning.expect("a warning names the entry");
-    assert!(warning.contains("names no account"), "{warning}");
+    assert!(
+        warning.contains(MappingProblem::NoAccount.describe()),
+        "{warning}"
+    );
     assert!(!fx.env.data_dir().exists());
 }
 

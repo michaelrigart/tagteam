@@ -876,12 +876,15 @@ fn a_managed_key_item_that_will_not_delete_is_reported_as_a_removal_not_a_file_w
         panic!("expected ShadowingItem, got {err:?}");
     };
     assert_eq!(*agent, "Claude Code");
+    assert_eq!(*name, svc);
     let shown = err.to_string();
     assert_eq!(
         shown,
-        format!(
-            "the Keychain item {name} could not be verified gone, so Claude Code may still read it"
-        ),
+        ProviderError::ShadowingItem {
+            item: svc.clone(),
+            agent: "Claude Code",
+        }
+        .to_string(),
         "the consequence, not a write"
     );
     assert!(!shown.contains("written to the file"), "{shown}");

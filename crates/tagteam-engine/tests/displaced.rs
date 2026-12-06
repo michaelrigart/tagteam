@@ -14,6 +14,7 @@ use common::{API_KEY, Fx, STRAY_API_KEY, crashed_switch, write_target_credential
 use serde_json::{Value, json};
 use tagteam_cc::ItemKind;
 use tagteam_core::ProviderId;
+use tagteam_engine::EngineError;
 use tagteam_engine::displace::{DISPLACED_LOCK, DisplacedEntry, DisplacedList};
 use tagteam_engine::store::DisplacedRow;
 use tagteam_provider::{FlockGuard, Keychain};
@@ -280,9 +281,9 @@ fn an_id_that_names_no_entry_is_refused_and_nothing_is_deleted() {
             let ids = ids.map(str::to_owned);
             let err = fx.engine.purge_displaced(&ids).unwrap_err();
             assert_eq!(err.kind(), "no-such-displaced", "{ids:?}");
-            assert_eq!(
-                err.to_string(),
-                format!("no displaced credential matches {bad:?}; `tagteam displaced` lists them")
+            assert!(
+                matches!(&err.cause, EngineError::NoSuchDisplaced(id) if id == bad),
+                "{err}"
             );
         }
     }

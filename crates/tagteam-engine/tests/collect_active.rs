@@ -13,6 +13,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use tagteam_cc::ItemKind;
+use tagteam_engine::EngineError;
 use tagteam_engine::collect::{CollectMode, Collected};
 use tagteam_engine::vault::SERVICE;
 use tagteam_provider::{
@@ -545,8 +546,12 @@ fn an_unresolved_switch_journal_stops_the_active_collection_before_any_request()
     assert_eq!(
         report.warnings,
         [format!(
-            "usage for the live claude-code account was not collected: an interrupted switch for claude-code could not be recovered yet: timed out waiting for the lock {}; retry once Claude Code is idle",
-            fx.paths().refresh_lock.display()
+            "usage for the live claude-code account was not collected: {}",
+            EngineError::RecoveryBlocked {
+                provider: "claude-code".into(),
+                app: "Claude Code",
+                lock: fx.paths().refresh_lock,
+            }
         )]
     );
     assert!(!report.warnings[0].contains("--force"));
