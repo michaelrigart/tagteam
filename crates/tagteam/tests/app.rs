@@ -406,7 +406,12 @@ fn an_empty_list_says_how_to_start() {
     let h = H::new();
     for out in [h.ok(&["list"]), h.ok(&[])] {
         assert_eq!(out.lines().count(), 1, "{out}");
-        for command in ["`tagteam login`", "`tagteam switch 1`", "`tagteam add`"] {
+        for command in [
+            "`tagteam login`",
+            "`tagteam switch 1`",
+            "`tagteam add`",
+            "`claude`",
+        ] {
             assert!(out.contains(command), "{out}");
         }
     }

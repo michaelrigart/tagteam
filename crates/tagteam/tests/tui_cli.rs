@@ -122,7 +122,12 @@ fn a_bare_tagteam_off_a_terminal_still_runs_list() {
     assert!(out.status.success());
     let hint = String::from_utf8(out.stdout).unwrap();
     assert_eq!(hint.lines().count(), 1, "{hint}");
-    for command in ["`tagteam login`", "`tagteam switch 1`", "`tagteam add`"] {
+    for command in [
+        "`tagteam login`",
+        "`tagteam switch 1`",
+        "`tagteam add`",
+        "`claude`",
+    ] {
         assert!(hint.contains(command), "{hint}");
     }
     let out = cmd(d.path())

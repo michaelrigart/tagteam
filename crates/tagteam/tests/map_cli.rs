@@ -419,7 +419,11 @@ fn removing_an_account_warns_about_an_entry_that_still_names_several() {
     let err = String::from_utf8(out.get_output().stderr.clone()).unwrap();
     assert!(err.contains("~/client"), "{err}");
     assert!(err.contains("a@x.co (position 1)"), "{err}");
-    assert!(err.contains(MappingProblem::Ambiguous.describe()), "{err}");
+    assert!(
+        err.starts_with("warning: ") && err.trim_end().lines().count() == 1,
+        "{err}"
+    );
+    assert!(err.contains("still"), "{err}");
 }
 
 #[test]

@@ -1550,6 +1550,33 @@ mod tests {
             .to_string(),
             "position 4 cannot be exported: its credential is dead"
         );
+        assert_eq!(
+            EngineError::RecoveryBlocked {
+                provider: "claude-code".into(),
+                app: "Claude Code",
+                lock: PathBuf::from("/p/refresh.lock"),
+            }
+            .to_string(),
+            "an interrupted switch for claude-code could not be recovered yet: timed out waiting for the lock /p/refresh.lock; retry once Claude Code is idle"
+        );
+        assert_eq!(
+            EngineError::RecoveryMoved {
+                provider: "claude-code".into(),
+                app: "Claude Code",
+            }
+            .to_string(),
+            "an interrupted switch for claude-code could not be recovered yet: Claude Code changed its credential while it was being recovered; retry to settle it"
+        );
+        assert_eq!(
+            EngineError::AtPath {
+                path: PathBuf::from("/data/displaced"),
+                source: Box::new(EngineError::DeletionRefused {
+                    why: DeletionRefusal::LiveLoginInside(GuardScope::ProfileEntry),
+                }),
+            }
+            .to_string(),
+            "/data/displaced: the live login's files are inside what this would delete, since the environment names it; nothing was deleted (tagteam never deletes the live login)"
+        );
     }
 
     #[test]

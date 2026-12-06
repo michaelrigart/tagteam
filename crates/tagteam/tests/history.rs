@@ -348,7 +348,7 @@ fn a_reset_that_has_passed_reads_reset() {
 #[test]
 fn without_a_live_login_history_needs_an_account() {
     // The sentence is `tokens`'s command module's to pin: the command that logs in.
-    const NO_LOGIN_TOKEN: &str = "claude";
+    const NO_LOGIN_TOKEN: &str = "`claude`";
     let s = seeded();
     let env = Env::for_test(s.root());
     seed_home(&env);
