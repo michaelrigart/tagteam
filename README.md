@@ -102,27 +102,30 @@ method sets one up, Homebrew included. For zsh, write the script to a directory 
 
 ```sh
 mkdir -p ~/.zfunc
-tagteam completions zsh > ~/.zfunc/_tagteam
+tagteam completions zsh >| ~/.zfunc/_tagteam
 ```
 
 Then add this line to `~/.zshenv`, creating the file if there is none. zsh reads that file
 before anything that runs `compinit`, such as `~/.zshrc` or a framework like Oh My Zsh, so it
-does not matter what those do or in which order:
+does not matter what those do or in which order. The line adds the directory only if `fpath`
+lacks it, because a shell started from another one can inherit `fpath` (Homebrew's
+`brew shellenv` exports it):
 
 ```sh
-fpath=(~/.zfunc $fpath)
+(( ${fpath[(Ie)$HOME/.zfunc]} )) || fpath=(~/.zfunc $fpath)
 ```
 
-Open a new shell, type `tagteam` and a space, and press Tab. If nothing completes:
+Open a new shell, type `tagteam` and a space, and press Tab. If Tab does not offer tagteam's
+commands:
 
 - If `whence -w compdef` prints `compdef: none`, nothing runs `compinit`. Add
   `autoload -Uz compinit && compinit` at the end of `~/.zshrc` and open another shell.
 - Otherwise run `rm -f "$_comp_dumpfile"`, which deletes the completion cache `compinit` read,
   and open another shell.
 
-The script is a snapshot of the installed version. After upgrading tagteam, write it again with
-`tagteam completions zsh >| ~/.zfunc/_tagteam`; the `>|` replaces the old file even where the
-`noclobber` option is set.
+The script is a snapshot of the installed version: after upgrading tagteam, run the
+`tagteam completions zsh` line again. Its `>|` replaces the old file even where the `noclobber`
+option is set.
 
 ## Quick start
 
