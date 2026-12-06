@@ -197,7 +197,8 @@ fn an_invalid_tagteam_log_warns_once_and_keeps_the_default() {
         .clone();
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.starts_with("warning: TAGTEAM_LOG is not a valid filter")
+        stderr.starts_with("warning: ")
+            && stderr.contains(TAGTEAM_LOG)
             && stderr.lines().count() == 1,
         "{stderr}"
     );

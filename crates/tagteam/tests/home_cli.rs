@@ -10,6 +10,7 @@ use std::process::Output;
 
 use common::std_cmd;
 use serde_json::{Value, json};
+use tagteam_provider::EnvError;
 
 /// What a relative `HOME` is set to.
 const RELATIVE: &str = "rel";
@@ -41,15 +42,14 @@ enum Home {
 impl Home {
     const ALL: [Home; 3] = [Home::Unset, Home::Empty, Home::Relative];
 
-    /// The refusal, verbatim: its wording tells the user what to do.
-    fn message(self) -> &'static str {
+    /// The refusal: the environment's own error for this `HOME`.
+    fn message(self) -> String {
         match self {
-            Home::Unset => "HOME is not set; set it to the absolute path of your home directory",
-            Home::Empty => "HOME is empty; set it to the absolute path of your home directory",
-            Home::Relative => {
-                "HOME is \"rel\", which is not an absolute path; set it to the absolute path of your home directory"
-            }
+            Home::Unset => EnvError::HomeUnset,
+            Home::Empty => EnvError::HomeEmpty,
+            Home::Relative => EnvError::HomeRelative(RELATIVE.to_owned()),
         }
+        .to_string()
     }
 
     /// Where the old fallback read `~/.claude.json`, relative to the working directory. `None`

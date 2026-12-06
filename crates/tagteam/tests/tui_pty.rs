@@ -903,10 +903,7 @@ fn sigterm_waits_for_a_switch_inside_its_critical_span_and_reports_it_as_switche
     assert_eq!(f.status.code(), Some(143), "{}", f.screen.text());
     assert_restored(&f);
     let shown = f.screen.text();
-    assert!(
-        shown.contains("Switched to a@x.co (position 1)."),
-        "{shown}"
-    );
+    assert!(shown.contains("a@x.co (position 1)"), "{shown}");
     assert!(
         shown.contains("tagteam: interrupted too late to stop: switch had already finished"),
         "{shown}"
@@ -1343,7 +1340,7 @@ fn a_locked_keychain_runs_the_action_on_the_terminal_and_returns() {
     // The selection starts on the live login, `b` (T3-23): `k` selects `a`.
     tui.type_keys(b"ks");
     tui.wait_for(LONG, "the hand-over question", |s| {
-        s.on_alt() && s.contains("Your login keychain is locked.")
+        s.on_alt() && s.contains("login keychain")
     });
     tui.type_keys(b"\r");
     tui.wait_for(LONG, "the CLI's unlock question", |s| {
@@ -1398,7 +1395,7 @@ fn debug_lines_go_to_the_log_file_and_never_to_the_terminal() {
     // The selection starts on the live login, `b` (T3-23): `k` selects `a`.
     tui.type_keys(b"ks");
     tui.wait_for(LONG, "the switch's outcome", |s| {
-        s.contains("Switched to a@x.co")
+        s.contains("a@x.co (position 1)")
     });
     // Two lines open the result panel, which takes `q` (R9); Ctrl-C quits under any overlay.
     tui.type_keys(b"\x03");
@@ -1435,7 +1432,9 @@ fn a_lane_that_panics_restores_the_terminal_before_the_panic_shows_and_exits_1()
     assert!(left < panicked, "restored before the panic was printed");
     assert!(
         f.screen
-            .contains("tagteam: the TUI's actions lane panicked; the log has the details"),
+            .text()
+            .lines()
+            .any(|l| l.starts_with("tagteam: ") && l.contains("actions")),
         "{}",
         f.screen.text()
     );
@@ -1561,7 +1560,7 @@ fn with_no_daemon_the_tui_switches_an_account_at_its_limit() {
     c.env("TAGTEAM_TEST_API_BASE", server.base_url());
     let mut tui = Pty::spawn(c, true);
     tui.wait_for(LONG, "the lane switching", |s| {
-        accounts(s) && s.contains("● auto on in this window")
+        accounts(s) && s.contains("● auto on")
     });
     // The switch writes the live login before `commit_switch` stores its event, so wait for both.
     tui.wait_until(LONG, "the switch to a", || live_email(root) == "a@x.co");

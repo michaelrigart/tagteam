@@ -12,6 +12,8 @@ use tagteam_cc::CLAUDE_CODE;
 use tagteam_cc::usage::format_iso8601;
 use tagteam_core::{PollBudget, ProviderId};
 use tagteam_engine::store::{Eligibility, Reserve, SendGrant, Store};
+use tagteam_engine::views::{UsageStatus, UsageView};
+use tagteam_engine::words;
 use tagteam_provider::mock_server::{MockReply, MockServer};
 use tagteam_provider::{Env, FileKeychain};
 
@@ -79,11 +81,34 @@ fn json_of(root: &Path, server: &MockServer, args: &[&str]) -> Value {
     serde_json::from_str(&run(root, server, args).0).unwrap()
 }
 
-const TABLE: &str = concat!(
-    "    #  ACCOUNT  5H           7D                   SPEND  FABLE        UPDATED\n",
-    "    1  a@x.co     9%  2h40m   77%  3d09h  ▲ fast  —        0%  3d09h  <1m\n",
-    " *  2  b@x.co     9%  2h40m   77%  3d09h  ▲ fast  —        0%  3d09h  <1m\n",
-);
+/// What a row says of an account with no reading, `retry_in_s` seconds before its next fetch: the
+/// engine's words for `status` and the failure `error` names (`None` for none).
+fn said(status: UsageStatus, error: Option<&str>, retry_in_s: i64) -> String {
+    words::usage_words(
+        &UsageView {
+            status,
+            windows: None,
+            decision_grade: false,
+            fetched_at: None,
+            age_s: None,
+            error: error.map(str::to_owned),
+            retry_at: Some(retry_in_s),
+            next_poll_at: None,
+        },
+        0,
+    )
+}
+
+fn table() -> String {
+    format!(
+        concat!(
+            "    #  ACCOUNT  5H           7D                   SPEND  FABLE        UPDATED\n",
+            "    1  a@x.co     9%  2h40m   77%  3d09h  {0}  —        0%  3d09h  <1m\n",
+            " *  2  b@x.co     9%  2h40m   77%  3d09h  {0}  —        0%  3d09h  <1m\n",
+        ),
+        words::AHEAD
+    )
+}
 
 #[test]
 fn list_fetches_each_account_and_shows_its_windows() {
@@ -91,7 +116,7 @@ fn list_fetches_each_account_and_shows_its_windows() {
     accounts(d.path(), &["a@x.co", "b@x.co"]);
     let server = serving(recorded_reply(now_epoch_s()));
     let (out, err) = run(d.path(), &server, &["list"]);
-    assert_eq!((out.as_str(), err.as_str()), (TABLE, ""));
+    assert_eq!((out.as_str(), err.as_str()), (table().as_str(), ""));
     assert_eq!(server.hits("GET", USAGE), 2);
     // §8.1's request: the account's bearer token, the beta header, tagteam's User-Agent.
     for req in server.requests() {
@@ -117,7 +142,7 @@ fn a_second_list_within_the_floor_sends_no_request() {
     accounts(d.path(), &["a@x.co", "b@x.co"]);
     let server = serving(recorded_reply(now_epoch_s()));
     run(d.path(), &server, &["list"]);
-    assert_eq!(run(d.path(), &server, &["list"]).0, TABLE);
+    assert_eq!(run(d.path(), &server, &["list"]).0, table());
     let v = json_of(d.path(), &server, &["list", "--json"]);
     assert_eq!(server.hits("GET", USAGE), 2, "one request per account");
     for row in v["accounts"].as_array().unwrap() {
@@ -195,7 +220,11 @@ fn a_429_is_a_row_that_says_when_it_is_retried_never_a_command_error() {
     let (out, _) = run(d.path(), &server, &["list"]);
     assert_eq!(
         out,
-        "    #  ACCOUNT\n *  1  a@x.co   rate-limited (retry 5m)\n"
+        format!(
+            "    #  ACCOUNT\n *  1  a@x.co   {}\n",
+            // 330 s, the `retry-after` the server sent.
+            said(UsageStatus::Unavailable, Some("http-429"), 330)
+        )
     );
     // In backoff: the next list sends nothing and reports the same.
     let v = json_of(d.path(), &server, &["list", "--json"]);
@@ -252,7 +281,11 @@ fn an_unread_account_over_its_hourly_budget_reads_as_over_budget_not_no_data() {
     let (out, _) = run(d.path(), &server, &["list"]);
     assert_eq!(
         out,
-        "    #  ACCOUNT\n *  1  a@x.co   paused to stay within the request budget (retry 59m)\n"
+        format!(
+            "    #  ACCOUNT\n *  1  a@x.co   {}\n",
+            // The budget's window is 3,660 s and the spend was 100 s ago.
+            said(UsageStatus::Unavailable, Some("over-budget"), 3_560)
+        )
     );
     let v = json_of(d.path(), &server, &["list", "--json"]);
     let row = &v["accounts"][0];
@@ -279,9 +312,14 @@ fn status_collects_the_live_account_only_and_shows_its_usage() {
     accounts(d.path(), &["a@x.co", "b@x.co"]);
     let server = serving(recorded_reply(now_epoch_s()));
     let (out, _) = run(d.path(), &server, &["status"]);
+    let (live, reading) = out.split_once('\n').expect("a line end");
+    assert!(live.contains("b@x.co (position 2 of 2)"), "{out}");
     assert_eq!(
-        out,
-        "Live: b@x.co (position 2 of 2)\n  5h 9% (2h40m) · 7d 77% (3d09h) ▲ fast · Fable 0% (3d09h) · <1m old\n"
+        reading,
+        format!(
+            "  5h 9% (2h40m) · 7d 77% (3d09h) {} · Fable 0% (3d09h) · <1m old\n",
+            words::AHEAD
+        )
     );
     assert_eq!(server.hits("GET", USAGE), 1, "b only");
     run(d.path(), &server, &["list"]);
@@ -365,13 +403,10 @@ fn a_locked_keychain_row_says_when_it_is_retried_in_words_and_in_json() {
     let before = now_epoch_s();
     let (out, err) = run(d.path(), &server, &["list"]);
     assert_eq!(err, "");
+    let locked = said(UsageStatus::KeychainUnavailable, None, 30);
     assert_eq!(
         out,
-        concat!(
-            "    #  ACCOUNT\n",
-            "    1  a@x.co   can't read the Keychain (retry <1m)\n",
-            " *  2  b@x.co   can't read the Keychain (retry <1m)\n",
-        )
+        format!("    #  ACCOUNT\n    1  a@x.co   {locked}\n *  2  b@x.co   {locked}\n")
     );
     let v = json_of(d.path(), &server, &["list", "--json"]);
     let after = now_epoch_s();

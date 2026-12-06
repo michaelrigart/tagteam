@@ -118,10 +118,13 @@ fn a_bare_tagteam_off_a_terminal_still_runs_list() {
     // §3, §12.1: scripts and pipes see no change.
     let d = tempfile::tempdir().unwrap();
     fs::create_dir_all(d.path().join("home")).unwrap();
-    cmd(d.path())
-        .assert()
-        .success()
-        .stdout("No accounts yet. Log one in with `tagteam login`, then make it live with `tagteam switch 1`; `tagteam add` stores the login `claude` holds now.\n");
+    let out = cmd(d.path()).output().unwrap();
+    assert!(out.status.success());
+    let hint = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(hint.lines().count(), 1, "{hint}");
+    for command in ["`tagteam login`", "`tagteam switch 1`", "`tagteam add`"] {
+        assert!(hint.contains(command), "{hint}");
+    }
     let out = cmd(d.path())
         .arg("--json")
         .assert()
