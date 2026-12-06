@@ -6,9 +6,9 @@
 **Builds on:** [`2026-11-28-tagteam-test-audit-design.md`](2026-11-28-tagteam-test-audit-design.md)
 (cited as "the first audit spec"), which acted on the spot-checked part of the audit and deferred
 the rest.
-**Size:** about 330 lines of non-test code in two increments (§9): about 300 in increment A (the
-seven enums, about 200 lines deleted and 70 added; `naming.rs`, about 15; the gap fixes of §5, at
-most 30) and about 30 in increment B (sentences made reachable, §6.3). About 1,100 lines of test
+**Size:** about 320 lines of non-test code in two increments (§9): about 290 in increment A (the
+seven enums, about 200 lines deleted and 70 added; `naming.rs`, about 15; the xtask teardown
+guard, 1) and about 30 in increment B (sentences made reachable, §6.3). About 1,100 lines of test
 code change. The estimate rests on reading the seven enum declarations and their tests at
 `9fc025c9`, and on a read-only inventory of every sentence the tests pin as exact text (§6.1).
 
@@ -25,21 +25,22 @@ code change. The estimate rests on reading the seven enum declarations and their
      `WindowKind` are declared with `str_enum!`; none has a hand-written `as_str`, `parse` or
      `ALL`; their parse round-trip and "listed in ALL" tests are gone, and each enum keeps one test
      of its stored spelling (§3).
-  3. Each user-facing sentence that tests pin at several levels has one owning test that asserts
-     its exact text; every other level asserts the kind, the exit code, the stream and the
-     load-bearing tokens. A check over the inventory finds each full sentence in at most one test
-     outside the module that writes it (§6).
+  3. Each user-facing sentence that tests pin at several levels has its exact text asserted only
+     by its owner's tests; every other level asserts the kind, the exit code, the stream and the
+     load-bearing tokens. The check of §6.4 finds no full sentence of the inventory in a test
+     outside its owner, apart from the sentences the pull request names under decisions 4 and 5.
   4. `keychain_account` refuses an empty passwd name, test-first (§5.1).
   5. Every gap of §5 has a test that fails under its mutation, or a recorded reason why not.
   6. On each increment's final commit: the full suite, `cargo fmt --all --check` and the three
      `cargo clippy` runs of `CONTRIBUTING.md` pass, totals reported as passed/total; CI is green on
-     macOS and Linux.
+     macOS and Linux. A failure that fails the same way on `origin/main` at the same time is not
+     this change's (decision 8).
 - **May touch.** The repository `michaelrigart/tagteam` only. Test code anywhere under
   `crates/**`. Production code only for: the seven enum declarations (`tagteam-core`
   `src/autoswitch.rs`, `src/usage.rs`; `tagteam-daemon` `src/events.rs`, `src/status.rs`);
-  `tagteam-cc` `src/naming.rs`; the fixes of §5, each at most about 30 lines in the file the gap
-  names; and making an existing sentence reachable from tests as a `pub const` or `pub fn`, with
-  no wording change (§6.3). Also `CHANGELOG.md` and `docs/superpowers/{specs,plans}/`. Must not
+  `tagteam-cc` `src/naming.rs`; the teardown guard in `crates/xtask/src/compat/run.rs` (§5.2);
+  and making an existing sentence reachable from tests as a `pub const` or `pub fn`, with no
+  wording change (§6.3). Also `CHANGELOG.md` and `docs/superpowers/{specs,plans}/`. Must not
   touch `dist-workspace.toml`, `SECURITY.md`, `Cargo.toml`, `Cargo.lock` or `.github/`.
 - **Increments.** Two, A and B (§9).
 - **Dependencies.** None.
@@ -47,8 +48,8 @@ code change. The estimate rests on reading the seven enum declarations and their
 - **Decisions I expect to make without you.**
   1. A row or a gap whose revert check does not fail at the moved assertion: the row is not acted
      on and its tests stay; the pull request says so (the first audit spec's rule 2).
-  2. A gap test that exposes a real bug: a test-first fix when it fits in about 30 lines of the
-     file the gap names; otherwise the gap test is left out, and the bug is recorded here and
+  2. A gap test that exposes a real bug in what tagteam ships: production code is not changed.
+     The gap test is left out, and the bug, with the test that shows it, is recorded here and
      parked as a scope question.
   3. A gap that needs a new hook point or anything outside `May touch` to test (for example a
      seam for the account-lock wait, §5.2), or whose test cannot run reliably inside
@@ -61,10 +62,13 @@ code change. The estimate rests on reading the seven enum declarations and their
      here.
   7. The pre-merge review cannot run while the usual reviewer is out of usage (until
      2026-12-10 13:07): each pull request opens marked `[no Codex review]`, a stand-in review
-     approves it, and the review is retried hourly for at most 24 hours.
-  8. `doctor_cli.rs`'s fixture test fails on `main` until pull request #76 merges (§7): an
-     increment's suite and CI are judged with that one failure known; once #76 merges, the
-     branch rebases onto `main` and runs again.
+     approves it, and the review is retried first after 2026-12-10 13:07, then hourly for at
+     most 24 hours.
+  8. The CLI fixtures' logins expire against the real clock (§7), so `main` fails until pull
+     request #76 merges: one test now, and more once the logins expire on 2026-12-11. A failure
+     in an increment's suite or CI counts as known only if the same test fails the same way on
+     `origin/main` run at the same time; the pull request lists them. Once #76 merges, the
+     branch rebases onto `main` and its suite and CI run again.
 
 ## 1. Purpose
 
@@ -78,7 +82,7 @@ spot-checked rows and the confirmed gaps, and left out:
 - the audit's rated-but-unchecked safety gaps and three production questions (its §8).
 
 This change takes those up. tagteam's behaviour does not change, except for the empty passwd name
-of §5.1.
+of §5.1; the one other production fix is in the xtask development tool (§5.2).
 
 ## 2. In and out
 
@@ -93,7 +97,10 @@ Out:
 - the nine mutual pairs, except those that are pure wording pins, which §6's rule settles;
 - the first audit spec's three refuted rows;
 - `crates/tagteam-core/tests/simulate.rs:805` and xtask `run()`, for the first audit spec's
-  reasons (its §8).
+  reasons (its §8);
+- the SQLite query-planner pins in `tagteam-engine/src/store/usage.rs` and `store/tokens.rs`. They
+  are not user-facing, and their constraint lists (`account_id=? AND window>?`, `at>? AND at<?`)
+  are the only evidence that a read seeks along the key rather than reading every row.
 
 ## 3. The seven enums on `str_enum!` (increment A)
 
@@ -124,15 +131,16 @@ Tests:
   `every_mode_parses_from_its_own_spelling`, `every_waiting_for_parses_from_its_own_spelling`,
   `every_mode_is_listed_in_all`, `every_waiting_for_is_listed_in_all`,
   `every_stop_reason_parses_from_its_own_spelling`, `every_stop_reason_is_listed_in_all`; in
-  `status.rs` `every_outcome_kind_is_listed_in_all`; in `autoswitch.rs`
+  `status.rs` `every_outcome_kind_parses_from_its_own_spelling` and
+  `every_outcome_kind_is_listed_in_all`; in `autoswitch.rs`
   `every_no_switch_reason_parses_from_its_own_spelling`, `every_trigger_parses_from_its_own_spelling`,
   `every_no_switch_reason_is_listed_in_all`, `every_trigger_is_listed_in_all`. These include the
   first audit spec's §7 row `autoswitch.rs:1185` and its §8 daemon rows.
 - **Kept, one spelling pin per enum**, as `tagteam-engine/src/event.rs` does since its enums moved
   to the macro: `modes_waits_and_stop_reasons_are_spelled_as_d5_spells_them` (`Mode`,
   `WaitingFor`, `StopReason`), `triggers_spell_their_event_names_and_parse_back`,
-  `every_no_switch_reason_is_spelled_in_kebab_case`, `kind_names_round_trip_and_unknown_names_parse_to_none`.
-  `every_outcome_kind_parses_from_its_own_spelling` becomes `OutcomeKind`'s spelling table.
+  `every_no_switch_reason_is_spelled_in_kebab_case`, `kind_names_round_trip_and_unknown_names_parse_to_none`,
+  and `status.rs`'s `outcome_kinds_are_spelled_as_status_spells_them` (`OutcomeKind`).
 - **Revert check:** a removed test guarded agreement between three hand-written lists, which the
   macro makes impossible to break, so its evidence is that the disagreement can no longer be
   written. Each kept pin is checked by changing one spelling in its invocation and seeing it fail.
@@ -150,10 +158,10 @@ Line numbers are today's; the first audit spec's are in brackets.
 
 | Row | Action | Moves into the survivor | Mutation, and where the survivor fails |
 |---|---|---|---|
-| `tests/settings.rs:38` [`:38`] `the_defaults_are_the_specs_table` | removed; survivor `:1308` `every_key_reads_back_its_default_from_the_settings` | `prices.is_empty()`, and `default_provider == None`, which `value()` cannot tell from `Some("")` | `src/settings.rs:1043` a non-empty `prices`; `:1027` `default_provider: Some("")`. Each fails at its moved line |
-| `tests/settings.rs:1489` [`:1488`] | merged into `:988` `a_providers_autoswitch_table_comes_first_for_every_key` | a third fixture: a provider table that sets three of the six keys, the other three read from the global table | `src/settings.rs:1420-1422`, a missing key in the provider table ends the lookup instead of falling through: fails at the new fixture |
-| `tests/settings.rs:1967` [`:1965`] `every_refusal_says_what_the_value_must_be` | **kept.** Each refusal today is pinned by another test, but this is the only test over every key in `KEYS`, so a key added later is covered only here | — | — |
-| `tests/settings.rs:2229` [`:2228`] | removed; survivors `:1150` (shape), `:1439` (bounds), `:1342` (the refusal text), `:1308` (default), `:2043` (apply), `:230` (types) | nothing | `src/settings.rs:315` `per_provider: true` fails `:1150`; `:1134` writing the history key fails `:2043`; `Int` accepting a float fails `:230` |
+| `tests/settings.rs:38` [`:38`] `the_defaults_are_the_specs_table` | removed; survivor `:1308` `every_key_reads_back_its_default_from_the_settings` | `prices.is_empty()`, and `default_provider == None`, which `value()` cannot tell from `Some("")` | `src/settings.rs:1043` a non-empty `prices`; `:1027` `default_provider: Some(ProviderId::new(""))`. Each fails at its moved line |
+| `tests/settings.rs:1489` [`:1488`] | merged into `:988` `a_providers_autoswitch_table_comes_first_for_every_key` | a third fixture: a provider table that sets three of the six keys, the other three read from the global table, with no warnings | `src/settings.rs:1420-1422`, a missing key in the provider table ends the lookup instead of falling through: fails at the new fixture |
+| `tests/settings.rs:1967` [`:1965`] `every_refusal_says_what_the_value_must_be` | **kept.** Each refusal today is pinned by another test, but this is the only test of every key's command-line refusal, so a key added later is covered only here | — | — |
+| `tests/settings.rs:2229` [`:2228`] | removed; survivors `:1150` (shape), `:1439` (bounds), `:1342` (the refusal text), `:1308` (default), `:2043` (apply), `:230` (types), `:1710` (a provider table naming a key that is not per provider is listed unknown) | nothing | `src/settings.rs:315` `per_provider: true` fails `:1150`; `:1134` writing the history key fails `:2043`; `Int` accepting a float fails `:230` |
 | `src/settings.rs:1779` [`:1692`] `each_key_applies_the_value_it_shows` | replaced: removed, and `tests/settings.rs:2043` `every_key_s_written_value_is_stored_in_the_settings_it_loads_into` made to catch what it could not | `SAMPLES`' `run.share_extra` becomes a non-empty list (today it equals the default), and the test asserts that every sample differs from its key's default | `src/settings.rs:1136`, the `ShareExtra` arm does nothing: fails at `:2043`'s read-back |
 
 ### 4.2 `tagteam-cc` and `tagteam-fake`
@@ -162,7 +170,7 @@ Line numbers are today's; the first audit spec's are in brackets.
 |---|---|---|---|
 | `src/provider.rs:981` [`:945`] and `tests/provider.rs:546` [`:545`], an empty live entry | the unit test asserts the refusal's message, `LIVE_NOT_FRESH`, as the guard at `src/provider.rs:153` and its doc comment intend; without the guard the empty entry is refused as unparsable instead, so today both tests pass with the guard gone. The degraded-read unit test beside it (`:970`) gets the same assertion. The integration test stays: it is the one that shows nothing is written | — | the guard deleted: the unit test fails at the message |
 | `tests/provider.rs:688` [`:687`] | the loop that compares `kind_traits` with the function it calls is replaced by the literal traits of `setup_token` and the provider's `credential_kinds()`; the capability, `api_key` and `oauth` pins stay | — | `src/provider.rs:329` returns other traits for `setup_token`: fails at the new literal |
-| `tests/provider.rs:769` [`:768`] `the_stages_are_taken_separately_and_released_config_first` | renamed to claim only what it checks, that dropping the live locks releases all three; the release order is not observable without a hook | — | `lock_credentials` (`src/provider.rs:461`) also takes the config lock: fails at `!config_lock.exists()` |
+| `tests/provider.rs:769` [`:768`] `the_stages_are_taken_separately_and_released_config_first` | renamed to claim only what it checks: the credential stage does not take the config lock, and dropping the live locks releases all three. The release order is not observable without a hook | — | `lock_credentials` (`src/provider.rs:461`) also takes the config lock: fails at `!config_lock.exists()` |
 | `tests/doctor.rs:765` [`:759`] | extended: the checks it loops over are first asserted to be exactly `cc.former-item` and `cc.managed-key`, so the loop cannot be empty | — | `src/doctor.rs:319` `warn` to `info`: fails at the new assertion (it passes today) |
 | fake `tests/provider.rs:393` `fake_agent_usage_verdicts` | reduced to what only it checks: `{"meters":"none"}` is a bad response, `{"meters":[]}` is no windows, and one 401 line that shows the fake goes through `UsageResult::from_reply`; renamed. The verdict table is `tagteam-provider/src/provider.rs`'s unit tests (`:1314-1398`) | — | `tagteam-provider/src/provider.rs:610`, the 401 arm deleted: fails its unit test; fake `src/usage.rs:47` reads a non-array as empty: fails the kept `meters` line |
 
@@ -173,15 +181,15 @@ puts the missing case into a `decide()`-level test, and the helper test goes.
 
 | Helper test (today) [then] | Survivor | Moves | Mutation, and where it fails |
 |---|---|---|---|
-| `:1356` [`:1323`] `below_the_threshold_means_usage_strictly_under_it` | `:2133` `a_proactive_landing_is_below_the_threshold_while_any_account_is` | a candidate exactly at the threshold, which is not a landing | `src/autoswitch.rs:433`, `<` to `<=`: fails at the new candidate |
-| `:1367` [`:1334`] `at_the_limit_is_headroom_zero_or_less` | `:2925`, `:1692` | an active account above 100% | `:376`, `<= 0.0` to `== 0.0`: fails at the new row |
-| `:2015` [`:1969`] `a_landing_is_below_the_threshold_unless_every_account_is_above_it` | `:2133` (after the first row), `:2146`, `:2191`, `:3160` | nothing | as the first row |
-| `:2023` [`:1977`] hysteresis | `:2115` | nothing | `:439`, `>=` to `>`: fails `:2115` |
-| `:2033` [`:1987`] `every_account_above_…` | `:1732` `consume_first_finding_nothing_is_never_blocked` | the active account below the threshold and every candidate above it | `:446`, the active account's clause dropped: fails at the new case |
+| `:1356` [`:1323`] `below_the_threshold_means_usage_strictly_under_it` | `:2133` `a_proactive_landing_is_below_the_threshold_while_any_account_is` | a candidate exactly at the threshold, which is not a landing; an active account at 99.8% under a threshold of 99.9, which is below it | `src/autoswitch.rs:371`, `<` to `<=`: fails at the threshold candidate; `threshold.floor()` there: fails at the fractional case |
+| `:1367` [`:1334`] `at_the_limit_is_headroom_zero_or_less` | `:2925`, `:1692` | an active account above 100%; a candidate at 99.99%, which is still a target | `:376`, `<= 0.0` to `== 0.0`: fails at the first; `<= 0.01`: fails at the second |
+| `:2015` [`:1969`] `a_landing_is_below_the_threshold_unless_every_account_is_above_it` | `:2133` (after the first row), `:2146`, `:2191` | nothing | as the first row; and `landing_ok`'s `every_account_above ||` dropped (`:433`): fails `:2146` and `:2191` |
+| `:2023` [`:1977`] hysteresis | `:2115` | with a hysteresis of 0, a candidate with the active account's headroom lands | `:439`, `>=` to `>`: fails `:2115`; `&& headroom > active_h` added: fails at the new case |
+| `:2033` [`:1987`] `every_account_above_…` | `:1732` `consume_first_finding_nothing_is_never_blocked` | the active account below the threshold and every candidate above it, the candidate's long window resetting sooner than the active account's (with equal resets the case passes under the mutation) | `:446`, the active account's clause dropped: fails at the new case |
 | `:2082` [`:2036`] the recovery axis | `:2146` | an unknown active reset against a known candidate reset, and the reverse | `:475` and `:476` each flipped: each fails at its new case |
 | `:2091` [`:2045`] the headroom axis | `:2166`, `:2484` | in `:2484`, the candidate exactly at twice the headroom plus three (95.0 for 95.1) | `:487`, `>` to `>=`: fails `:2484` |
-| `:2099` [`:2053`] consume-first's sooner reset | `:1732`, `:2225` | an active account with no known reset against a known candidate | `:493` gains `(Some(_), None) => true`: fails at the new case |
-| `:2107` [`:2061`] a rechecked reading is fresh for 180 s | `:2696` | a reading with no fetch time | `:498`, `is_some_and` to `is_none_or`: fails at the new case |
+| `:2099` [`:2053`] consume-first's sooner reset | `:1732`, `:2225` | an active account with no known reset against a known candidate | `:493` gains `\|\| matches!(…, (Some(_), None))`: fails at the new case |
+| `:2107` [`:2061`] a rechecked reading is fresh for 180 s | `:2696` | a reading with no fetch time; a reading fetched 30 s in the future, which is fresh | `:498`, `is_some_and` to `is_none_or`: fails at the first; the age taken as `(0..=180).contains(now - at)`: fails at the second |
 
 `:2050` and `:1593` stay, as the audit said.
 
@@ -209,13 +217,13 @@ committed.
 
 | Gap | Today | Test | Mutation |
 |---|---|---|---|
-| engine `src/export.rs:359-361`: an account whose live login cannot be told apart is not exported | untested | `tests/export.rs`: two accounts and a torn global config; both are skipped with "the live login cannot be told apart (", and nothing is exported | the `if refreshes` guard deleted, so the arm below exports the account blind |
+| engine `src/export.rs:359-361`: an account whose live login cannot be told apart is not exported | untested | `tests/export.rs`: two accounts and a torn global config; both are skipped with "the live login cannot be told apart (", and nothing is exported | the guarded arm deleted, so `:362` (`Unreadable(_) => false`) lets the vault path export the account blind |
 | engine `src/export.rs:398-400`: an account whose stored credential cannot be read is not exported | untested | `tests/export.rs`: the idle account's vault entry unreadable; its reason starts "its stored credential cannot be read (" | the arm returns no tokens, which reads as the no-token reason |
 | engine `src/oracle.rs:96`: a verdict needs the org to agree as well as the email | the one test (`tests/engine_basics.rs:106`) uses an empty org on both sides | that test, extended with an identity in another org: `OtherIdentity` | the org comparison dropped |
-| CLI `src/transfer_cmd.rs:85`: `ExportFile::publish` replaces an existing file | untested; the spec (core §13.3) is silent on an existing destination | `transfer_cmd.rs` unit test: an existing 0644 file is replaced, the result is 0600, and no temporary file is left. This pins today's behaviour; it does not decide whether `export` should refuse an existing file | `rename` replaced by `hard_link`, which refuses an existing target |
+| CLI `src/transfer_cmd.rs:85`: `ExportFile::publish` replaces an existing file | untested; the spec (core §13.3) is silent on an existing destination | `transfer_cmd.rs` unit test: an existing 0644 file is replaced, the result is 0600, and no temporary file is left. This pins today's behaviour; it does not decide whether `export` should refuse an existing file | `publish` refuses an existing target before the rename |
 | CLI `export --recipient-file` | `parse_recipients` is unit-tested; no CLI test passes the flag | `tests/transfer_cli.rs`: a file with a comment, a blank line and an SSH key exports a file that key opens; a file with only comments, and a missing file, exit 2 and leave nothing beside the target | the loop over `--recipient-file` paths deleted (`src/app/commands/transfer.rs:42-48`) |
-| the shipped binary is built without `test-support` | `dist` builds `tagteam`'s default features; CI's `feature-graph` job checks only `test-doubles` | a new `crates/tagteam/tests/feature_graph.rs` runs `cargo tree -e normal,features --locked --offline` on the workspace crates without `--features` and asserts no `test-support`, `test-hooks`, `file-keychain`, `mock-server` or `test-doubles` feature is on. It sees only the default features and the normal graph, not a `features` key added to `dist-workspace.toml` | `default = ["test-support"]` in `crates/tagteam/Cargo.toml`, for the revert check only |
-| xtask `src/compat/run.rs:792`: teardown deletes nothing unless the vault holds the live generation | a bug: `lineage["live"] != lineage["vault"]` passes when both are null (a wiped or missing live credential and a tokenless vault entry), and the scratch directory and credentials are deleted | a third case in `teardown_keeps_everything_unless_the_vault_holds_the_live_generation`, with both credentials wiped and `keep` set: the lineage refusal, and the directory kept. Fix: also refuse when `lineage["live"]` is null (one line) | the null check removed |
+| the shipped binary is built without `test-support` | `dist` builds `tagteam`'s default features; CI's `feature-graph` job checks only `test-doubles` | a new `crates/tagteam/tests/feature_graph.rs` runs `cargo tree -e normal,features --locked --offline` on the workspace crates without `--features` and asserts no `test-support`, `test-hooks`, `file-keychain`, `mock-server`, `test-doubles`, `lock-log` or `real_keychain` feature is on. It sees only the default features and the normal graph, not a `features` key added to `dist-workspace.toml` | `default = ["test-support"]` in `crates/tagteam/Cargo.toml`, for the revert check only |
+| xtask `src/compat/run.rs:792`: teardown deletes nothing unless the vault holds the live generation | a weakness its doc comment does not allow: `lineage["live"] != lineage["vault"]` passes when both are null (a wiped or missing live credential and a tokenless vault entry), and the scratch directory and credentials are deleted. A real run does not reach it today, because a real `tagteam add` already fails on such a live login and `!added.success()` refuses first | a third case in `teardown_keeps_everything_unless_the_vault_holds_the_live_generation`, its fake `add` succeeding, with both the live credential and the vault entry overwritten by a wiped credential (the fixture writes a token) and `keep` set: the lineage refusal. With `keep` set, that refusal is the assertion the mutation reaches. Fix: also refuse when `lineage["live"]` is null (one line) | the null check removed |
 
 Three are not tested, for these reasons:
 
@@ -242,7 +250,7 @@ sites in about 280 tests and 73 files, of which about 300 sites are outside the 
 the sentence. Most are in the TUI (`screens/accounts.rs`, `tokens/table.rs`, `autoline.rs`,
 `screens/history/list.rs`, `daemon/mod.rs`) and the CLI (`src/auto.rs`, `src/render.rs`,
 `tests/app.rs`, `tests/strategy_cli.rs`, `tests/doctor_cli.rs`). Seven sentences have no exact-text
-test where they are written: the three activation hints of `tagteam-cc/src/provider.rs`, core
+test where they are written: the three activation hints and the supervisor words (`provider.rs:270-271`) of `tagteam-cc/src/provider.rs`, core
 `validate.rs`'s alias rule, `words.rs`'s "No token usage in this range.", and `settings.rs`'s
 invalid-TOML warning.
 
@@ -259,9 +267,6 @@ invalid-TOML warning.
   function that writes the words, so it still checks the columns, the width and the cut.
 - **The CLI's own sentences** (pinned in a CLI unit test and again in a CLI integration test): the
   unit test owns the text; the integration test asserts the exit code, the stream and the tokens.
-- **Third-party text:** the SQLite query-planner sentences in `tagteam-engine/src/store/usage.rs`
-  and `store/tokens.rs` become checks on the index name and on the absence of `SCAN` and
-  `TEMP B-TREE`, which a bundled-SQLite upgrade does not reword.
 
 ### 6.3 Production code
 
@@ -271,9 +276,16 @@ reworded and no new formatting function is written.
 
 ### 6.4 Evidence
 
-There is no mutation to run for a wording pin: the evidence is the check of done-when 3, run over
-the inventory on the final commit, and the suite. Each sentence that keeps a second pin is named in
-the pull request with its reason (decision 4 or 5).
+There is no mutation to run for a wording pin. The evidence is this check, on the final commit,
+and the suite:
+
+- B's plan carries the inventory as its table: per sentence, the owner, a fixed fragment of the
+  sentence (its longest run without variable parts) and the pins found at `9fc025c9`.
+- For each fragment, `rg -F -n` over `crates/`, keeping only hits in test code (`tests/` and
+  `#[cfg(test)]` modules) that are neither in the owner's file nor, for an owner tested only in
+  its crate's integration tests, in that test file.
+- No hit remains, except the sentences the pull request names under decisions 4 and 5, each with
+  its reason. The check's output is in the pull request.
 
 ## 7. Verification
 
@@ -291,15 +303,14 @@ the pull request with its reason (decision 4 or 5).
 
 ## 8. Changelog
 
-Increment A adds one `Fixed` line for §5.1, and one for each bug §5 fixes in what tagteam ships.
-The xtask teardown fix is in a development tool and has none. The rest changes no behaviour and
-has no entry.
+Increment A adds one `Fixed` line for §5.1. The xtask teardown guard is in a development tool and
+has none. The rest changes no behaviour and has no entry.
 
 ## 9. Increments
 
 | Increment | Delivers | Non-test estimate | Why the default branch works alone |
 |---|---|---|---|
-| A | §3, §4, §5 | about 300 lines | The enums keep every spelling and order; the rest is tests and a fallback for an input that could not have worked. |
+| A | §3, §4, §5 | about 290 lines | The enums keep every spelling and order; the rest is tests and a fallback for an input that could not have worked. |
 | B | §6 | about 30 lines | It changes tests, and only the visibility of existing sentences. |
 
 B is stacked on A: its branch starts from A's, its review runs against A's branch, and its pull
@@ -309,3 +320,10 @@ request waits until A merges. Each increment has its own plan.
 
 The plan for A is `docs/superpowers/plans/2026-12-06-tagteam-test-audit-remainder.md`; B's plan is
 written once A's pull request is open.
+
+## Decisions made without you
+
+1. **The spec review before sign-off ran on a stand-in reviewer.** The usual independent reviewer
+   was out of usage until 2026-12-10 13:07; a second model reviewed the spec cold in its place, and
+   its findings were applied before sign-off. To reverse: review the signed spec again once the
+   usual reviewer is back, and amend it as a decision here.
