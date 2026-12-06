@@ -14,8 +14,8 @@ const TEST_FEATURES: [&str; 7] = [
     "real_keychain",
 ];
 
-/// The crates that declare those features. `cargo tree` prints a feature that enables nothing
-/// else only in an inverted tree, so each is inverted.
+/// The crates that declare those features. A forward tree does not print the features a
+/// workspace member's own features enable, so each declaring crate is inverted.
 const DECLARING: [&str; 5] = [
     "tagteam",
     "tagteam-provider",
