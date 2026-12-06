@@ -414,13 +414,15 @@ shows a real bug in what tagteam ships is left out and reported with its output 
 4. Any of decisions 1, 2, 3 or 6 met during the run is written into the spec's
    `## Decisions made without you` and committed before code is built on it; one that changes
    what gets built goes to a `spec` checkpoint review first.
-5. Set this plan's `**Status:**` to `Implemented`; the spec stays `In progress` (increment B
-   remains). The final `sp-architect` whole-branch review and its fix wave.
-6. The pre-merge dispatch, `xreview -C <checkout> dispatch --checkpoint pre-merge --diff origin/main...test/audit-remainder`;
-   on exit 7, the `[no Codex review]` route: `merge-state` with the stand-in review, the branch
+5. The final `sp-architect` whole-branch review and its fix wave. This plan stays
+   `In progress` until step 7.
+6. The pre-merge dispatch, `xreview -C <checkout> dispatch --checkpoint pre-merge --diff origin/main...test/audit-remainder <absolute body file>`,
+   then `xreview -C <checkout> collect <nonce>` in its own call; on collect's exit 7, the
+   `[no Codex review]` route: `merge-state` with the stand-in review, the branch
    published to origin, and `gh pr create --draft --assignee @me --head test/audit-remainder --base main --title "[no Codex review] …" --body-file …`.
-7. After the PR is open: a Status-only commit putting the PR reference on the spec's and the
-   plan's Status lines, a whole-range `sp-architect` re-review, the branch published again,
+7. After the PR is open: a Status-only commit setting this plan's Status to
+   `Implemented — #<PR>` and putting the PR reference on the spec's (which stays `In progress`:
+   increment B remains), a whole-range `sp-architect` re-review, the branch published again,
    `merge-state` again.
 8. CI on macOS and Linux polled on a background timer for at most an hour; a failure is fixed
    with a fresh review. A failure that fails the same way on `origin/main` at the same time is
