@@ -27,8 +27,9 @@ code change. The estimate rests on reading the seven enum declarations and their
      of its stored spelling (§3).
   3. Each user-facing sentence that tests pin at several levels has its exact text asserted only
      by its owner's tests; every other level asserts the kind, the exit code, the stream and the
-     load-bearing tokens. The check of §6.4 finds no full sentence of the inventory in a test
-     outside its owner, apart from the sentences the pull request names under decisions 4 and 5.
+     load-bearing tokens. The check of §6.4 finds no sentence of the inventory asserted in a test
+     outside its owner, apart from the sites the pull request names under decisions 4 and 5 and
+     the test inputs it lists.
   4. `keychain_account` refuses an empty passwd name, test-first (§5.1).
   5. Every gap of §5 has a test that fails under its mutation, or a recorded reason why not.
   6. On each increment's final commit: the full suite, `cargo fmt --all --check` and the three
@@ -182,9 +183,9 @@ puts the missing case into a `decide()`-level test, and the helper test goes.
 | Helper test (today) [then] | Survivor | Moves | Mutation, and where it fails |
 |---|---|---|---|
 | `:1356` [`:1323`] `below_the_threshold_means_usage_strictly_under_it` | `:2133` `a_proactive_landing_is_below_the_threshold_while_any_account_is` | a candidate exactly at the threshold, which is not a landing; an active account at 99.8% under a threshold of 99.9, which is below it | `src/autoswitch.rs:371`, `<` to `<=`: fails at the threshold candidate; `threshold.floor()` there: fails at the fractional case |
-| `:1367` [`:1334`] `at_the_limit_is_headroom_zero_or_less` | `:2925`, `:1692` | an active account above 100%; a candidate at 99.99%, which is still a target | `:376`, `<= 0.0` to `== 0.0`: fails at the first; `<= 0.01`: fails at the second |
+| `:1367` [`:1334`] `at_the_limit_is_headroom_zero_or_less` | `:2925`, `:1692` | an active account above 100%; a candidate at 99.5% (headroom exactly 0.5), which is still a target | `:376`, `<= 0.0` to `== 0.0`: fails at the first; `<= 0.5`: fails at the second |
 | `:2015` [`:1969`] `a_landing_is_below_the_threshold_unless_every_account_is_above_it` | `:2133` (after the first row), `:2146`, `:2191` | nothing | as the first row; and `landing_ok`'s `every_account_above ||` dropped (`:433`): fails `:2146` and `:2191` |
-| `:2023` [`:1977`] hysteresis | `:2115` | with a hysteresis of 0, a candidate with the active account's headroom lands | `:439`, `>=` to `>`: fails `:2115`; `&& headroom > active_h` added: fails at the new case |
+| `:2023` [`:1977`] hysteresis | `:2115` | nothing. The helper's zero-hysteresis tie cannot reach `beats_by_hysteresis` through `decide()`: a proactive move needs the active account above the threshold and a landing below it, so the candidate always has more headroom | `:439`, `>=` to `>`: fails `:2115` |
 | `:2033` [`:1987`] `every_account_above_…` | `:1732` `consume_first_finding_nothing_is_never_blocked` | the active account below the threshold and every candidate above it, the candidate's long window resetting sooner than the active account's (with equal resets the case passes under the mutation) | `:446`, the active account's clause dropped: fails at the new case |
 | `:2082` [`:2036`] the recovery axis | `:2146` | an unknown active reset against a known candidate reset, and the reverse | `:475` and `:476` each flipped: each fails at its new case |
 | `:2091` [`:2045`] the headroom axis | `:2166`, `:2484` | in `:2484`, the candidate exactly at twice the headroom plus three (95.0 for 95.1) | `:487`, `>` to `>=`: fails `:2484` |
@@ -284,8 +285,10 @@ and the suite:
 - For each fragment, `rg -F -n` over `crates/`, keeping only hits in test code (`tests/` and
   `#[cfg(test)]` modules) that are neither in the owner's file nor, for an owner tested only in
   its crate's integration tests, in that test file.
-- No hit remains, except the sentences the pull request names under decisions 4 and 5, each with
-  its reason. The check's output is in the pull request.
+- No hit remains, except the sites the pull request names under decisions 4 and 5, each with its
+  reason, and the sites where the sentence is a test's input rather than its expected result
+  (text a fake child prints, which the test passes through), which the pull request lists. The
+  check's output is in the pull request.
 
 ## 7. Verification
 
