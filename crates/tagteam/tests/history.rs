@@ -19,6 +19,32 @@ use tagteam_provider::{Env, FileKeychain};
 const HOUR: i64 = 3_600;
 const WEEK: i64 = 604_800;
 
+/// `tagteam <args>`'s stdout; it must succeed.
+fn stdout_of(root: &Path, args: &[&str]) -> Vec<u8> {
+    cmd(root)
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone()
+}
+
+/// `stdout` is exactly one line, and it holds every token and none of `absent`.
+fn assert_one_line(stdout: &[u8], tokens: &[&str], absent: &[&str]) {
+    let text = String::from_utf8_lossy(stdout);
+    assert!(
+        text.ends_with('\n') && text.matches('\n').count() == 1,
+        "{text:?}"
+    );
+    for token in tokens {
+        assert!(text.contains(token), "{token}: {text:?}");
+    }
+    for token in absent {
+        assert!(!text.contains(token), "{token}: {text:?}");
+    }
+}
+
 /// `b` (live) read three times, two hours apart, the last two hours ago, with each window on one
 /// instance throughout. `a` is never read.
 struct Seeded {
@@ -213,17 +239,34 @@ fn the_text_shows_sparklines_rates_and_projections() {
     let text = String::from_utf8(out).unwrap();
     // 5h climbs a point an hour and lasts to its reset; 7d climbs five and runs out about 12
     // hours after its last reading, a countdown whose exact minute depends on the wall clock.
+    // Each projection line carries its rate, and the words that follow are the engine's to
+    // pin: 5h is the one that lasts, and 7d's is its countdown.
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(text.ends_with('\n'), "{text}");
+    assert_eq!(lines.len(), 9, "{text}");
+    assert_eq!(
+        lines[..4],
+        [
+            "b@x.co (position 2), last 7d",
+            "",
+            "5h  9%  resets in 2h40m",
+            "  ▁▁▂  3 samples",
+        ],
+        "{text}"
+    );
     assert!(
-        text.starts_with(concat!(
-            "b@x.co (position 2), last 7d\n\n",
-            "5h  9%  resets in 2h40m\n  ▁▁▂  3 samples\n  +1.0%/h · lasts until it resets\n\n",
-            "7d  30%  resets in 3d00h\n  ▂▂▃  3 samples\n  +5.0%/h · full in ",
-        )),
+        lines[4].starts_with("  +1.0%/h") && lines[4].contains("lasts"),
+        "{text}"
+    );
+    assert_eq!(
+        lines[5..8],
+        ["", "7d  30%  resets in 3d00h", "  ▂▂▃  3 samples"],
         "{text}"
     );
     // Full 12 hours after the seed's clock, read a second or so later.
     assert!(
-        text.ends_with(" · full in 12h00m\n") || text.ends_with(" · full in 11h59m\n"),
+        lines[8].starts_with("  +5.0%/h")
+            && (lines[8].ends_with("12h00m") || lines[8].ends_with("11h59m")),
         "{text}"
     );
     assert!(
@@ -240,11 +283,11 @@ fn the_text_shows_sparklines_rates_and_projections() {
 #[test]
 fn an_account_without_samples_says_so() {
     let s = seeded();
-    cmd(s.root())
-        .args(["history", "1"])
-        .assert()
-        .success()
-        .stdout("No usage history for a@x.co.\n");
+    assert_one_line(
+        &stdout_of(s.root(), &["history", "1"]),
+        &["a@x.co"],
+        &["b@x.co", "samples"],
+    );
     assert_eq!(history_json(s.root(), &["1"])["windows"], json!([]));
 }
 
@@ -267,11 +310,13 @@ fn a_window_that_does_not_exist_is_named_not_reported_as_no_history() {
         .success()
         .stdout("window,fetched_at,pct,resets_at\n");
     // An account with nothing at all has no window to miss.
-    cmd(s.root())
-        .args(["history", "1", "--window", "nope"])
-        .assert()
-        .success()
-        .stdout("No usage history for a@x.co.\n");
+    // The account has no windows at all, so the filter has nothing to miss: this is the
+    // no-history line, which never names the window the way the line above does.
+    assert_one_line(
+        &stdout_of(s.root(), &["history", "1", "--window", "nope"]),
+        &["a@x.co"],
+        &["nope", "b@x.co"],
+    );
 }
 
 #[test]
@@ -302,16 +347,28 @@ fn a_reset_that_has_passed_reads_reset() {
 
 #[test]
 fn without_a_live_login_history_needs_an_account() {
-    const NO_LOGIN: &str = "there is no live login; name an account, or log in with `claude` first";
+    // The sentence is `tokens`'s command module's to pin: the command that logs in.
+    const NO_LOGIN_TOKEN: &str = "claude";
     let s = seeded();
     let env = Env::for_test(s.root());
     seed_home(&env);
-    cmd(s.root())
+    let refused = cmd(s.root())
         .arg("history")
         .assert()
         .code(1)
         .stdout("")
-        .stderr(format!("tagteam: {NO_LOGIN}\n"));
+        .get_output()
+        .stderr
+        .clone();
+    let refused = String::from_utf8(refused).unwrap();
+    let message = refused
+        .strip_prefix("tagteam: ")
+        .and_then(|rest| rest.strip_suffix('\n'))
+        .unwrap_or_else(|| panic!("not one `tagteam: ` line: {refused:?}"));
+    assert!(
+        !message.contains('\n') && message.contains(NO_LOGIN_TOKEN),
+        "{refused:?}"
+    );
     let out = cmd(s.root())
         .args(["history", "--json"])
         .assert()
@@ -321,7 +378,7 @@ fn without_a_live_login_history_needs_an_account() {
         .clone();
     assert_eq!(
         serde_json::from_slice::<Value>(&out).unwrap(),
-        json!({"schemaVersion": 1, "error": {"type": "no-live-login", "message": NO_LOGIN}})
+        json!({"schemaVersion": 1, "error": {"type": "no-live-login", "message": message}})
     );
     login(
         &env,
