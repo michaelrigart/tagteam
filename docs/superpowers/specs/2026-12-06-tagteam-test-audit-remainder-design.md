@@ -330,3 +330,7 @@ written once A's pull request is open.
    was out of usage until 2026-12-10 13:07; a second model reviewed the spec cold in its place, and
    its findings were applied before sign-off. To reverse: review the signed spec again once the
    usual reviewer is back, and amend it as a decision here.
+2. **The plan review ran on a stand-in reviewer too.** The usual reviewer's plan review
+   (`xr-1796580159-54cd473d`) failed on its usage limit; a second model reviewed increment A's plan
+   cold in its place, and its findings were applied before execution. To reverse: review the plan
+   again once the usual reviewer is back.
