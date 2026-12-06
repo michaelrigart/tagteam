@@ -1051,8 +1051,8 @@ mod tests {
         assert_eq!(
             notices(&report_with(drift), false, "Claude Code"),
             [
-                "warning: 1 transcript line could not be read in the last refresh of the token index; Claude Code's transcript format may have changed",
-                "warning: 3 transcript files could not be read; the next refresh tries again",
+                "warning: 1 transcript line could not be read in the last refresh of the token index; Claude Code's transcript format may have changed".to_owned(),
+                format!("warning: {}", words::unreadable_transcripts(3)),
             ]
         );
         assert!(

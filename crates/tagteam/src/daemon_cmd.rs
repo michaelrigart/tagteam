@@ -288,8 +288,10 @@ mod tests {
     use std::fs;
 
     use tagteam_cc::CLAUDE_CODE;
+    use tagteam_core::autoswitch::NoSwitchReason;
     use tagteam_daemon::events::Backoff;
     use tagteam_engine::auto::AutoEvent;
+    use tagteam_engine::words::{self, NoSwitchFacts};
     use tagteam_provider::FakeKeychain;
 
     use super::*;
@@ -424,10 +426,18 @@ mod tests {
             }));
             sink.tick_done(&cc());
         });
-        assert_eq!(
-            out,
-            "t+0  #2 b@x.co  60%  no switch needed (60%, switches at 90%)\n"
+        let below = words::no_switch(
+            NoSwitchReason::BelowThreshold,
+            &NoSwitchFacts {
+                detail: "",
+                used_pct: Some(60.0),
+                windows: None,
+                threshold: 90.0,
+                frees_at: None,
+                display_name: "",
+            },
         );
+        assert_eq!(out, format!("t+0  #2 b@x.co  60%  {below}\n"));
         assert_eq!(err, "t+0  warning: a warning\n");
     }
 

@@ -388,6 +388,7 @@ mod tests {
     use tagteam_cc::CLAUDE_CODE;
     use tagteam_cc::live::Platform;
     use tagteam_cc::{ClaudeCode, ItemKind, keychain_account, keychain_service};
+    use tagteam_core::autoswitch::Trigger;
     use tagteam_core::{AccountId, PollBudget, PollPlan, Window, WindowKind};
     use tagteam_daemon::auto::{AutoRun, run_loop};
     use tagteam_daemon::scheduler::Sleeper;
@@ -567,6 +568,18 @@ mod tests {
         }
     }
 
+    /// The facts of a no-switch sentence at the poll fixture's threshold, nothing else said.
+    fn facts() -> NoSwitchFacts<'static> {
+        NoSwitchFacts {
+            detail: "",
+            used_pct: None,
+            windows: None,
+            threshold: 90.0,
+            frees_at: None,
+            display_name: "",
+        }
+    }
+
     /// The human sink at `T0` on a fixed clock, whose times read as seconds after `T0`.
     fn human<'a>(
         out: &'a mut Vec<u8>,
@@ -597,7 +610,7 @@ mod tests {
             poll(2, &[(1, Some(80.0)), (2, Some(4.6))]),
             AutoEvent::Switch {
                 provider: cc(),
-                trigger: tagteam_core::autoswitch::Trigger::Proactive,
+                trigger: Trigger::Proactive,
                 from: 2,
                 to: 1,
                 warnings: vec!["the Keychain refused the write".into()],
@@ -638,15 +651,39 @@ mod tests {
             sink.emit(e);
         }
         drop(sink);
+        let proactive = words::trigger(Trigger::Proactive);
+        let unknown = words::no_switch(
+            NoSwitchReason::ActiveUsageUnknown,
+            &NoSwitchFacts {
+                detail: "1/3",
+                ..facts()
+            },
+        );
+        let logged_out = words::no_switch(
+            NoSwitchReason::NoActiveAccount,
+            &NoSwitchFacts {
+                display_name: "<claude-code>",
+                ..facts()
+            },
+        );
+        let exhausted = words::no_switch(
+            NoSwitchReason::AllExhausted,
+            &NoSwitchFacts {
+                frees_at: Some("t+9630 (2h40m)"),
+                ..facts()
+            },
+        );
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "t+0  #1 a@x.co unquarantined (credentials-replaced)\n\
-             t+0  #2 b@x.co  95%  switched to #1 (before it reached the limit)\n\
-             t+0  #1 a@x.co  —  can't read the account in use (1 of 3 tries)\n\
-             t+0  <claude-code> isn't logged in\n\
-             t+0  #2 b@x.co  95%  every account is near its limit; the first frees up at t+9630 (2h40m)\n\
-             t+0  sleeping 10m until t+600\n\
-             t+0  #1 a@x.co quarantined (invalid_grant)\n"
+            format!(
+                "t+0  #1 a@x.co unquarantined (credentials-replaced)\n\
+                 t+0  #2 b@x.co  95%  switched to #1 ({proactive})\n\
+                 t+0  #1 a@x.co  —  {unknown}\n\
+                 t+0  {logged_out}\n\
+                 t+0  #2 b@x.co  95%  {exhausted}\n\
+                 t+0  sleeping 10m until t+600\n\
+                 t+0  #1 a@x.co quarantined (invalid_grant)\n"
+            )
         );
         assert_eq!(
             String::from_utf8(err).unwrap(),
@@ -687,9 +724,16 @@ mod tests {
         sink.emit(&p);
         sink.emit(&no_switch_event("below-threshold", ""));
         drop(sink);
+        let below = words::no_switch(
+            NoSwitchReason::BelowThreshold,
+            &NoSwitchFacts {
+                windows: Some("5h 9% · 7d 20% · Fable 53% · Opus 53%◂"),
+                ..facts()
+            },
+        );
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "t+0  #2 b@x.co  53%  no switch needed (5h 9% · 7d 20% · Fable 53% · Opus 53%◂, switches at 90%)\n"
+            format!("t+0  #2 b@x.co  53%  {below}\n")
         );
     }
 
@@ -719,9 +763,16 @@ mod tests {
         let code = run_loop(&fx.engine, &looping(), &sink, &slices, &mut || 0.0).unwrap();
         drop(sink);
         assert_eq!(code, 0);
+        let logged_out = words::no_switch(
+            NoSwitchReason::NoActiveAccount,
+            &NoSwitchFacts {
+                display_name: "<claude-code>",
+                ..facts()
+            },
+        );
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "t+60  <claude-code> isn't logged in\n"
+            format!("t+60  {logged_out}\n")
         );
         assert_eq!(
             String::from_utf8(err).unwrap(),
@@ -740,11 +791,25 @@ mod tests {
             sink.emit(&no_switch_event("below-threshold", ""));
         }
         drop(sink);
+        let below = |used_pct| {
+            words::no_switch(
+                NoSwitchReason::BelowThreshold,
+                &NoSwitchFacts {
+                    used_pct: Some(used_pct),
+                    ..facts()
+                },
+            )
+        };
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "t+0  <claude-code>  #2 b@x.co  \x1b[31m95%\x1b[0m  no switch needed (95%, switches at 90%)\n\
-             t+0  <claude-code>  #2 b@x.co  \x1b[33m75%\x1b[0m  no switch needed (75%, switches at 90%)\n\
-             t+0  <claude-code>  #2 b@x.co  50%  no switch needed (50%, switches at 90%)\n"
+            format!(
+                "t+0  <claude-code>  #2 b@x.co  \x1b[31m95%\x1b[0m  {}\n\
+                 t+0  <claude-code>  #2 b@x.co  \x1b[33m75%\x1b[0m  {}\n\
+                 t+0  <claude-code>  #2 b@x.co  50%  {}\n",
+                below(95.0),
+                below(75.0),
+                below(50.0)
+            )
         );
     }
 
@@ -763,32 +828,61 @@ mod tests {
 
     #[test]
     fn each_no_switch_line_is_its_plain_sentence() {
+        let cooldown = words::no_switch(
+            NoSwitchReason::Cooldown,
+            &NoSwitchFacts {
+                detail: "4m",
+                ..facts()
+            },
+        );
         assert_eq!(
             lines_for(&[no_switch_event("cooldown", "4m")]),
-            "t+0  waiting 4m after the last switch\n"
+            format!("t+0  {cooldown}\n")
+        );
+        let below = words::no_switch(
+            NoSwitchReason::BelowThreshold,
+            &NoSwitchFacts {
+                used_pct: Some(77.0),
+                ..facts()
+            },
         );
         assert_eq!(
             lines_for(&[
                 poll(2, &[(2, Some(23.0))]),
                 no_switch_event("below-threshold", "")
             ]),
-            "t+0  #2 b@x.co  77%  no switch needed (77%, switches at 90%)\n"
+            format!("t+0  #2 b@x.co  77%  {below}\n")
+        );
+        let unknown = words::no_switch(
+            NoSwitchReason::ActiveUsageUnknown,
+            &NoSwitchFacts {
+                detail: "2/3",
+                ..facts()
+            },
         );
         assert_eq!(
             lines_for(&[no_switch_event("active-usage-unknown", "2/3")]),
-            "t+0  can't read the account in use (2 of 3 tries)\n"
+            format!("t+0  {unknown}\n")
+        );
+        let logged_out = words::no_switch(
+            NoSwitchReason::NoActiveAccount,
+            &NoSwitchFacts {
+                display_name: "<claude-code>",
+                ..facts()
+            },
         );
         assert_eq!(
             lines_for(&[no_switch_event("no-active-account", "")]),
-            "t+0  <claude-code> isn't logged in\n"
+            format!("t+0  {logged_out}\n")
         );
     }
 
     #[test]
     fn a_below_threshold_line_without_a_poll_says_the_default_threshold() {
+        let below = words::no_switch(NoSwitchReason::BelowThreshold, &facts());
         assert_eq!(
             lines_for(&[no_switch_event("below-threshold", "")]),
-            "t+0  no switch needed (switches at 90%)\n"
+            format!("t+0  {below}\n")
         );
     }
 
@@ -798,9 +892,17 @@ mod tests {
         if let AutoEvent::Poll { threshold, .. } = &mut p {
             *threshold = 85.0;
         }
+        let below = words::no_switch(
+            NoSwitchReason::BelowThreshold,
+            &NoSwitchFacts {
+                used_pct: Some(77.0),
+                threshold: 85.0,
+                ..facts()
+            },
+        );
         assert_eq!(
             lines_for(&[p, no_switch_event("below-threshold", "")]),
-            "t+0  #2 b@x.co  77%  no switch needed (77%, switches at 85%)\n"
+            format!("t+0  #2 b@x.co  77%  {below}\n")
         );
     }
 
@@ -811,12 +913,15 @@ mod tests {
             *threshold = 85.0;
         }
         let lines = lines_for(&[p, no_switch_event("no-qualifying-candidate", "all-above")]);
-        assert!(
-            lines.ends_with(
-                "every account is above 85%, and none is far enough ahead to switch to\n"
-            ),
-            "{lines}"
+        let all_above = words::no_switch(
+            NoSwitchReason::NoQualifyingCandidate,
+            &NoSwitchFacts {
+                detail: "all-above",
+                threshold: 85.0,
+                ..facts()
+            },
         );
+        assert!(lines.ends_with(&format!("{all_above}\n")), "{lines}");
     }
 
     #[test]
@@ -825,13 +930,22 @@ mod tests {
             provider: cc(),
             earliest_reset_at,
         };
+        let said = |frees_at| {
+            words::no_switch(
+                NoSwitchReason::AllExhausted,
+                &NoSwitchFacts {
+                    frees_at,
+                    ..facts()
+                },
+            )
+        };
         assert_eq!(
             lines_for(&[
                 poll(2, &[(2, Some(5.0))]),
                 no_switch_event("all-exhausted", "2h40m"),
                 exhausted(Some(T0 + 9_630)),
             ]),
-            "t+0  #2 b@x.co  95%  every account is near its limit; the first frees up at t+9630 (2h40m)\n"
+            format!("t+0  #2 b@x.co  95%  {}\n", said(Some("t+9630 (2h40m)")))
         );
         assert_eq!(
             lines_for(&[
@@ -839,7 +953,7 @@ mod tests {
                 no_switch_event("all-exhausted", ""),
                 exhausted(None),
             ]),
-            "t+0  #2 b@x.co  95%  every account is near its limit\n"
+            format!("t+0  #2 b@x.co  95%  {}\n", said(None))
         );
     }
 
@@ -847,7 +961,7 @@ mod tests {
     fn a_switch_line_says_its_trigger_in_words() {
         let switch = |dry_run| AutoEvent::Switch {
             provider: cc(),
-            trigger: tagteam_core::autoswitch::Trigger::Proactive,
+            trigger: Trigger::Proactive,
             from: 1,
             to: 2,
             warnings: Vec::new(),
@@ -855,11 +969,14 @@ mod tests {
         };
         assert_eq!(
             lines_for(&[switch(false)]),
-            "t+0  switched to #2 (before it reached the limit)\n"
+            format!(
+                "t+0  switched to #2 ({})\n",
+                words::trigger(Trigger::Proactive)
+            )
         );
         let at_limit = AutoEvent::Switch {
             provider: cc(),
-            trigger: tagteam_core::autoswitch::Trigger::AtLimit,
+            trigger: Trigger::AtLimit,
             from: 1,
             to: 2,
             warnings: Vec::new(),
@@ -867,7 +984,10 @@ mod tests {
         };
         assert_eq!(
             lines_for(&[at_limit]),
-            "t+0  would switch to #2 (at the limit)\n"
+            format!(
+                "t+0  would switch to #2 ({})\n",
+                words::trigger(Trigger::AtLimit)
+            )
         );
     }
 
