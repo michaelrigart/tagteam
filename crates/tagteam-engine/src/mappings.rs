@@ -245,3 +245,34 @@ impl Engine {
         Ok(resolve_value(store.as_deref(), &*p, value)?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mapping_problem_describes_itself_as_its_sentence() {
+        for (problem, text) in [
+            (
+                MappingProblem::MissingDirectory,
+                "names a directory that does not exist here",
+            ),
+            (MappingProblem::NoAccount, "names no account here"),
+            (MappingProblem::Ambiguous, "names more than one account"),
+            (
+                MappingProblem::ApiKey,
+                "names an API-key account, which never starts a session",
+            ),
+            (
+                MappingProblem::Position,
+                "is a position, which a mapping never names",
+            ),
+            (
+                MappingProblem::Conflict,
+                "shares its directory with another entry that has a different value",
+            ),
+        ] {
+            assert_eq!(problem.describe(), text, "{}", problem.as_str());
+        }
+    }
+}

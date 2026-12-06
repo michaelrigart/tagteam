@@ -537,11 +537,13 @@ fn a_corrupt_file_gives_the_defaults_and_one_warning_naming_the_file() {
     let (settings, warnings) = Settings::load(&env, &ProviderId::new(PROVIDER));
     assert_eq!(settings, Settings::default());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(
-        warnings[0].contains(&path.display().to_string()),
-        "{warnings:?}"
+    assert_eq!(
+        warnings[0],
+        format!(
+            "{}: the settings file is not valid TOML; using the defaults",
+            path.display()
+        )
     );
-    assert!(warnings[0].contains("not valid TOML"), "{warnings:?}");
 }
 
 #[test]
@@ -2190,6 +2192,14 @@ fn a_settings_error_tells_the_user_what_to_do() {
         }
         .to_string(),
         "`autoswitch.threshold` must be a number from 50 to 99.9"
+    );
+    assert_eq!(
+        SettingsError::UnknownProvider {
+            id: "nope".into(),
+            known: vec!["claude-code".into(), "fake-agent".into()]
+        }
+        .to_string(),
+        "unknown provider \"nope\"; name one this build has, such as claude-code, fake-agent"
     );
 }
 

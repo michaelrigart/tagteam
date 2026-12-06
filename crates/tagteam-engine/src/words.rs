@@ -2675,4 +2675,9 @@ mod tests {
             Some("Select it, then press L to log in to Claude Code as a1@x.co.")
         );
     }
+
+    #[test]
+    fn an_empty_token_range_says_so() {
+        assert_eq!(NO_TOKEN_USAGE, "No token usage in this range.");
+    }
 }

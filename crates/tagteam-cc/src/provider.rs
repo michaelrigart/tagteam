@@ -1004,4 +1004,24 @@ mod tests {
             .unwrap();
         assert_eq!(Value::Object(obj), json!({"mcpOAuth": {"m": 1}}));
     }
+
+    #[test]
+    fn claude_code_says_its_after_switch_hints_and_its_supervisor_in_its_own_words() {
+        let words = ClaudeCode::new(
+            Arc::new(tagteam_provider::FakeKeychain::new()),
+            Platform::MacOs,
+        )
+        .words();
+        assert_eq!(words.after_switch_file, "Active on your next message.");
+        assert_eq!(
+            words.after_switch_keychain,
+            "Claude Code picks this up within about 30 s; restart it to apply now."
+        );
+        assert_eq!(
+            words.after_switch_managed_key,
+            "Restart Claude Code to apply."
+        );
+        assert_eq!(words.supervisor, Some("a Claude Code background daemon"));
+        assert_eq!(words.supervisor_stop, Some("claude daemon stop --any"));
+    }
 }

@@ -107,6 +107,14 @@ mod tests {
     }
 
     #[test]
+    fn a_leading_dash_alias_error_reads_as_its_sentence() {
+        assert_eq!(
+            AliasError::LeadingDash.to_string(),
+            "an alias cannot start with '-'"
+        );
+    }
+
+    #[test]
     fn account_refs_split_positions_from_text() {
         assert_eq!(parse_account_ref("3"), Some(AccountRefInput::Position(3)));
         assert_eq!(parse_account_ref("007"), Some(AccountRefInput::Position(7)));

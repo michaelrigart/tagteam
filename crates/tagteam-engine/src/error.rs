@@ -1515,6 +1515,44 @@ mod tests {
     }
 
     #[test]
+    fn the_account_and_vault_refusals_read_as_their_sentences() {
+        assert_eq!(
+            EngineError::NeedsRelogin {
+                position: 2,
+                label: "a@x.co".into(),
+                remedy: "run `tagteam login`".into(),
+            }
+            .to_string(),
+            "a@x.co (position 2) needs a new login: its stored refresh token can no longer be used; run `tagteam login`"
+        );
+        assert_eq!(
+            EngineError::RescuePending {
+                position: 3,
+                label: "b@x.co".into(),
+                detail: "the vault is read-only".into(),
+            }
+            .to_string(),
+            "b@x.co (position 3) has a refreshed token that is not in the vault yet: the vault is read-only; retry once the vault can be written"
+        );
+        assert_eq!(
+            EngineError::NoSuchDisplaced("d-1".into()).to_string(),
+            "no displaced credential matches \"d-1\"; `tagteam displaced` lists them"
+        );
+        assert_eq!(
+            EngineError::NoSuchAccount("ghost".into()).to_string(),
+            "no account matches \"ghost\""
+        );
+        assert_eq!(
+            EngineError::AccountBroken {
+                position: 4,
+                reason: "its credential is dead".into(),
+            }
+            .to_string(),
+            "position 4 cannot be exported: its credential is dead"
+        );
+    }
+
+    #[test]
     fn the_daemon_advice_runs_the_stop_command_with_the_profile_only_when_there_is_one() {
         let cc = tagteam_cc::ClaudeCode::new(
             std::sync::Arc::new(tagteam_provider::FakeKeychain::new()),
