@@ -14,7 +14,7 @@ and one line in xtask's teardown guard.
 
 **Tech stack:** Rust 1.100.1, cargo workspace (`crates/*`).
 
-**Status:** In progress
+**Status:** Implemented — #77
 
 **Spec:** `docs/superpowers/specs/2026-12-06-tagteam-test-audit-remainder-design.md` (signed at
 `80bcdf4382eab92965e9bcb6608365a972422771`). Every task's implementer reads the spec section

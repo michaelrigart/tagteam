@@ -1,6 +1,6 @@
 # tagteam — finishing the November 2026 test audit
 
-**Status:** In progress
+**Status:** In progress — #77 (increment A)
 **Sign-off:** Michaël Rigart, 2026-12-06: "looks good, I follow your recommendations"
 **Date:** 2026-12-06
 **Builds on:** [`2026-11-28-tagteam-test-audit-design.md`](2026-11-28-tagteam-test-audit-design.md)
