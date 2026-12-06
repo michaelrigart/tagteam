@@ -283,7 +283,7 @@ mod tests {
             e,
             SourceError {
                 kind: "no-such-account".into(),
-                message: "no account matches \"9\"".into(),
+                message: EngineError::NoSuchAccount("9".into()).to_string(),
             }
         );
         let e: SourceError = EngineError::InsideRunShell.into();

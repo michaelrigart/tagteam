@@ -2305,7 +2305,7 @@ mod tests {
             said(&state),
             (
                 ToastKind::Warn,
-                "2 accounts rate-limited · retry in 4m".to_owned()
+                format!("2 accounts {} · retry in 4m", words::RATE_LIMITED)
             )
         );
         assert!(state.checked.is_none(), "said once");
@@ -2326,7 +2326,7 @@ mod tests {
             said(&state),
             (
                 ToastKind::Warn,
-                "1 account rate-limited · retry in 4m".to_owned()
+                format!("1 account {} · retry in 4m", words::RATE_LIMITED)
             )
         );
 
@@ -2380,7 +2380,7 @@ mod tests {
             said(&state),
             (
                 ToastKind::Warn,
-                "1 account rate-limited · retry in 4m".to_owned()
+                format!("1 account {} · retry in 4m", words::RATE_LIMITED)
             )
         );
         let mut state = pressed(1, &|_| {});
@@ -2407,7 +2407,10 @@ mod tests {
         read_back(&mut state, 1, |_| {});
         assert_eq!(
             said(&state),
-            (ToastKind::Warn, "1 account rate-limited".to_owned())
+            (
+                ToastKind::Warn,
+                format!("1 account {}", words::RATE_LIMITED)
+            )
         );
 
         // Already current: at once, with the soonest next poll of the accounts shown.
@@ -2425,7 +2428,10 @@ mod tests {
             said(&state),
             (
                 ToastKind::Info,
-                "already current · next update in 1m".to_owned()
+                format!(
+                    "already current · {}",
+                    words::next_update(NOW_S + 60, NOW_S)
+                )
             )
         );
         let mut state = pressed(2, &|_| {});
