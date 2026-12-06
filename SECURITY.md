@@ -141,14 +141,14 @@ and 14).
   tagteam's direct dependencies). The advisories it ignores, each with its reason, are recorded
   in `deny.toml`.
 
-Anyone who can read your user account's files, or unlock your login Keychain, can read your
-stored credentials, as they can read Claude Code's own. So can any process running as your user,
-through `/usr/bin/security`: tagteam creates its Keychain items with it, and by default macOS
-lets the program that created an item read it without a prompt while the login Keychain is
-unlocked. That includes a sandboxed command, unless its sandbox keeps it from running
-`/usr/bin/security` or from reaching the Keychain. Claude Code's own items, a session profile's
-`Claude Code-credentials-<hash>` included, are exposed the same way. tagteam defends against none
-of this.
+Anyone, or any process, that can read your user account's files, or unlock your login Keychain,
+can read your stored credentials, as they can read Claude Code's own. So can any process running
+as your user, through `/usr/bin/security`: tagteam creates its Keychain items with it, and by
+default macOS lets the program that created an item read it without a prompt while the login
+Keychain is unlocked. That includes a sandboxed command, unless its sandbox keeps it from
+running `/usr/bin/security` or from reaching the Keychain. Claude Code's own items, a session
+profile's `Claude Code-credentials-<hash>` included, are exposed the same way. tagteam defends
+against none of this.
 
 ## Out of scope
 
