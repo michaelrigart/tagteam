@@ -41,6 +41,10 @@ pub const LOCKED: &str = "the login keychain is locked (common over SSH); run `s
 /// listens on, so a request fails at once as `PreSend` and no test reaches the network.
 pub const OFFLINE_API_BASE: &str = "http://127.0.0.1:9";
 
+/// The `refreshTokenExpiresAt` of every fixture login: 2100-01-01T00:00:00Z. These tests run
+/// against the real clock, so a nearer date would one day fall inside doctor's expiry notice.
+pub const LOGIN_EXPIRES_AT: i64 = 4_102_444_800_000;
+
 /// Now, in epoch seconds.
 pub fn now_epoch_s() -> i64 {
     SystemTime::now()
@@ -110,7 +114,7 @@ pub fn login_with_token(env: &Env, kc: &dyn Keychain, email: &str, org: &str, at
         replace_top_level(&doc, "oauthAccount", &acct).unwrap(),
     )
     .unwrap();
-    let cred = json!({"claudeAiOauth": {"accessToken": at, "refreshToken": rt, "refreshTokenExpiresAt": 1_797_000_000_000i64}});
+    let cred = json!({"claudeAiOauth": {"accessToken": at, "refreshToken": rt, "refreshTokenExpiresAt": LOGIN_EXPIRES_AT}});
     kc.upsert(
         &keychain_service(env, ItemKind::OAuth),
         &keychain_account(env),
@@ -729,7 +733,7 @@ if [ "$mode" = login ]; then
       "$email" "$org" "$email" "$org" > "$config"
   fi
   if [ "$write" = both ] || [ "$write" = credential ]; then
-    cred=$(printf '{"claudeAiOauth":{"accessToken":"at-login","refreshToken":"%s","refreshTokenExpiresAt":1797000000000,"scopes":["user:inference","user:profile"]}}' "$rt")
+    cred=$(printf '{"claudeAiOauth":{"accessToken":"at-login","refreshToken":"%s","refreshTokenExpiresAt":@LOGIN_EXPIRES_AT@,"scopes":["user:inference","user:profile"]}}' "$rt")
     if [ "$TAGTEAM_TEST_PLATFORM" = linux ]; then
       (umask 077 && printf '%s' "$cred" > "$home/.credentials.json")
     else
@@ -822,7 +826,9 @@ pub fn fake_claude(root: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     install_script(
         &bin.join("claude"),
-        &FAKE_CLAUDE.replace("@LOGIN_URL@", FAKE_LOGIN_URL),
+        &FAKE_CLAUDE
+            .replace("@LOGIN_URL@", FAKE_LOGIN_URL)
+            .replace("@LOGIN_EXPIRES_AT@", &LOGIN_EXPIRES_AT.to_string()),
     );
     bin
 }

@@ -441,7 +441,7 @@ fn login_as(root: &Path, email: &str, rt: &str, at: &str) {
     )
     .unwrap();
     let credential = json!({"claudeAiOauth": {"accessToken": at, "refreshToken": rt,
-                            "refreshTokenExpiresAt": 1_797_000_000_000i64}});
+                            "refreshTokenExpiresAt": common::LOGIN_EXPIRES_AT}});
     FileKeychain::new(root.join("keychain"))
         .upsert(
             &keychain_service(&env, ItemKind::OAuth),
