@@ -15,7 +15,7 @@ outside the owner. Production code changes only in visibility (§6.3).
 
 **Tech stack:** Rust 1.100.1, cargo workspace (`crates/*`).
 
-**Status:** In progress
+**Status:** Implemented — #78
 
 **Spec:** `docs/superpowers/specs/2026-12-06-tagteam-test-audit-remainder-design.md` (signed at
 `80bcdf4382eab92965e9bcb6608365a972422771`), §6, and decisions 4, 5 and 6. Increment A's plan is
