@@ -105,10 +105,11 @@ mkdir -p ~/.zfunc
 tagteam completions zsh >| ~/.zfunc/_tagteam
 ```
 
-Then add this line to `~/.zshenv`, creating the file if there is none. zsh reads that file
-before anything that runs `compinit`, such as `~/.zshrc` or a framework like Oh My Zsh, so it
-does not matter what those do or in which order. The line adds the directory only if `fpath`
-lacks it, because a shell started from another one can inherit `fpath` (Homebrew's
+Then add this line to `~/.zshenv`, creating the file if there is none; if you set `ZDOTDIR`,
+add it to `$ZDOTDIR/.zshenv` too, which zsh reads in its place once `ZDOTDIR` is set. zsh reads
+that file before anything that runs `compinit`, such as `~/.zshrc` or a framework like Oh My
+Zsh, so the directory is on `fpath` whichever of them runs it. The line adds the directory only
+if `fpath` lacks it, because a shell started from another one can inherit `fpath` (Homebrew's
 `brew shellenv` exports it):
 
 ```sh
