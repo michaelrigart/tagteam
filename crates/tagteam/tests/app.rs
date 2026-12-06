@@ -218,7 +218,7 @@ fn a_row(position: u32, active: bool) -> Value {
            "organizationName": null, "organizationUuid": "", "isOrganization": false, "active": active,
            "usageStatus": "unavailable", "usage": null, "lastGoodUsage": null, "lastGoodFetchedAt": null,
            "lastGoodAgeSeconds": null, "usageError": "no-data", "usageRetryAt": null,
-           "loginExpiresAt": 1_797_000_000_000i64})
+           "loginExpiresAt": common::LOGIN_EXPIRES_AT})
 }
 
 /// The API key `add-token sk-ant-api03-key` stores second (its default email names that
