@@ -19,7 +19,9 @@ outside the owner. Production code changes only in visibility (§6.3).
 
 **Spec:** `docs/superpowers/specs/2026-12-06-tagteam-test-audit-remainder-design.md` (signed at
 `80bcdf4382eab92965e9bcb6608365a972422771`), §6, and decisions 4, 5 and 6. Increment A's plan is
-`2026-12-06-tagteam-test-audit-remainder.md`; this branch is stacked on A's.
+`2026-12-06-tagteam-test-audit-remainder.md`. Increment A merged as #77 (`e9226814`, a merge commit
+over this branch's base) before execution began, so this branch is rebased onto `main` and its pull
+request targets `main`; this is the spec's last increment.
 
 ## The inventory and the check
 
@@ -67,7 +69,7 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
    phrases three files share, gets a test module of its own (rows 54, `E5`).
 6. **Fragments.** A fragment is a fixed run of the rendered sentence (a constant counts as fixed). Where
    another production sentence writes the same run, its owner files join the row's (25h, 41, 42, 54,
-   67, 76, 95, `L5`, `S1`), and a hit that pins that other sentence at one level is listed as a
+   67, 76, 95, `L5`), and a hit that pins that other sentence at one level is listed as a
    collision, with that sentence's owner, not as a pin. Row 27a (`updated N ago`) and the projection words `at the limit` and `no projection` have no
    fixed run that does not also match unrelated test code: they have no check row, and their pins are
    converted all the same, and Task 4's done condition adds a regular-expression search for row 27a
@@ -120,7 +122,7 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
   task is mid-edit: wait a minute and retry, never touch that file.
 - **Toolchain for every cargo call:** `export PATH=$HOME/.rustup/toolchains/1.100.1-aarch64-apple-darwin/bin:$PATH; unset RUSTUP_TOOLCHAIN`.
 - **Implementers run the suites for what they changed and the linters, never the full suite:**
-  `cargo fmt --all --check` and `cargo clippy -p <crate> --all-targets --locked -- -D warnings` (for
+  `rustfmt --edition 2024 --check <your files>` and `cargo clippy -p <crate> --all-targets --locked -- -D warnings` (for
   `tagteam`, add `--features tagteam/test-support`). Tests that need a pty or a socket fail in the
   sandbox with "Operation not permitted": rerun those unsandboxed.
 - **Each task reports:** per file, the sites rewritten and what each now asserts (one line each);
@@ -200,7 +202,8 @@ The other owners already pin their sentences (the review re-checked each row).
   [67], `auto_tick.rs` [53], `run_plan.rs` [54], `doctor.rs`, `session.rs`, `purge.rs` [`E3`, `E5`];
   and the shorter pins no fragment matches: `bootstrap.rs:496` (63), `run_plan.rs:669, 806` (`E5`),
   `doctor.rs:1615`, `session.rs:455`, `switch.rs:1707` (`delete the lock`, `E3`/`E4`)
-- `crates/tagteam-daemon/src/`: `auto.rs` [47, 52], `provider_job.rs` and `daemon.rs` [48]
+- `crates/tagteam-daemon/src/`: `auto.rs` [47, 52], `provider_job.rs` and `daemon.rs` [48];
+  `protocol.rs:2139` (`S2`: a fetch-error code a wire test passes through) is an input and stays
 
 **Interfaces:** may make an existing item `pub(crate)` or `pub` (report it).
 
@@ -231,7 +234,7 @@ The other owners already pin their sentences (the review re-checked each row).
 **Depends on:** Task 1.
 
 **Files:** `crates/tagteam-tui/src/`: `autoline.rs` [1-5, 7, 8, 10, `S1`], `daemon/mod.rs` [1], `chrome.rs`
-[10, 76, `S1`, `S2`], `screens/history/list.rs` [3, 10-14], `screens/history.rs` [9a], `actions.rs` [27b, 62, 76],
+[10, 76, `S1`, `S2`], `screens/history/list.rs` [3, 10-14, `S1`], `screens/history.rs` [9a], `actions.rs` [27b, 62, 76],
 `runtime.rs` [76], `source.rs` [`E1`]; `actions.rs`'s rate-limit toasts [`S2`] build the label from
 `words::RATE_LIMITED`; `crates/tagteam-tui/tests/source.rs` [`E1`].
 
@@ -263,7 +266,7 @@ ago`; no check row): `accounts.rs` around today's lines 647, 1178-1213, 1421, 14
 1801-1806, 3684; the status labels (`S1`-`S3`, 27d); and `accounts.rs:4183` (`press L to log in to`,
 a shorter pin of row 16).
 
-**Interfaces:** may make an existing card function `pub(crate)` (report it).
+**Interfaces:** none.
 
 - [ ] **Step 1:** Rewrite each site to the rule. A card row builds its words with the functions the
   card calls (`words::problem_sentence`, `words::remedy`, `words::updated`, `words::login_valid`,
@@ -286,11 +289,13 @@ a shorter pin of row 16).
 
 **Files:** `crates/tagteam-tui/src/screens/tokens/table.rs` [28-33].
 
-- [ ] **Step 1:** Rewrite each site to the rule. The notes block builds each line with
-  `words::token_footnotes`, `words::skipped_transcript_lines`, `words::unreadable_transcripts` and
-  `words::NO_TOKEN_USAGE` from the same report, and keeps the TUI's mark, indent and order literal. A
-  footnote the TUI wraps across rows is built with the screen's own wrapping function if one is
-  reachable; otherwise the wrapped literal stays (decision 5).
+- [ ] **Step 1:** Rewrite each site to the rule. The notes block builds only the words, with
+  `words::token_footnotes(&report, "≥", true)` (mark and flag literal), `words::skipped_transcript_lines`,
+  `words::unreadable_transcripts` and `words::NO_TOKEN_USAGE` from the report the test builds, and
+  keeps the TUI's mark, indent and order literal. A footnote the TUI wraps across rows is never
+  wrapped with `view::wrap` or any screen code: either its wrapped rows stay literal (decision 5), or
+  the test asserts that the rows, joined back, equal the built sentence, and keeps the break positions
+  or row widths literal.
 - [ ] **Step 2:** Run the check; no hit remains in this file except reported sites.
 - [ ] **Step 3:** `cargo test -p tagteam-tui --locked --lib screens::tokens`; clippy for the crate.
 - [ ] **Commit:** `Build the Tokens screen's notes from the engine's words`
@@ -382,25 +387,23 @@ account`, a shorter pin of `E5`: `MappingProblem::NoAccount.describe()`).
    4918 passed of 4918, 6 ignored, 144 targets; after: the same targets, plus the tests Task 1 adds.
    `cargo fmt --all --check` and the three clippy runs of `CONTRIBUTING.md`. A red run is fixed before the
    final review.
-3. Size: `change-facts origin/test/audit-remainder...test/audit-wording-pins`, and the production lines
+3. Size: `change-facts origin/main...test/audit-wording-pins`, and the production lines
    (ruling 8) against the estimate of about 30 (decision 6 above 45).
 4. A decision of the spec's list met during the run (4, 5, 6) is recorded as the spec says; one that
    changes what gets built goes into the spec's `## Decisions made without you` and to a `spec`
    checkpoint review before code is built on it.
-5. The final `sp-architect` whole-branch review against `origin/test/audit-remainder`, and its fix wave.
-6. The pre-merge dispatch, `xreview -C <checkout> dispatch --checkpoint pre-merge --diff origin/test/audit-remainder...test/audit-wording-pins <absolute body file>`,
+5. The final `sp-architect` whole-branch review against `origin/main` (rebased onto its latest tip
+   first if it moved), and its fix wave.
+6. The pre-merge dispatch, `xreview -C <checkout> dispatch --checkpoint pre-merge --diff origin/main...test/audit-wording-pins <absolute body file>`,
    then `collect` in its own call. On exit 7 (out of usage), the `[no Codex review]` route:
-   `merge-state` with the stand-in review and `--hold "until #77 merges and this PR has a fresh review against the default branch"`,
-   the branch published, `gh pr create --draft --assignee @me --head test/audit-wording-pins --base test/audit-remainder --title "[no Codex review] …" --body-file …`.
+   `merge-state` with the stand-in review, the branch published,
+   `gh pr create --draft --assignee @me --head test/audit-wording-pins --base main --title "[no Codex review] …" --body-file …`.
 7. After the pull request opens: a Status-only commit setting this plan's Status to `Implemented — #<PR>`
-   (the spec stays `In progress` until the last increment's final commit sets it, with both pull
-   requests), a whole-range re-review, the branch published again, `merge-state` again.
+   and the spec's to `Implemented — #77 (increment A), #<PR> (increment B)`, a whole-range re-review,
+   the branch published again, `merge-state` again.
 8. CI polled on a background timer for at most an hour; a failure is fixed with a fresh review, unless it
    fails the same way on `origin/main` at the same time (decision 8).
-9. #77's state polled on a background timer for at most 24 hours; once it reads `merged`: rebase onto
-   `main`, a fresh full-range pre-merge round against `origin/main...test/audit-wording-pins`, then the
-   retarget to `main` and `merge-state` again.
-10. Decision 7: the pre-merge review retried first after 2026-12-10 13:07 (one background timer until
+9. Decision 7: the pre-merge review retried first after 2026-12-10 13:07 (one background timer until
     then), then hourly for at most 24 hours; on an approval of the head, the title marker comes off and
     `merge-state` runs again.
 
@@ -665,9 +668,9 @@ def item_end(lines, j):
                     continue
                 i += 1
                 continue
-            if c in "([":
+            if c in "([" or (c == "<" and not opened):
                 paren += 1
-            elif c in ")]":
+            elif c in ")]" or (c == ">" and not opened and s[i - 1 : i] not in ("-", "=")):
                 paren -= 1
             elif c == "{":
                 depth += 1
