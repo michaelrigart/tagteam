@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tagteam_core::ProviderId;
+use tagteam_core::{ProviderId, str_enum};
 use tagteam_engine::settings::NotifyEvent;
 
 use crate::events::{Backoff, Mode, WaitingFor};
@@ -63,34 +63,13 @@ pub struct ProviderStatus {
     pub last_switch: Option<LastSwitch>,
 }
 
-/// What a provider job's last run came to (D5.4 `lastOutcome.kind`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutcomeKind {
-    Switch,
-    NoSwitch,
-    Collect,
-    Error,
-}
-
-impl OutcomeKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            OutcomeKind::Switch => "switch",
-            OutcomeKind::NoSwitch => "no-switch",
-            OutcomeKind::Collect => "collect",
-            OutcomeKind::Error => "error",
-        }
-    }
-
-    pub const ALL: [Self; 4] = [
-        OutcomeKind::Switch,
-        OutcomeKind::NoSwitch,
-        OutcomeKind::Collect,
-        OutcomeKind::Error,
-    ];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s)
+str_enum! {
+    /// What a provider job's last run came to (D5.4 `lastOutcome.kind`).
+    pub enum OutcomeKind {
+        Switch => "switch",
+        NoSwitch => "no-switch",
+        Collect => "collect",
+        Error => "error",
     }
 }
 
@@ -234,33 +213,6 @@ mod tests {
             next_run_at: Some(at + 2),
             last_error: None,
         }
-    }
-
-    #[test]
-    fn every_outcome_kind_parses_from_its_own_spelling() {
-        for kind in OutcomeKind::ALL {
-            assert_eq!(OutcomeKind::parse(kind.as_str()), Some(kind));
-        }
-        assert_eq!(OutcomeKind::parse("No-Switch"), None, "case-sensitive");
-        assert_eq!(OutcomeKind::parse("noswitch"), None);
-    }
-
-    #[test]
-    fn every_outcome_kind_is_listed_in_all() {
-        fn listed(v: OutcomeKind) {
-            match v {
-                OutcomeKind::Switch
-                | OutcomeKind::NoSwitch
-                | OutcomeKind::Collect
-                | OutcomeKind::Error => {
-                    assert!(OutcomeKind::ALL.contains(&v), "{v:?} is missing from ALL")
-                }
-            }
-        }
-        listed(OutcomeKind::Switch);
-        listed(OutcomeKind::NoSwitch);
-        listed(OutcomeKind::Collect);
-        listed(OutcomeKind::Error);
     }
 
     #[test]

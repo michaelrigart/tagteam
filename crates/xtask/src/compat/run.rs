@@ -789,7 +789,7 @@ fn teardown(ctx: &mut Ctx, keep: bool, report: &mut Report) -> Result<(), Harnes
     report
         .setup
         .push(note("the lineage at the end", lineage.clone()));
-    if !added.success() || lineage["live"] != lineage["vault"] {
+    if !added.success() || lineage["live"].is_null() || lineage["live"] != lineage["vault"] {
         return Err(harness(format!(
             "the vault does not hold the default home's generation ({}); nothing was deleted, and {} is kept",
             added.summary(),
@@ -977,6 +977,33 @@ mod tests {
         let steps = report.teardown.unwrap();
         assert!(steps.contains(&TAKEN_INTO_VAULT), "{steps:?}");
         assert_eq!(steps.last(), Some(&TEARDOWN_LAST));
+        fs::remove_dir_all(&ctx.layout.scratch).unwrap();
+        fs::remove_dir_all(&ctx.layout.state).unwrap();
+
+        // Both wiped: no generation is known on either side, and `null == null` is no proof.
+        let mut ctx = fixture("rt-live", "rt-vault");
+        let wiped = json!({"claudeAiOauth": {"expiresAt": 1}}).to_string();
+        let credentials = ctx.paths(&ctx.live()).credentials_file;
+        let vault_entry = ctx
+            .layout
+            .data_dir()
+            .join("vault")
+            .join(format!("{ID}.json"));
+        fs::write(&credentials, &wiped).unwrap();
+        fs::write(&vault_entry, &wiped).unwrap();
+        let mut report = Report::default();
+        let refused = teardown(&mut ctx, true, &mut report).unwrap_err().0;
+        assert!(
+            refused.contains("the vault does not hold the default home's generation"),
+            "{refused}"
+        );
+        assert!(ctx.layout.scratch.is_dir());
+        assert_eq!(fs::read_to_string(&credentials).unwrap(), wiped);
+        assert_eq!(fs::read_to_string(&vault_entry).unwrap(), wiped);
+        assert!(
+            !report.teardown.unwrap().contains(&TAKEN_INTO_VAULT),
+            "it stops before {TAKEN_INTO_VAULT:?}"
+        );
         fs::remove_dir_all(&ctx.layout.scratch).unwrap();
         fs::remove_dir_all(&ctx.layout.state).unwrap();
     }

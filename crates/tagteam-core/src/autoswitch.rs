@@ -16,43 +16,18 @@ crate::str_enum! {
     }
 }
 
-/// Why an automatic switch moves (§11.2 step 5), spelled as `events.trigger` and the `switch`
-/// event spell it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-    Proactive,
-    AtLimit,
-    Failover,
-    ConsumeFirst,
+crate::str_enum! {
+    /// Why an automatic switch moves (§11.2 step 5), spelled as `events.trigger` and the `switch`
+    /// event spell it.
+    pub enum Trigger {
+        Proactive => "proactive",
+        AtLimit => "at-limit",
+        Failover => "failover",
+        ConsumeFirst => "consume-first",
+    }
 }
 
 impl Trigger {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Trigger::Proactive => "proactive",
-            Trigger::AtLimit => "at-limit",
-            Trigger::Failover => "failover",
-            Trigger::ConsumeFirst => "consume-first",
-        }
-    }
-
-    pub const ALL: [Self; 4] = [
-        Trigger::Proactive,
-        Trigger::AtLimit,
-        Trigger::Failover,
-        Trigger::ConsumeFirst,
-    ];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "proactive" => Some(Trigger::Proactive),
-            "at-limit" => Some(Trigger::AtLimit),
-            "failover" => Some(Trigger::Failover),
-            "consume-first" => Some(Trigger::ConsumeFirst),
-            _ => None,
-        }
-    }
-
     /// `at-limit` and `failover` must move: they bypass the cooldown and every anti-flap gate
     /// (§11.2 steps 6 and 8).
     fn must_move(self) -> bool {
@@ -150,77 +125,32 @@ pub enum Outcome {
     Blocked,
 }
 
-/// Every `no-switch` reason (§11.4), kebab-case via `as_str`. `decide` returns the first
-/// group; the engine reports the second (§11.1, §11.2 steps 2, 11, 12).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoSwitchReason {
-    UnmanagedActiveAccount,
-    NoActiveAccount,
-    ActiveApiKey,
-    BelowThreshold,
-    ActiveUsageUnknown,
-    Cooldown,
-    NoCandidates,
-    NoComparison,
-    ResetUnknown,
-    AlreadyConsumingSoonest,
-    NoQualifyingCandidate,
-    StaleUsage,
-    AllExhausted,
-    // engine-reported
-    EngineRunning,
-    InterruptedSwitch,
-    LiveChanged,
-    NoViableTarget,
+crate::str_enum! {
+    /// Every `no-switch` reason (§11.4), kebab-case via `as_str`. `decide` returns the first
+    /// group; the engine reports the second (§11.1, §11.2 steps 2, 11, 12).
+    pub enum NoSwitchReason {
+        UnmanagedActiveAccount => "unmanaged-active-account",
+        NoActiveAccount => "no-active-account",
+        ActiveApiKey => "active-api-key",
+        BelowThreshold => "below-threshold",
+        ActiveUsageUnknown => "active-usage-unknown",
+        Cooldown => "cooldown",
+        NoCandidates => "no-candidates",
+        NoComparison => "no-comparison",
+        ResetUnknown => "reset-unknown",
+        AlreadyConsumingSoonest => "already-consuming-soonest",
+        NoQualifyingCandidate => "no-qualifying-candidate",
+        StaleUsage => "stale-usage",
+        AllExhausted => "all-exhausted",
+        // engine-reported
+        EngineRunning => "engine-running",
+        InterruptedSwitch => "interrupted-switch",
+        LiveChanged => "live-changed",
+        NoViableTarget => "no-viable-target",
+    }
 }
 
 impl NoSwitchReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            NoSwitchReason::UnmanagedActiveAccount => "unmanaged-active-account",
-            NoSwitchReason::NoActiveAccount => "no-active-account",
-            NoSwitchReason::ActiveApiKey => "active-api-key",
-            NoSwitchReason::BelowThreshold => "below-threshold",
-            NoSwitchReason::ActiveUsageUnknown => "active-usage-unknown",
-            NoSwitchReason::Cooldown => "cooldown",
-            NoSwitchReason::NoCandidates => "no-candidates",
-            NoSwitchReason::NoComparison => "no-comparison",
-            NoSwitchReason::ResetUnknown => "reset-unknown",
-            NoSwitchReason::AlreadyConsumingSoonest => "already-consuming-soonest",
-            NoSwitchReason::NoQualifyingCandidate => "no-qualifying-candidate",
-            NoSwitchReason::StaleUsage => "stale-usage",
-            NoSwitchReason::AllExhausted => "all-exhausted",
-            NoSwitchReason::EngineRunning => "engine-running",
-            NoSwitchReason::InterruptedSwitch => "interrupted-switch",
-            NoSwitchReason::LiveChanged => "live-changed",
-            NoSwitchReason::NoViableTarget => "no-viable-target",
-        }
-    }
-
-    pub const ALL: [Self; 17] = [
-        NoSwitchReason::UnmanagedActiveAccount,
-        NoSwitchReason::NoActiveAccount,
-        NoSwitchReason::ActiveApiKey,
-        NoSwitchReason::BelowThreshold,
-        NoSwitchReason::ActiveUsageUnknown,
-        NoSwitchReason::Cooldown,
-        NoSwitchReason::NoCandidates,
-        NoSwitchReason::NoComparison,
-        NoSwitchReason::ResetUnknown,
-        NoSwitchReason::AlreadyConsumingSoonest,
-        NoSwitchReason::NoQualifyingCandidate,
-        NoSwitchReason::StaleUsage,
-        NoSwitchReason::AllExhausted,
-        NoSwitchReason::EngineRunning,
-        NoSwitchReason::InterruptedSwitch,
-        NoSwitchReason::LiveChanged,
-        NoSwitchReason::NoViableTarget,
-    ];
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s)
-    }
-
     /// §11.2 and §11.4: what each reason does to `--once`'s exit code, the engine-reported
     /// reasons included. A healthy account below the threshold is never BLOCKED (Appendix B #26).
     pub fn outcome(self) -> Outcome {
@@ -1215,88 +1145,6 @@ mod tests {
     }
 
     #[test]
-    fn every_no_switch_reason_parses_from_its_own_spelling() {
-        for reason in NoSwitchReason::ALL {
-            assert_eq!(NoSwitchReason::parse(reason.as_str()), Some(reason));
-        }
-        assert_eq!(NoSwitchReason::parse("Cooldown"), None, "case-sensitive");
-        assert_eq!(NoSwitchReason::parse("paused"), None);
-        assert_eq!(NoSwitchReason::parse(""), None);
-    }
-
-    #[test]
-    fn every_trigger_parses_from_its_own_spelling() {
-        for trigger in Trigger::ALL {
-            assert_eq!(Trigger::parse(trigger.as_str()), Some(trigger));
-        }
-    }
-
-    #[test]
-    fn every_no_switch_reason_is_listed_in_all() {
-        fn listed(v: NoSwitchReason) {
-            match v {
-                NoSwitchReason::UnmanagedActiveAccount
-                | NoSwitchReason::NoActiveAccount
-                | NoSwitchReason::ActiveApiKey
-                | NoSwitchReason::BelowThreshold
-                | NoSwitchReason::ActiveUsageUnknown
-                | NoSwitchReason::Cooldown
-                | NoSwitchReason::NoCandidates
-                | NoSwitchReason::NoComparison
-                | NoSwitchReason::ResetUnknown
-                | NoSwitchReason::AlreadyConsumingSoonest
-                | NoSwitchReason::NoQualifyingCandidate
-                | NoSwitchReason::StaleUsage
-                | NoSwitchReason::AllExhausted
-                | NoSwitchReason::EngineRunning
-                | NoSwitchReason::InterruptedSwitch
-                | NoSwitchReason::LiveChanged
-                | NoSwitchReason::NoViableTarget => {
-                    assert!(
-                        NoSwitchReason::ALL.contains(&v),
-                        "{v:?} is missing from ALL"
-                    )
-                }
-            }
-        }
-        listed(NoSwitchReason::UnmanagedActiveAccount);
-        listed(NoSwitchReason::NoActiveAccount);
-        listed(NoSwitchReason::ActiveApiKey);
-        listed(NoSwitchReason::BelowThreshold);
-        listed(NoSwitchReason::ActiveUsageUnknown);
-        listed(NoSwitchReason::Cooldown);
-        listed(NoSwitchReason::NoCandidates);
-        listed(NoSwitchReason::NoComparison);
-        listed(NoSwitchReason::ResetUnknown);
-        listed(NoSwitchReason::AlreadyConsumingSoonest);
-        listed(NoSwitchReason::NoQualifyingCandidate);
-        listed(NoSwitchReason::StaleUsage);
-        listed(NoSwitchReason::AllExhausted);
-        listed(NoSwitchReason::EngineRunning);
-        listed(NoSwitchReason::InterruptedSwitch);
-        listed(NoSwitchReason::LiveChanged);
-        listed(NoSwitchReason::NoViableTarget);
-    }
-
-    #[test]
-    fn every_trigger_is_listed_in_all() {
-        fn listed(v: Trigger) {
-            match v {
-                Trigger::Proactive
-                | Trigger::AtLimit
-                | Trigger::Failover
-                | Trigger::ConsumeFirst => {
-                    assert!(Trigger::ALL.contains(&v), "{v:?} is missing from ALL")
-                }
-            }
-        }
-        listed(Trigger::Proactive);
-        listed(Trigger::AtLimit);
-        listed(Trigger::Failover);
-        listed(Trigger::ConsumeFirst);
-    }
-
-    #[test]
     fn only_the_reasons_that_cannot_move_are_blocked() {
         for r in [
             NoCandidates,
@@ -1350,24 +1198,6 @@ mod tests {
             (BelowThreshold, Outcome::NoAction, ""),
             "a healthy account is left alone, as best leaves it"
         );
-    }
-
-    #[test]
-    fn below_the_threshold_means_usage_strictly_under_it() {
-        assert!(below_threshold(10.5, 90.0));
-        assert!(
-            !below_threshold(10.0, 90.0),
-            "90% is at the threshold, not below it"
-        );
-        assert!(!below_threshold(4.0, 90.0));
-        assert!(below_threshold(0.2, 99.9));
-    }
-
-    #[test]
-    fn at_the_limit_is_headroom_zero_or_less() {
-        assert!(at_limit(0.0));
-        assert!(at_limit(-4.0));
-        assert!(!at_limit(0.01));
     }
 
     #[test]
@@ -1746,6 +1576,31 @@ mod tests {
             (ResetUnknown, Outcome::NoAction, ""),
             "the active account's own reset is unknown"
         );
+        let d = run_cf(vec![reset(at(1, 40.0), "7d", None), at(2, 10.0)]);
+        assert!(
+            matches!(
+                d.decision,
+                Decision::NoSwitch {
+                    reason: ResetUnknown,
+                    outcome: Outcome::NoAction,
+                    ..
+                }
+            ),
+            "a candidate with a known reset does not beat an active account with none: {d:?}"
+        );
+        let sooner = reset(at(2, 95.0), "7d", Some(NOW + 3_600));
+        let d = run_cf(vec![at(1, 40.0), sooner]);
+        assert!(
+            matches!(
+                d.decision,
+                Decision::NoSwitch {
+                    reason: AlreadyConsumingSoonest,
+                    ..
+                }
+            ),
+            "a healthy active account is not above the threshold, so a candidate above it that \
+             resets sooner is not a landing: {d:?}"
+        );
     }
 
     #[test]
@@ -2007,45 +1862,6 @@ mod tests {
         }
     }
 
-    fn rated(a: &AccountSnapshot) -> Rated<'_> {
-        Rated::of(a, &cfg(), NOW)
-    }
-
-    #[test]
-    fn a_landing_is_below_the_threshold_unless_every_account_is_above_it() {
-        assert!(landing_ok(11.0, 90.0, false));
-        assert!(!landing_ok(10.0, 90.0, false));
-        assert!(landing_ok(10.0, 90.0, true));
-        assert!(landing_ok(1.0, 90.0, true));
-    }
-
-    #[test]
-    fn hysteresis_is_the_candidate_minus_the_active_account_at_least_the_setting() {
-        assert!(beats_by_hysteresis(15.0, 5.0, 10.0));
-        assert!(!beats_by_hysteresis(14.9, 5.0, 10.0));
-        assert!(
-            beats_by_hysteresis(5.0, 5.0, 0.0),
-            "a zero hysteresis lets a tie through"
-        );
-    }
-
-    #[test]
-    fn every_account_above_counts_the_active_account_and_every_known_candidate() {
-        let (a, b, low, u) = (at(2, 92.0), at(3, 100.0), at(4, 80.0), unknown(5));
-        assert!(every_account_above(
-            Some(5.0),
-            &[rated(&a), rated(&b), rated(&u)],
-            90.0
-        ));
-        assert!(!every_account_above(
-            Some(5.0),
-            &[rated(&a), rated(&low)],
-            90.0
-        ));
-        assert!(!every_account_above(Some(20.0), &[rated(&a)], 90.0));
-        assert!(!every_account_above(None, &[rated(&a)], 90.0));
-    }
-
     #[test]
     fn the_recovery_axis_is_useful_when_both_are_spent_or_either_recovers_within_4_h() {
         let far = Some(NOW + 86_400);
@@ -2079,39 +1895,6 @@ mod tests {
     }
 
     #[test]
-    fn the_recovery_axis_needs_a_recovery_300_s_sooner_and_unknown_sorts_last() {
-        assert!(recovers_sooner(Some(NOW + 100), Some(NOW + 400)));
-        assert!(!recovers_sooner(Some(NOW + 101), Some(NOW + 400)));
-        assert!(recovers_sooner(Some(NOW + 100), None));
-        assert!(!recovers_sooner(None, Some(NOW + 400)));
-        assert!(!recovers_sooner(None, None));
-    }
-
-    #[test]
-    fn the_headroom_axis_needs_twice_the_active_headroom_and_dominance_three_more() {
-        assert!(doubles_headroom(8.0, 4.0));
-        assert!(!doubles_headroom(7.9, 4.0));
-        assert!(dominates(11.1, 4.0));
-        assert!(!dominates(11.0, 4.0), "more than 2 × 4 + 3");
-    }
-
-    #[test]
-    fn consume_first_needs_a_strictly_sooner_known_long_reset() {
-        assert!(resets_sooner(Some(NOW + 10), Some(NOW + 11)));
-        assert!(!resets_sooner(Some(NOW + 11), Some(NOW + 11)));
-        assert!(!resets_sooner(None, Some(NOW + 11)));
-        assert!(!resets_sooner(Some(NOW + 10), None));
-    }
-
-    #[test]
-    fn a_rechecked_reading_is_fresh_for_180_s() {
-        assert!(fresh_after_recheck(Some(NOW - 180), NOW));
-        assert!(!fresh_after_recheck(Some(NOW - 181), NOW));
-        assert!(fresh_after_recheck(Some(NOW + 30), NOW));
-        assert!(!fresh_after_recheck(None, NOW));
-    }
-
-    #[test]
     fn best_skips_unknown_exhausted_and_short_of_hysteresis_candidates() {
         let s = snap(
             1,
@@ -2140,6 +1923,28 @@ mod tests {
             switched(&run(&s, &AutoState::default(), &none)),
             (Trigger::Proactive, vec![3])
         );
+        let s = snap(1, vec![at(1, 96.0), at(2, 90.0), at(3, 89.0)]);
+        assert_eq!(
+            switched(&run(&s, &AutoState::default(), &none)),
+            (Trigger::Proactive, vec![3]),
+            "a candidate exactly at the threshold is not a landing"
+        );
+        let fractional = AutoConfig {
+            threshold: 99.9,
+            ..cfg()
+        };
+        let s = snap(1, vec![at(1, 99.8), at(2, 10.0)]);
+        let d = run(&s, &AutoState::default(), &fractional);
+        assert!(
+            matches!(
+                d.decision,
+                Decision::NoSwitch {
+                    reason: BelowThreshold,
+                    ..
+                }
+            ),
+            "an active account at 99.8% under a threshold of 99.9 is below it: {d:?}"
+        );
     }
 
     #[test]
@@ -2159,6 +1964,52 @@ mod tests {
         assert_eq!(
             stopped(&run(&s(NOW + 86_101), &st, &cfg())),
             (NoQualifyingCandidate, Outcome::Blocked, ALL_ABOVE)
+        );
+        let unknown_active = snap(
+            1,
+            vec![
+                reset(at(1, 98.0), "7d", None),
+                reset(at(2, 97.5), "7d", Some(NOW + 86_400)),
+            ],
+        );
+        assert_eq!(
+            run(&unknown_active, &st, &cfg()).decision,
+            Decision::Switch {
+                trigger: Trigger::Proactive,
+                targets: vec![id(2)],
+                recheck: false,
+            },
+            "an unknown active recovery is later than any known one"
+        );
+        let unknown_candidate = snap(1, vec![at(1, 98.0), reset(at(2, 97.5), "7d", None)]);
+        assert_eq!(
+            run(&unknown_candidate, &st, &cfg()).decision,
+            Decision::NoSwitch {
+                reason: NoQualifyingCandidate,
+                outcome: Outcome::Blocked,
+                detail: ALL_ABOVE.into(),
+                earliest_reset: None,
+                exhausted: None,
+            },
+            "an unknown candidate recovery never passes"
+        );
+        let both_unknown = snap(
+            1,
+            vec![
+                reset(at(1, 98.0), "7d", None),
+                reset(at(2, 97.5), "7d", None),
+            ],
+        );
+        assert_eq!(
+            run(&both_unknown, &st, &cfg()).decision,
+            Decision::NoSwitch {
+                reason: NoQualifyingCandidate,
+                outcome: Outcome::Blocked,
+                detail: ALL_ABOVE.into(),
+                earliest_reset: None,
+                exhausted: None,
+            },
+            "two unknown recoveries do not make one sooner than the other"
         );
     }
 
@@ -2500,6 +2351,17 @@ mod tests {
             stopped(&run(&s(95.1), &bar, &loose())).0,
             NoQualifyingCandidate
         );
+        let d = run(&s(95.0), &bar, &loose());
+        assert!(
+            matches!(
+                d.decision,
+                Decision::NoSwitch {
+                    reason: NoQualifyingCandidate,
+                    ..
+                }
+            ),
+            "exactly 2 × 1 + 3 points is not more than that, so it does not dominate: {d:?}"
+        );
     }
 
     #[test]
@@ -2714,6 +2576,40 @@ mod tests {
         let d = decide(&s(NOW - 181), &st, &consume_first(), Phase::Rechecked);
         assert_eq!(stopped(&d), (StaleUsage, Outcome::NoAction, ""));
         assert_eq!(d.unhealthy_ticks, 0);
+        let d = decide(
+            &snap(
+                1,
+                vec![
+                    at(1, 40.0),
+                    AccountSnapshot {
+                        fetched_at: None,
+                        ..reset(at(2, 10.0), "7d", Some(NOW + 600))
+                    },
+                ],
+            ),
+            &st,
+            &consume_first(),
+            Phase::Rechecked,
+        );
+        assert!(
+            matches!(
+                d.decision,
+                Decision::NoSwitch {
+                    reason: StaleUsage,
+                    ..
+                }
+            ),
+            "a reading with no fetch time is not fresh: {d:?}"
+        );
+        assert_eq!(
+            decide(&s(NOW + 30), &st, &consume_first(), Phase::Rechecked).decision,
+            Decision::Switch {
+                trigger: Trigger::ConsumeFirst,
+                targets: vec![id(2), id(3)],
+                recheck: false,
+            },
+            "a reading fetched 30 s in the future is fresh"
+        );
         assert_eq!(
             switched(&decide(
                 &s(NOW - 181),
@@ -2944,6 +2840,26 @@ mod tests {
                 switched(&run(&many, &AutoState::default(), &ceiling(c))),
                 (Trigger::AtLimit, vec![4, 2, 1, 3]),
                 "ceiling {c}: most headroom first, full or not"
+            );
+            let over = snap(5, vec![at(1, 99.0), at(5, 100.5)]);
+            assert_eq!(
+                run(&over, &AutoState::default(), &ceiling(c)).decision,
+                Decision::Switch {
+                    trigger: Trigger::AtLimit,
+                    targets: vec![id(1)],
+                    recheck: false,
+                },
+                "ceiling {c}: an active account above 100% is at the limit, so the move is hard"
+            );
+            let sliver = snap(5, vec![at(1, 99.5), at(5, 100.0)]);
+            assert_eq!(
+                run(&sliver, &AutoState::default(), &ceiling(c)).decision,
+                Decision::Switch {
+                    trigger: Trigger::AtLimit,
+                    targets: vec![id(1)],
+                    recheck: false,
+                },
+                "ceiling {c}: a candidate at 99.5% still has room, so it is a target"
             );
         }
     }

@@ -263,6 +263,26 @@ mod tests {
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1, "no temp left");
     }
 
+    /// Pins today's behaviour: an export over an existing file replaces it, private. It does not
+    /// decide whether `export` should refuse an existing file.
+    #[test]
+    fn publish_replaces_an_existing_file_with_a_private_one() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("backup.age");
+        fs::write(&target, b"old").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        ExportFile::create(&target)
+            .unwrap()
+            .publish(b"new")
+            .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1, "no temp left");
+    }
+
     #[test]
     fn an_export_file_never_published_leaves_nothing() {
         let d = tempfile::tempdir().unwrap();

@@ -150,6 +150,58 @@ fn an_export_to_an_ssh_key_opens_with_that_key() {
 }
 
 #[test]
+fn an_export_to_a_recipient_file_opens_with_its_key() {
+    let from = tempfile::tempdir().unwrap();
+    two_accounts(from.path());
+    let keys = tempfile::tempdir().unwrap();
+    let recipients = keys.path().join("recipients.txt");
+    std::fs::write(&recipients, format!("# alice\n\n{SSH_PK}\n")).unwrap();
+    let file = from.path().join("accounts.age");
+    let out = cmd(from.path())
+        .args(["export", file.to_str().unwrap(), "--recipient-file"])
+        .arg(&recipients)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = std::fs::read(&file).unwrap();
+    assert!(bytes.starts_with(b"-----BEGIN AGE ENCRYPTED FILE-----"));
+    let key = transfer::parse_identity_file("id_ed25519", ssh_sk().as_bytes()).unwrap();
+    assert_eq!(
+        holds(&opened(&bytes, &[key])),
+        [(1, "rt-a".to_owned()), (2, "rt-b".to_owned())]
+    );
+}
+
+#[test]
+fn a_recipient_file_without_a_key_or_missing_is_a_usage_error_that_leaves_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    two_accounts(root.path());
+    let keys = tempfile::tempdir().unwrap();
+    let comments = keys.path().join("comments.txt");
+    std::fs::write(&comments, "# no key here\n\n").unwrap();
+    let missing = keys.path().join("missing.txt");
+    for recipients in [&comments, &missing] {
+        let out = cmd(root.path())
+            .current_dir(root.path())
+            .args(["export", "x.age", "--recipient-file"])
+            .arg(recipients)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{err}");
+        assert!(
+            err.contains(&format!("--recipient-file {}", recipients.display())),
+            "{err}"
+        );
+        assert_eq!(left_beside(root.path()), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_bad_recipient_is_a_usage_error_that_never_quotes_it() {
     let root = tempfile::tempdir().unwrap();
     two_accounts(root.path());

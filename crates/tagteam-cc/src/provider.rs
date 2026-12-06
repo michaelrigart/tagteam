@@ -974,13 +974,19 @@ mod tests {
         // (both read the same Keychain state). This is the composition-time guard directly.
         let bytes = json!({"mcpOAuth": {"m": 1}}).to_string().into_bytes();
         let err = fresh_live_object(Read::Present(Credential::degraded(bytes))).unwrap_err();
-        assert!(matches!(err, ProviderError::Invalid(_)));
+        assert!(
+            matches!(&err, ProviderError::Invalid(m) if m == LIVE_NOT_FRESH),
+            "{err:?}"
+        );
     }
 
     #[test]
     fn fresh_live_object_refuses_an_empty_entry() {
         let err = fresh_live_object(Read::Present(Credential::fresh(vec![]))).unwrap_err();
-        assert!(matches!(err, ProviderError::Invalid(_)));
+        assert!(
+            matches!(&err, ProviderError::Invalid(m) if m == LIVE_NOT_FRESH),
+            "{err:?}"
+        );
     }
 
     #[test]
