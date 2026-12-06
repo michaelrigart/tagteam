@@ -105,15 +105,18 @@ mkdir -p ~/.zfunc
 tagteam completions zsh > ~/.zfunc/_tagteam
 ```
 
-Then put that directory on `fpath` in `~/.zshrc`, before `compinit` runs (add the `compinit`
-line only if your `~/.zshrc` has none), and open a new shell:
+Then put that directory on `fpath` in `~/.zshrc`, before anything runs `compinit`. A framework
+such as Oh My Zsh runs it when it loads, so put the `fpath` line above the line that loads the
+framework. Add the `compinit` line only if nothing runs `compinit` yet:
 
 ```sh
 fpath=(~/.zfunc $fpath)
 autoload -Uz compinit && compinit
 ```
 
-The script is a snapshot of the installed version: write it again after upgrading tagteam.
+Open a new shell. If it does not complete `tagteam`, delete zsh's completion cache
+(`~/.zcompdump` by default) and open another. The script is a snapshot of the installed
+version: write it again after upgrading tagteam.
 
 ## Quick start
 
