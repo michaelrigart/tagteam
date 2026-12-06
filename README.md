@@ -95,7 +95,25 @@ cargo install --path crates/tagteam --locked
 This puts `tagteam` in `~/.cargo/bin`. To build without installing, run
 `cargo build --release -p tagteam`; the binary is `target/release/tagteam`.
 
-Shell completions for bash, zsh and fish are printed by `tagteam completions <shell>`.
+### Shell completions
+
+`tagteam completions <shell>` prints a completion script for bash, zsh or fish. No install
+method sets one up, Homebrew included. For zsh, write the script to a directory of its own:
+
+```sh
+mkdir -p ~/.zfunc
+tagteam completions zsh > ~/.zfunc/_tagteam
+```
+
+Then put that directory on `fpath` in `~/.zshrc`, before `compinit` runs (add the `compinit`
+line only if your `~/.zshrc` has none), and open a new shell:
+
+```sh
+fpath=(~/.zfunc $fpath)
+autoload -Uz compinit && compinit
+```
+
+The script is a snapshot of the installed version: write it again after upgrading tagteam.
 
 ## Quick start
 
