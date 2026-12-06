@@ -157,6 +157,16 @@ fn oracle_verdicts_need_a_positive_uuid_match() {
         verdict(Some(&id("z@b.co", "v")), &row_for(None)),
         OracleVerdict::OtherIdentity
     );
+    // Same email, another org: the org is compared when there is no stored uuid.
+    let other_org = Identity {
+        org_uuid: "org-2".into(),
+        ..id("a@b.co", "v")
+    };
+    assert_eq!(
+        verdict(Some(&other_org), &row_for(None)),
+        OracleVerdict::OtherIdentity,
+        "a verdict needs the org to agree as well as the email"
+    );
     // A resolved identity with no uuid of its own carries no attribution signal, whether or
     // not the stored account already has one, and regardless of how well the email matches.
     let no_uuid = Identity {

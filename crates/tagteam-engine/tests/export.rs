@@ -640,3 +640,55 @@ fn a_full_export_carries_no_machine_shared_key_from_the_live_login_or_a_session_
     assert_eq!(sources(&r)[0], (1, Source::Profile, true));
     assert_eq!(keys(&envelope(&r)[0]["credential"]), ["claudeAiOauth"]);
 }
+
+#[test]
+fn an_account_whose_live_login_cannot_be_told_apart_is_not_exported() {
+    // B.1: which account is live decides which copy is newest, so a refreshing account is
+    // not exported blind. Both accounts refresh, so both are skipped.
+    let fx = Fx::new();
+    two_accounts(&fx);
+    fs::write(fx.paths().global_config, "{\n  \"oauthAccount\": ").unwrap(); // torn
+    let r = all(&fx);
+    let reasons = skipped(&r);
+    assert_eq!(
+        reasons
+            .iter()
+            .map(|(position, _)| *position)
+            .collect::<Vec<_>>(),
+        [1, 2],
+        "both accounts are skipped: {:?}",
+        sources(&r)
+    );
+    for (position, reason) in &reasons {
+        assert!(
+            reason.starts_with("the live login cannot be told apart ("),
+            "{position}: {reason}"
+        );
+    }
+    assert!(r.accounts.is_empty(), "{:?}", sources(&r));
+    assert!(envelope(&r).is_empty());
+}
+
+#[test]
+fn an_account_whose_stored_credential_cannot_be_read_is_not_exported() {
+    let fx = Fx::new();
+    let a = two_accounts(&fx); // a at 1 and idle, b at 2 and live
+    fx.kc.set_unreadable(SERVICE, a.as_str(), true);
+    let r = all(&fx);
+    let reasons = skipped(&r);
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert_eq!(reasons[0].0, 1);
+    assert!(
+        reasons[0]
+            .1
+            .starts_with("its stored credential cannot be read ("),
+        "{}",
+        reasons[0].1
+    );
+    assert_eq!(sources(&r), [(2, Source::Vault, true)]);
+    assert!(
+        envelope(&r).iter().all(|account| account["position"] != 1),
+        "nothing of a is exported"
+    );
+    assert_eq!(only(&fx, &a).unwrap_err().kind(), "account-broken");
+}
