@@ -14,6 +14,8 @@ and one line in xtask's teardown guard.
 
 **Tech stack:** Rust 1.100.1, cargo workspace (`crates/*`).
 
+**Status:** In progress
+
 **Spec:** `docs/superpowers/specs/2026-12-06-tagteam-test-audit-remainder-design.md` (signed at
 `80bcdf4382eab92965e9bcb6608365a972422771`). Every task's implementer reads the spec section
 named in it; the spec's tables hold each row's exact cases and mutations, and this plan does not
@@ -24,8 +26,8 @@ repeat them.
 - Production code changes only where the spec's `May touch` allows: the seven enum declarations,
   `tagteam-cc/src/naming.rs`, the guard in `crates/xtask/src/compat/run.rs`, `CHANGELOG.md`.
   Never `dist-workspace.toml`, `SECURITY.md`, `Cargo.toml`, `Cargo.lock` or `.github/`. A
-  mutation for a revert check is applied, run and restored, never committed; `git diff` on
-  production files after the check shows only the task's intended change.
+  mutation for a revert check is applied, run and restored, never committed; `git diff` on the
+  files the mutation touched shows only the task's intended change afterwards.
 - Move before removing: a test is removed only after its survivor holds the moved case and fails
   under the named mutation at that case's assertion. A revert check that does not fail there
   means the row is not acted on: restore the removed test and report it (decision 1).
@@ -61,11 +63,13 @@ repeat them.
 |---|---|---|
 | 1 | 1 | every crate builds on `tagteam-core` |
 | 2 | 2 | same file as Task 1 |
-| 3 | 3, 4 | `tagteam-cc` and `tagteam-fake` do not load each other |
-| 4 | 5 | `tagteam-cc` again (Task 3's test binaries) |
-| 5 | 6, 7, 9 | engine tests and xtask load `tagteam-cc`, now settled; xtask does not load the engine. Tasks 6 and 7 share the engine crate but no file; Task 6 touches only a `#[cfg(test)]` module in `src/` |
-| 6 | 8 | the daemon loads the engine |
-| 7 | 10 | the CLI loads every crate |
+| 3 | 3 | `tagteam-cc` |
+| 4 | 4 | its revert check mutates `tagteam-provider`, which every crate but core loads |
+| 5 | 5 | `tagteam-cc` again (Task 3's test binaries) |
+| 6 | 6, 9 | xtask loads `tagteam-cc` and `tagteam-provider`, not the engine; Task 6 mutates only the engine, Task 9 only xtask |
+| 7 | 7 | the engine again: Task 6's revert checks mutate the engine lib its tests load |
+| 8 | 8 | the daemon loads the engine |
+| 9 | 10 | the CLI loads every crate |
 
 ---
 
@@ -98,7 +102,7 @@ repeat them.
   shorter than the enum, report it; do not extend it in this task.
 - [ ] **Step 3:** Run `cargo test -p tagteam-core --locked`. Expected: pass.
 - [ ] **Step 4: Revert checks.** For each of the three enums, change one variant's spelling in
-  the invocation (for example `"no-candidate"` to `"no-candidates"`), run its kept pin, see it
+  the invocation (for example `"no-candidates"` to `"no-candidate"`), run its kept pin, see it
   fail, restore. Three evidence lines.
 - [ ] **Step 5:** `cargo clippy -p tagteam-core --all-targets --locked -- -D warnings` and
   `cargo clippy --workspace --locked -- -D warnings` (every crate uses these enums). Expected:
@@ -142,7 +146,8 @@ For each row, in table order:
   see it fail at the new case's assertion (or, where nothing moves, at the survivor the spec
   names), restore. One evidence line per mutation. A mutation that does not fail there: stop the
   row, keep its helper test, report it.
-- [ ] **Step 4:** Delete the helper test.
+- [ ] **Step 4:** Delete the helper test. The test helper `rated` (`:2010`) goes with the last
+  test that calls it (`every_account_above_counts_the_active_account_and_every_known_candidate`).
 
 Then:
 
@@ -173,9 +178,11 @@ Spec §4.2, the first four rows.
   unit test fails at the new assertion.
 - [ ] **Step 2:** In `claude_code_has_every_capability_and_the_kind_table`, replace the loop
   that compares `kind_traits` with the function it calls by the literal traits of
-  `setup_token` and an assertion on the provider's `credential_kinds()`; the capability,
-  `api_key` and `oauth` assertions stay. Revert check: `src/provider.rs:329` returns other
-  traits for `setup_token`.
+  `setup_token` and an assertion that the provider's `credential_kinds()` equals the literal
+  `["oauth", "setup_token", "api_key"]`; the capability, `api_key` and `oauth` assertions stay.
+  Revert checks: `src/shape.rs:19` `KINDS` without `KIND_SETUP_TOKEN` (the loop passes today):
+  fails at the `credential_kinds()` assertion; `src/provider.rs:329` returning other traits for
+  `setup_token`: fails at the new literal.
 - [ ] **Step 3:** Rename `the_stages_are_taken_separately_and_released_config_first` to
   `the_credential_stage_skips_the_config_lock_and_dropping_the_live_locks_releases_all_three`;
   its doc comment, if any, claims no release order. Revert check: `lock_credentials`
@@ -189,7 +196,7 @@ Spec §4.2, the first four rows.
 
 ### Task 4: `tagteam-fake`'s usage verdicts
 
-**Depends on:** Task 2 (core settled).
+**Depends on:** Task 3 (its revert check mutates `tagteam-provider`, which `tagteam-cc`'s tests load).
 
 **Files:**
 - Modify: `crates/tagteam-fake/tests/provider.rs` (`fake_agent_usage_verdicts`)
@@ -208,7 +215,7 @@ Spec §4.2, the first four rows.
 
 ### Task 5: `keychain_account` refuses an empty passwd name
 
-**Depends on:** Task 3 (same crate's test binaries).
+**Depends on:** Task 4 (Task 3's test binaries, and Task 4's mutation of a crate they load).
 
 **Files:**
 - Modify: `crates/tagteam-cc/src/naming.rs` (`keychain_account` at :44, tests beside
@@ -239,7 +246,7 @@ Spec §4.2, the first four rows.
 - [ ] **Commit:** `Refuse an empty passwd name as a Keychain account`, the test, the fix and the
   changelog line together (Step 2's failing run is the test-first evidence). The commit carries
   `Bug-introduced-by: <commit>`, found with `git log -S 'is_ascii_alphanumeric' -- crates/tagteam-cc/src/naming.rs`
-  (or `unknown` with that search named).
+  (the oldest hit; or `unknown` with that search named).
 
 ### Task 6: Engine settings rows
 
@@ -266,7 +273,7 @@ Spec §4.1. Rows in order:
   revert checks pass on its survivors: `src/settings.rs:315` `per_provider: true` fails
   `the_registry_is_section_six_four_s_table_in_order`; `:1134` writing the history key fails
   `every_key_s_written_value_is_stored_in_the_settings_it_loads_into`; `Int` accepting a float
-  fails `an_invalid_history_retention_falls_back_to_one_eighty_with_a_warning`. The other
+  (`:446`, `item.as_integer()?` also taking a float) fails `an_invalid_history_retention_falls_back_to_one_eighty_with_a_warning`. The other
   survivors (`every_numeric_key_reads_its_bounds_and_defaults_just_outside_them`,
   `each_key_says_what_a_valid_value_is`, `every_key_reads_back_its_default_from_the_settings`,
   `inspect_lists_the_keys_the_registry_does_not_know_sorted`) need no check of their own.
@@ -282,7 +289,7 @@ Spec §4.1. Rows in order:
 
 ### Task 7: Engine gap tests: export and the oracle
 
-**Depends on:** Task 5.
+**Depends on:** Task 6 (Task 6's revert checks mutate the engine lib these tests load).
 
 **Files:**
 - Modify: `crates/tagteam-engine/tests/export.rs`
@@ -301,7 +308,8 @@ shows a real bug in what tagteam ships is left out and reported with its output 
   account's vault entry unreadable; its reason starts `its stored credential cannot be read (`.
   Revert check: the arm at `:398-400` returns no tokens instead.
 - [ ] **Step 3:** Extend `oracle_verdicts_need_a_positive_uuid_match` with an identity whose email
-  matches and whose org differs: `OtherIdentity`. Revert check: the org comparison at
+  matches and whose org differs, against `row_for(None)` (the org is compared only when the row
+  has no stored uuid): `OtherIdentity`. Revert check: the org comparison at
   `src/oracle.rs:96` dropped.
 - [ ] **Step 4:** `cargo test -p tagteam-engine --locked --test export --test engine_basics`,
   `cargo clippy -p tagteam-engine --all-targets --locked -- -D warnings`.
@@ -309,7 +317,7 @@ shows a real bug in what tagteam ships is left out and reported with its output 
 
 ### Task 8: The daemon enums on `str_enum!`
 
-**Depends on:** Tasks 6 and 7 (the daemon loads the engine).
+**Depends on:** Task 7 (the daemon loads the engine).
 
 **Files:**
 - Modify: `crates/tagteam-daemon/src/events.rs` (`Mode` :15, `WaitingFor` :41, `StopReason` :72)
@@ -345,7 +353,10 @@ shows a real bug in what tagteam ships is left out and reported with its output 
 - [ ] **Step 4:** Run `cargo test -p xtask --locked teardown`. Expected: pass. Revert check:
   the null check removed: the third case fails.
 - [ ] **Step 5:** `cargo clippy -p xtask --all-targets --locked -- -D warnings`.
-- [ ] **Commit:** `Keep the compat scratch home when no live generation is known`
+- [ ] **Commit:** `Keep the compat scratch home when no live generation is known`, the test and
+  the fix together, with `Bug-introduced-by: <commit>` from
+  `git log -S 'lineage["live"] != lineage["vault"]' -- crates/xtask/src/compat/run.rs` (the oldest
+  hit; or `unknown` with that search named).
 
 ### Task 10: CLI gap tests
 
@@ -370,11 +381,12 @@ shows a real bug in what tagteam ships is left out and reported with its output 
   only comments, then a missing path; each exits 2 and `left_beside` is empty. Revert check: the
   loop over `--recipient-file` paths (`src/app/commands/transfer.rs:42-48`) deleted.
 - [ ] **Step 3:** `tests/feature_graph.rs`, `the_shipped_binary_is_built_without_test_features`:
-  runs `env!("CARGO")` `tree -p tagteam -e normal,features --locked --offline` from the workspace
-  root (`CARGO_MANIFEST_DIR/../..`) and asserts the output names none of the features
-  `test-support`, `test-hooks`, `file-keychain`, `mock-server`, `test-doubles`, `lock-log`,
-  `real_keychain` (match `feature "<name>"`). `-p tagteam` because the shipped binary is
-  `tagteam`'s, built with its default features. Revert check: `default = ["test-support"]` in
+  runs `env!("CARGO")` `tree --workspace -e normal,features --locked --offline` from the
+  workspace root (`CARGO_MANIFEST_DIR/../..`), without `--features`, because `dist` builds the
+  whole workspace and unifies its features (`tagteam-provider/Cargo.toml:20-22`), and asserts the
+  output names none of the features `test-support`, `test-hooks`, `file-keychain`,
+  `mock-server`, `test-doubles`, `lock-log`, `real_keychain` (match `feature "<name>"`). Revert
+  check: `default = ["test-support"]` in
   `crates/tagteam/Cargo.toml`, restored before anything else runs; `git diff crates/tagteam/Cargo.toml`
   is empty afterwards. If the test cannot run reliably inside `cargo test` (a lock wait, or a
   failure offline in the sandbox that is not the sandbox), leave it out and report why
@@ -389,13 +401,38 @@ shows a real bug in what tagteam ships is left out and reported with its output 
 ## After the last task (controller)
 
 1. Full suite once, unsandboxed, redirected to a file: `cargo test --workspace --locked --no-fail-fast --features tagteam/test-support`
-   and `cargo test -p tagteam-engine --locked`; sum the `test result` lines; 143 targets
-   expected. `cargo fmt --all --check` and the three clippy runs of `CONTRIBUTING.md`.
+   and `cargo test -p tagteam-engine --locked`; sum the `test result` lines: 144 targets (143
+   if decision 3 leaves `feature_graph.rs` out). Before, measured on `be8d8da6` (main after
+   #76) with the branch holding only its records: 4,936 passed of 4,936, 6 ignored, 143
+   targets. `cargo fmt --all --check` and the three clippy runs of `CONTRIBUTING.md`. A red run
+   is fixed before the final review.
 2. Run the change the way its user will: `cargo run -p tagteam -- export` with
-   `--recipient-file` against a scratch home, and `tagteam doctor` there.
+   `--recipient-file` against a scratch home, and `tagteam doctor` there. Record the command and
+   what it showed in the ledger.
 3. `change-facts origin/main...test/audit-remainder`: the non-test figure against the estimate
-   (about 290; a split by crate above 435, decision 6).
-4. The final `sp-architect` whole-branch review, its fix wave, then the pre-merge dispatch
-   (Codex out of usage: the `[no Codex review]` route).
-5. The evidence lines of every task, the removed-test count (25: §3's twelve, §4.1's four,
-   §4.3's nine) and the three untested gaps with their reasons go in the pull request.
+   (about 290; above 435 the increment is split by crate, decision 6).
+4. Any of decisions 1, 2, 3 or 6 met during the run is written into the spec's
+   `## Decisions made without you` and committed before code is built on it; one that changes
+   what gets built goes to a `spec` checkpoint review first.
+5. Set this plan's `**Status:**` to `Implemented`; the spec stays `In progress` (increment B
+   remains). The final `sp-architect` whole-branch review and its fix wave.
+6. The pre-merge dispatch, `xreview -C <checkout> dispatch --checkpoint pre-merge --diff origin/main...test/audit-remainder`;
+   on exit 7, the `[no Codex review]` route: `merge-state` with the stand-in review, the branch
+   published to origin, and `gh pr create --draft --assignee @me --head test/audit-remainder --base main --title "[no Codex review] …" --body-file …`.
+7. After the PR is open: a Status-only commit putting the PR reference on the spec's and the
+   plan's Status lines, a whole-range `sp-architect` re-review, the branch published again,
+   `merge-state` again.
+8. CI on macOS and Linux polled on a background timer for at most an hour; a failure is fixed
+   with a fresh review. A failure that fails the same way on `origin/main` at the same time is
+   listed, not fixed (decision 8).
+9. The pre-merge dispatch retried first after 2026-12-10 13:07, then hourly for at most 24
+   hours; on an approval of the head, the title marker comes off and `merge-state` runs again
+   (decision 7).
+10. The pull request carries: every task's evidence lines; the removed-test count (25: §3's
+    twelve, §4.1's four, §4.3's nine); the kept rows with their reasons
+    (`every_refusal_says_what_the_value_must_be`, the only test of every key's command-line
+    refusal; `the_recovery_axis_is_useful_when_both_are_spent_or_either_recovers_within_4_h` and
+    `the_cooldown_reports_the_seconds_it_has_left`, as the audit said); the three untested gaps
+    with their reasons (spec §5.2); and any row not acted on under decision 1.
+11. Ask the driver to open increment B's line, stacked on this branch, with the wording
+    inventory (`.superpowers/research/audit-remainder/wording-inventory.md`) copied in.
