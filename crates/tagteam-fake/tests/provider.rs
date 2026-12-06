@@ -390,63 +390,22 @@ fn fake_agent_meters_are_fractions_under_its_own_keys() {
 }
 
 #[test]
-fn fake_agent_usage_verdicts() {
-    let failed = |kind, retry_after_s| UsageResult::Failed {
-        kind,
-        retry_after_s,
-    };
-    assert_eq!(
-        fetch_once(Ok(HttpResponse::json_body(401, &json!({})))).0,
-        UsageResult::Unauthorized
-    );
-    let limited = HttpResponse {
-        status: 429,
-        headers: vec![("retry-after".into(), "60".into())],
-        body: vec![],
-    };
-    assert_eq!(
-        fetch_once(Ok(limited)).0,
-        failed(TransientKind::Http(429), Some(60.0))
-    );
+fn the_fake_reads_its_meters_and_hands_replies_to_the_shared_verdicts() {
     assert_eq!(
         fetch_once(Ok(HttpResponse::json_body(200, &json!({"meters": "none"})))).0,
-        failed(TransientKind::BadResponse, None)
+        UsageResult::Failed {
+            kind: TransientKind::BadResponse,
+            retry_after_s: None,
+        }
     );
     assert_eq!(
         fetch_once(Ok(HttpResponse::json_body(200, &json!({"meters": []})))).0,
         UsageResult::Windows(vec![])
     );
+    // The verdict table is `UsageResult::from_reply`'s; one reply shows the fake goes through it.
     assert_eq!(
-        fetch_once(Err(HttpError::Ambiguous("reset".into()))).0,
-        failed(TransientKind::Ambiguous, None)
-    );
-    // The same table as Claude Code's, since both delegate to `UsageResult::from_reply`.
-    assert_eq!(
-        fetch_once(Err(HttpError::PreSend("no route".into()))).0,
-        failed(TransientKind::PreSend, None)
-    );
-    let html = HttpResponse {
-        status: 200,
-        headers: vec![],
-        body: b"<html>not json</html>".to_vec(),
-    };
-    assert_eq!(
-        fetch_once(Ok(html)).0,
-        failed(TransientKind::BadResponse, None),
-        "a 200 that is not JSON"
-    );
-    assert_eq!(
-        fetch_once(Ok(HttpResponse::json_body(500, &json!({})))).0,
-        failed(TransientKind::Http(500), None)
-    );
-    let busy = HttpResponse {
-        status: 503,
-        headers: vec![("retry-after".into(), "7".into())],
-        body: vec![],
-    };
-    assert_eq!(
-        fetch_once(Ok(busy)).0,
-        failed(TransientKind::Http(503), Some(7.0))
+        fetch_once(Ok(HttpResponse::json_body(401, &json!({})))).0,
+        UsageResult::Unauthorized
     );
 }
 
