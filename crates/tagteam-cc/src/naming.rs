@@ -42,15 +42,16 @@ pub fn keychain_service(env: &Env, kind: ItemKind) -> String {
 /// `$USER`, else the passwd name, else `claude-code-user`; also `claude-code-user` when the
 /// name fails `^[a-zA-Z0-9._-]+$`.
 pub fn keychain_account(env: &Env) -> String {
-    let name = env
-        .user
-        .clone()
-        .filter(|u| !u.is_empty())
-        .or_else(tagteam_provider::passwd::user_name);
+    account_from(env.user.clone(), tagteam_provider::passwd::user_name)
+}
+
+fn account_from(user: Option<String>, passwd: impl FnOnce() -> Option<String>) -> String {
+    let name = user.filter(|u| !u.is_empty()).or_else(passwd);
     match name {
         Some(n)
-            if n.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
+            if !n.is_empty()
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
         {
             n
         }
@@ -223,6 +224,22 @@ mod tests {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         );
+    }
+
+    #[test]
+    fn an_empty_passwd_name_falls_back_to_claude_code_user() {
+        let fallback = "claude-code-user";
+        assert_eq!(account_from(None, || Some(String::new())), fallback);
+        assert_eq!(
+            account_from(Some(String::new()), || Some(String::new())),
+            fallback
+        );
+        assert_eq!(
+            account_from(Some(String::new()), || Some("alice".into())),
+            "alice"
+        );
+        assert_eq!(account_from(None, || None), fallback);
+        assert_eq!(account_from(Some("bob".into()), || panic!()), "bob");
     }
 
     #[test]

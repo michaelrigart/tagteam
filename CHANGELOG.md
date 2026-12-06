@@ -7,6 +7,11 @@ with the one before, so any release may contain breaking changes. Each section s
 
 ## [Unreleased]
 
+### Fixed
+
+- An empty passwd name for the current user now gives the Keychain account `claude-code-user`,
+  as for any other name outside `[a-zA-Z0-9._-]`, instead of an empty account name.
+
 ## [20261130.1234.0] - 2026-11-30
 
 ### Added
