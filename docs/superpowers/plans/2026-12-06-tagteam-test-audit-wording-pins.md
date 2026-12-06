@@ -28,7 +28,7 @@ exact text may stay), a fixed fragment and the pins the read-only inventory foun
 was re-verified at `25cad219` (A's head); rows with a letter prefix (`C`, `E`, `L`) are sentences
 re-verification found pinned at two levels that the first inventory missed. Appendix B is the check: it reads
 this plan's table, runs `rg -F -n` for each fragment over `crates/`, and prints every hit in test code
-outside the row's owner files. At `25cad219` it prints 383 hits in 64 files. Run it as
+outside the row's owner files. At `25cad219` it prints 439 hits in 62 files. Run it as
 
 ```
 /usr/bin/python3 -I .superpowers/research/audit-remainder/b/pin-check.py . docs/superpowers/plans/2026-12-06-tagteam-test-audit-wording-pins.md
@@ -41,16 +41,17 @@ no hit in the task's files except the kinds of site Global constraints lets stay
 
 These apply the spec without changing it. Each goes into the pull request's Rulings.
 
-1. **Scope.** The inventory's sentences, plus the sentences re-verification found pinned at two
-   levels (rows `C1`, `E1`-`E5`, `L1`-`L7`). A sentence pinned at one level only (one crate's
-   integration tests, in one file or several) is outside done-when 3 and stays as it is.
-2. **Status labels are kinds.** `words.rs`'s status labels (`NEEDS_LOGIN`, `RATE_LIMITED`,
-   `NOT_CHECKED`, `LOGIN_EXPIRED`, `AHEAD`, and the `KEYCHAIN`, `BUDGET` and `CHECK_FAILED` heads when
-   shown alone), a one-word event word such as `added`, and the capitalised heads `Needs a new login`,
-   `Rate-limited` and `Old reading` name the state a cell or row shows: the kind, which other levels
-   assert. The inventory listed them under "Repeated short tokens (single level; leave)". A label
-   composed with `words.rs`'s own clause (`rate-limited (retry 5m)`, `usage check failed (…)`) is the
-   sentence, and its fragment is the composed form.
+1. **Scope.** The inventory's sentences, plus the sentences re-verification and the plan review
+   found pinned at two levels (rows `C1`, `E1`-`E5`, `L1`-`L9`, `S1`-`S4`, 27d). A sentence pinned at
+   one level only (one crate's integration tests, in one file or several) is outside done-when 3 and
+   stays as it is.
+2. **Status labels are read from their constants.** `words.rs`'s status labels `NEEDS_LOGIN`,
+   `RATE_LIMITED`, `NOT_CHECKED` and `AHEAD` are `pub const`s pinned at several levels (rows `S1`-`S4`),
+   and `login expired` is `words::login_valid`'s output for an expired login (row 27d): a test outside
+   `words.rs` reads the constant or calls the function. The inventory had listed them as short tokens;
+   reading the constant costs nothing and leaves the wording to its owner. A label composed with
+   `words.rs`'s own clause (`rate-limited (retry 5m)`, `usage check failed (…)`) is built with the
+   function that composes it (`words::usage_words`, `words::status_words`).
 3. **Commands and names are tokens.** The supervisor's stop command (`claude daemon stop --any`) and
    its name (`background daemon`) are a command and a name: tokens at every level, as the inventory's
    "Repeated short tokens" says for the twelve engine pins of the command. The command gets its owner
@@ -65,11 +66,12 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
    (spec §6.4). `tests/settings.rs` gets the missing settings pins (rows 48, 51); `mappings.rs`, whose
    phrases three files share, gets a test module of its own (rows 54, `E5`).
 6. **Fragments.** A fragment is a fixed run of the rendered sentence (a constant counts as fixed). Where
-   another production sentence writes the same run, its owner files join the row's (41, 54, 67, 76,
-   95, `L5`), and a hit that pins that other sentence at one level is listed as a collision, not as a
-   pin. Row 27a (`updated N ago`) and the projection words `at the limit` and `no projection` have no
+   another production sentence writes the same run, its owner files join the row's (25h, 41, 42, 54,
+   67, 76, 95, `L5`, `S1`), and a hit that pins that other sentence at one level is listed as a
+   collision, with that sentence's owner, not as a pin. Row 27a (`updated N ago`) and the projection words `at the limit` and `no projection` have no
    fixed run that does not also match unrelated test code: they have no check row, and their pins are
-   converted all the same.
+   converted all the same, and Task 4's done condition adds a regular-expression search for row 27a
+   (`rg -n 'updated (<1m|[0-9][0-9smhd]*) ago' crates/tagteam-tui/src/screens/accounts.rs`).
 7. **CLI-owned text stays private.** The CLI's owner modules (`render`, the `*_cmd` modules,
    `app::commands::*`, `app::context`) are private to the `tagteam` crate, so its integration tests
    cannot read their text, and making a module `pub` is more than §6.3 allows. Those tests assert
@@ -98,6 +100,12 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
   `EngineError::…to_string()`, the provider's `words()`), and keeps its own columns, padding, glyphs,
   prefixes (`tagteam: `, `warning: `) and line ends literal, so the test still checks the layout, the
   width and the cut.
+- **Every argument of that call is a literal in the test** (or the test's own fixture: the event, the
+  view, the account it builds): the threshold, the window text, the clock text (`Some("16:23")`), the
+  `Problem` variant, the remedy. Never build an expected value with code the test is checking or any
+  helper the code under test computes its arguments with (`history::list::sentence`, `autoline::when`,
+  `windows_said`, `words::problem`, the card's own functions): a test built that way agrees with any
+  output. Where an argument cannot be written as a literal, assert tokens instead.
 - **What may stay, each reported with its reason:** a test input (text a fake child or fixture
   prints and the test passes through, such as a toast that joins a fake CLI's lines); a collision
   (ruling 6); a non-owner pin whose sentence is the only evidence of a behaviour and no token carries it
@@ -106,6 +114,10 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
 - **No test is deleted, renamed or skipped,** and no assertion of a kind, exit code, stream, count or
   token is dropped: read the lines your diff removes. A test whose only assertion was the sentence keeps
   an assertion of its kind and tokens.
+- **Shared files and formatting.** Check formatting with `rustfmt --edition 2024 --check <your files>`;
+  never run `cargo fmt` without `--check`. `crates/tagteam/tests/common/mod.rs` and the other
+  `tests/common/` helpers are off-limits. A build error in a file outside your task means another
+  task is mid-edit: wait a minute and retry, never touch that file.
 - **Toolchain for every cargo call:** `export PATH=$HOME/.rustup/toolchains/1.100.1-aarch64-apple-darwin/bin:$PATH; unset RUSTUP_TOOLCHAIN`.
 - **Implementers run the suites for what they changed and the linters, never the full suite:**
   `cargo fmt --all --check` and `cargo clippy -p <crate> --all-targets --locked -- -D warnings` (for
@@ -130,9 +142,12 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
 | Batch | Tasks | Why together, or alone |
 |---|---|---|
 | 1 | 1 | every later task relies on its owner pins |
-| 2 | 2, 3, 6 | library crates, the TUI's unit tests, the CLI's unit tests: disjoint files and test binaries |
-| 3 | 4, 7 | the TUI's unit tests again (one binary with Task 3), the CLI's integration tests |
-| 4 | 5, 8, 9 | the TUI's unit tests again; two disjoint sets of CLI integration test files |
+| 2 | 2 | the library crates every later crate builds on |
+| 3 | 3 | the TUI's unit tests (one binary with Tasks 4 and 5); the TUI's sources are built by the CLI |
+| 4 | 4 | as Task 3 |
+| 5 | 5 | as Task 3 |
+| 6 | 6 | the CLI's unit tests: the `tagteam` library every integration test builds |
+| 7 | 7, 8, 9 | three disjoint sets of CLI integration test files, each its own test binary |
 
 ---
 
@@ -149,6 +164,8 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
 - Modify: `crates/tagteam-engine/tests/settings.rs`
 
 **Interfaces:** none produced; later tasks rely on these pins existing.
+
+The other owners already pin their sentences (the review re-checked each row).
 
 - [ ] **Step 1:** `validate.rs`: `AliasError::LeadingDash`'s `Display` is exactly
   `an alias cannot start with '-'` (row 68).
@@ -167,7 +184,7 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
 - [ ] **Step 7:** For each new assertion, change one character of its sentence in production, see it
   fail, restore; `git diff` on production files is empty afterwards. One evidence line each.
 - [ ] **Step 8:** `cargo test -p tagteam-core --locked --lib validate`, `cargo test -p tagteam-cc --locked --lib provider`,
-  `cargo test -p tagteam-engine --locked --lib error words mappings`, `cargo test -p tagteam-engine --locked --test settings`,
+  `cargo test -p tagteam-engine --locked --lib -- error:: words:: mappings::`, `cargo test -p tagteam-engine --locked --test settings`,
   and clippy for the three crates.
 - [ ] **Commit:** `Pin each sentence's exact text at its owner`
 
@@ -180,17 +197,24 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
 - `crates/tagteam-engine/src/switch/mod.rs` [61, 62]; `src/error.rs` [`C1`]; `src/doctor/sessions.rs` [`C1`, `E4`]
 - `crates/tagteam-engine/tests/`: `switch.rs` [60-62], `freshen.rs` and `launch.rs` [42, 43],
   `displaced.rs` [44], `export.rs` [`E2`], `config.rs` [51], `import.rs` [68, 69], `collect_active.rs`
-  [67], `auto_tick.rs` [53], `run_plan.rs` [54], `doctor.rs`, `session.rs`, `purge.rs` [`E3`, `E5`],
-  and `bootstrap.rs:496` (a shorter pin of row 63 that its fragment misses)
+  [67], `auto_tick.rs` [53], `run_plan.rs` [54], `doctor.rs`, `session.rs`, `purge.rs` [`E3`, `E5`];
+  and the shorter pins no fragment matches: `bootstrap.rs:496` (63), `run_plan.rs:669, 806` (`E5`),
+  `doctor.rs:1615`, `session.rs:455`, `switch.rs:1707` (`delete the lock`, `E3`/`E4`)
 - `crates/tagteam-daemon/src/`: `auto.rs` [47, 52], `provider_job.rs` and `daemon.rs` [48]
 
 **Interfaces:** may make an existing item `pub(crate)` or `pub` (report it).
 
 - [ ] **Step 1:** Rewrite each site to the rule. Guidance for the shapes here:
   - an engine error: assert the variant and its fields (`matches!(e, EngineError::NeedsRelogin { position: 1, .. })`,
-    the label, the remedy's own tokens); `freshen.rs` and `launch.rs` also pin the same `NeedsRelogin`
-    text with `switch/support.rs`'s remedy, which the fragment shows: convert those too;
-  - the provider's hints and supervisor words: compare with the provider's `words()` fields;
+    the label), or compare with the error built literally (`EngineError::RescuePending { position: 1,
+    label: "a@x.co".into(), detail: "<the detail, literal>".into() }.to_string()`), so a field that
+    is another sentence (a remedy, a detail) stays exact where it is pinned nowhere else;
+  - `freshen.rs:212, 377, 443, 584` and `launch.rs:846` pin `switch/support.rs`'s `works_until_expiry`
+    warning, a different sentence that repeats `NeedsRelogin`'s frame and is pinned at this level
+    only: collisions (ruling 6), unchanged;
+  - the provider's hints: `switch/mod.rs:528-529` become `assert_ne!` checks that the three hints differ
+    (what lets the hint-matrix test tell its picks apart); `tests/switch.rs`' constants read the
+    provider's `words()` fields;
   - another engine module's sentence inside a unit test of the engine (`doctor/sessions.rs` pinning
     `error.rs`'s `daemon_advice`): compare with the owner's function's output for the same inputs;
   - `locks.rs`: the timeout is `tagteam-provider`'s `TimedOut`; assert the error kind, its path and its
@@ -206,18 +230,22 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
 
 **Depends on:** Task 1.
 
-**Files:** `crates/tagteam-tui/src/`: `autoline.rs` [1-5, 7, 8, 10], `daemon/mod.rs` [1], `chrome.rs`
-[10, 76], `screens/history/list.rs` [3, 10-14], `screens/history.rs` [9a], `actions.rs` [27b, 62, 76],
-`runtime.rs` [76], `source.rs` [`E1`]; `crates/tagteam-tui/tests/source.rs` [`E1`].
+**Files:** `crates/tagteam-tui/src/`: `autoline.rs` [1-5, 7, 8, 10, `S1`], `daemon/mod.rs` [1], `chrome.rs`
+[10, 76, `S1`, `S2`], `screens/history/list.rs` [3, 10-14], `screens/history.rs` [9a], `actions.rs` [27b, 62, 76],
+`runtime.rs` [76], `source.rs` [`E1`]; `actions.rs`'s rate-limit toasts [`S2`] build the label from
+`words::RATE_LIMITED`; `crates/tagteam-tui/tests/source.rs` [`E1`].
 
 **Interfaces:** may make an existing TUI item `pub(crate)` (report it).
 
 - [ ] **Step 1:** Rewrite each site to the rule. The auto line's rows build their sentence with
-  `tagteam_engine::words::no_switch` or `words::event` from the same reason, facts and event the test
-  gives the code; `autoline.rs`'s `(reason, detail, sentence)` table builds its third column the same
-  way. History rows build their words with `history::list::sentence` (or `words::event`) and keep the
-  marker, time, glyph and the cut literal; a row whose cut cannot be produced from the built sentence
-  with the screen's own fitting function stays (decision 5). `daemon/mod.rs`'s tests are about the
+  `tagteam_engine::words::no_switch` (a `NoSwitchFacts` of literals: threshold, window text, clock
+  text) or `words::event(&e, Some("16:23"))`; `autoline.rs`'s `(reason, detail, sentence)` table builds
+  its third column the same way. History rows build their words with `words::event` and literal
+  arguments, and keep the marker, time, glyph and the cut literal; the two all-exhausted tests
+  (`list.rs` around 483 and 507) keep their clock text (`16:23`, `Wed 14:13`) as literal arguments, and
+  their row finders (`contains("near its limit")`, around 497 and 519) use the built sentence. A row
+  whose cut cannot be produced from the built sentence stays (decision 5). Status labels in the chrome
+  strip read `words::NEEDS_LOGIN` and `words::RATE_LIMITED`. `daemon/mod.rs`'s tests are about the
   window mark; their no-switch sentence is built the same way. The toasts that join a fake CLI's lines
   (`actions.rs`, `runtime.rs`, `chrome.rs:1971`) are inputs and stay. `source.rs`: an engine error's
   message keeps its kind and is compared with the error's `Display`.
@@ -232,7 +260,8 @@ These apply the spec without changing it. Each goes into the pull request's Ruli
 **Files:** `crates/tagteam-tui/src/screens/accounts.rs` [11/15-21, 25b, 26, 27b, 27c, 76];
 `crates/tagteam-tui/src/screens/accounts/card.rs` [25b, 25f, 26]. Also row 27a's pins (`updated N
 ago`; no check row): `accounts.rs` around today's lines 647, 1178-1213, 1421, 1477, 1492, 1632-1715,
-1801-1806, 3684.
+1801-1806, 3684; the status labels (`S1`-`S3`, 27d); and `accounts.rs:4183` (`press L to log in to`,
+a shorter pin of row 16).
 
 **Interfaces:** may make an existing card function `pub(crate)` (report it).
 
@@ -240,11 +269,14 @@ ago`; no check row): `accounts.rs` around today's lines 647, 1178-1213, 1421, 14
   card calls (`words::problem_sentence`, `words::remedy`, `words::updated`, `words::login_valid`,
   `words::next_update`, `words::projection_clause`, `words::expected_words`, `words::usage_words`) from
   the same view and clock the test renders, and keeps the card's own columns, glyphs and the
-  `{rate}%/h · ` join (the TUI's) literal. `accounts.rs`'s test module needs `use tagteam_engine::words;`.
+  `{rate}%/h · ` join (the TUI's, `card.rs:543`; its pins in `accounts.rs` are collisions) literal.
+  Every argument is a literal: `Problem::NeedsLogin`, never `words::problem(v)`; the age, expiry and
+  next-update times the test sets. `accounts.rs`'s test module needs `use tagteam_engine::words;`.
   The width tests that use a switch toast as arbitrary text (`accounts.rs` around 1950, 2058, 4237) are
   inputs and stay; the layout check around 1984 that looks for that toast keeps the account name as its
   token.
-- [ ] **Step 2:** Run the check; no hit remains in these files except reported sites.
+- [ ] **Step 2:** Run the check, and row 27a's search (ruling 6); no hit remains in these files except
+  reported sites.
 - [ ] **Step 3:** `cargo test -p tagteam-tui --locked --lib screens::accounts`; clippy for the crate.
 - [ ] **Commit:** `Build the Accounts screen's expected rows from the engine's words`
 
@@ -268,16 +300,17 @@ ago`; no check row): `accounts.rs` around today's lines 647, 1178-1213, 1421, 14
 **Depends on:** Task 1.
 
 **Files:** `crates/tagteam/src/`: `auto.rs` [1-6, 9a, 9b], `daemon_cmd.rs` [1], `render.rs` [21-24, 34,
-`E5`], `history.rs` [25a, 25b, 25f, 25h], `tokens_cmd.rs` [31].
+`E5`, `S1`-`S4`], `history.rs` [25a, 25b, 25f, 25h], `tokens_cmd.rs` [31].
 
 - [ ] **Step 1:** Rewrite each site to the rule. These tests own the CLI's line formats (`t+0  #2 …`,
   the usage table's columns, `warning: `) and keep them literal; the engine's part of each line is built
   with `tagteam_engine::words` (`no_switch`, `trigger`, `usage_words`, `status_words`,
-  `projection_text`, `unreadable_transcripts`) or `MappingProblem::describe()` from the same inputs.
+  `projection_text`, `unreadable_transcripts`, the label constants) or `MappingProblem::describe()`,
+  every argument a literal (the threshold and window text, not `windows_said`).
   `render.rs`'s strategy-reason fixture (row 34, around today's line 959) is an input and stays.
 - [ ] **Step 2:** Run the check; no hit remains in these files except reported sites.
-- [ ] **Step 3:** `cargo test -p tagteam --locked --features tagteam/test-support --lib auto daemon_cmd render history tokens_cmd`
-  (the `--lib` filter takes one name; run it per module) and clippy for `tagteam` with `test-support`.
+- [ ] **Step 3:** `cargo test -p tagteam --locked --features tagteam/test-support --lib -- auto:: daemon_cmd:: render:: history:: tokens_cmd::`
+  and clippy for `tagteam` with `test-support`.
 - [ ] **Commit:** `Build the engine's words in the CLI's unit tests from the engine`
 
 ### Task 7: The CLI's integration tests: app, status and the TUI host
@@ -287,7 +320,8 @@ ago`; no check row): `accounts.rs` around today's lines 647, 1178-1213, 1421, 14
 **Files:** `crates/tagteam/tests/`: `app.rs` [21, 38, 44, 60, 61, 76-79, 87a, 88a-c, 90a, 90b, 99, 100,
 `E1`, `L2`, `L4`, `L5`], `cli.rs` [42, 43, 45, 46, `L2`], `tui_host.rs` [46, 60, 68, 76], `tui_cli.rs`
 [78], `tui_pty.rs` [73-76], `home_cli.rs` [64-66], `run_shell_cli.rs` [77, `L1`, `L2`], `usage_cli.rs`
-[22-24, `L2`].
+[22-24, `L2`, `S2`, `S4`], `logging.rs` [`L9`], `cli.rs` [`S1`]; and `run_cli.rs:1008` (`names no
+account`, a shorter pin of `E5`: `MappingProblem::NoAccount.describe()`).
 
 - [ ] **Step 1:** Rewrite each site to the rule. Exit codes and streams stay exact. A CLI-owned sentence
   (ruling 7) becomes its tokens; a library-owned one may be built from its owner (the hint from
@@ -297,7 +331,7 @@ ago`; no check row): `accounts.rs` around today's lines 647, 1178-1213, 1421, 14
   a collision (ruling 6). The pty tests (`tui_pty.rs`) that look for a sentence on screen keep a token
   that carries it, or stay under decision 4.
 - [ ] **Step 2:** Run the check; no hit remains in these files except reported sites.
-- [ ] **Step 3:** `cargo test -p tagteam --locked --features tagteam/test-support --test app --test cli --test tui_host --test tui_cli --test home_cli --test run_shell_cli --test usage_cli`,
+- [ ] **Step 3:** `cargo test -p tagteam --locked --features tagteam/test-support --test app --test cli --test tui_host --test tui_cli --test home_cli --test run_shell_cli --test usage_cli --test logging --test run_cli`,
   and `--test tui_pty` unsandboxed; clippy for `tagteam` with `test-support`.
 - [ ] **Commit:** `Assert tokens in the CLI's app, status and TUI-host tests`
 
@@ -326,12 +360,12 @@ ago`; no check row): `accounts.rs` around today's lines 647, 1178-1213, 1421, 14
 **Depends on:** Task 1.
 
 **Files:** `crates/tagteam/tests/`: `tokens_cli.rs` [28, 29, 32a, 32b, 33, 97, 98, `E1`, `L6`],
-`history.rs` [25a, 25b, 25h, 83], `transfer_cli.rs` [39-41, `E2`], `displaced_cli.rs` [44, 86, `L4`,
+`history.rs` [25a, 25b, 25h, 83, `L8`], `transfer_cli.rs` [39-41, `E2`], `displaced_cli.rs` [44, 86, `L4`,
 `L5`], `purge_cli.rs` [46, 90a, 90b].
 
-- [ ] **Step 1:** Rewrite each site to the rule, as Task 7. The token report's footnotes may be built
-  with `tagteam_engine::words` from a report the test cannot see; where the inputs are not available to
-  the test, assert the tokens (the model name, the count, the date) instead.
+- [ ] **Step 1:** Rewrite each site to the rule, as Task 7. The token report's footnotes are asserted by
+  their tokens (the model name, the count, the date, the `*` mark), because the test does not hold the
+  report the CLI built.
 - [ ] **Step 2:** Run the check; no hit remains in these files except reported sites.
 - [ ] **Step 3:** `cargo test -p tagteam --locked --features tagteam/test-support --test tokens_cli --test history --test transfer_cli --test displaced_cli --test purge_cli`;
   clippy for `tagteam` with `test-support`.
@@ -409,7 +443,7 @@ unit/integration, TUI, daemon, cc); rows marked `(added)` were found at `25cad21
 | 25c | should have been full D ago | `tagteam-engine/src/words.rs` | `should have been full` | — |
 | 25d | won't fill within a year | `tagteam-engine/src/words.rs` | `won't fill within a year` | — |
 | 25f | not enough data yet | `tagteam-engine/src/words.rs` | `not enough data yet` | cU history.rs; TUI card.rs |
-| 25h | {rate}%/h · {clause} | `tagteam-engine/src/words.rs`, `tagteam-tui/src/screens/accounts/card.rs`, `tagteam-tui/src/screens/accounts.rs` | `%/h · ` | cU history.rs ×2; cI history.rs ×2 |
+| 25h | {rate}%/h · {clause} | `tagteam-engine/src/words.rs`, `tagteam-tui/src/screens/accounts/card.rs` | `%/h · ` | cU history.rs ×2; cI history.rs ×2 |
 | 26 | N% expected by now | `tagteam-engine/src/words.rs` | `% expected by now` | TUI accounts.rs ×3, card.rs ×2 |
 | 27b | next update in N | `tagteam-engine/src/words.rs` | `next update in ` | TUI accounts.rs ×5, actions.rs |
 | 27c | login valid N more | `tagteam-engine/src/words.rs` | `login valid ` | TUI accounts.rs ×7 |
@@ -428,7 +462,7 @@ unit/integration, TUI, daemon, cc); rows marked `(added)` were found at `25cad21
 | 39 | a recipient must be an age1… or ssh-ed25519 public key | `tagteam-engine/src/transfer.rs`, `tagteam-engine/tests/transfer.rs` | `a recipient must be an age1… or ssh-ed25519 public key` | cI transfer_cli.rs |
 | 40 | already stored; pass --force to replace it | `tagteam-engine/src/import.rs`, `tagteam-engine/tests/import.rs` | `already stored; pass --force to replace it` | cI transfer_cli.rs |
 | 41 | it has no stored credential | `tagteam-engine/src/export.rs`, `tagteam-engine/tests/export.rs`, `tagteam-engine/src/switch/select.rs`, `tagteam-engine/src/switch/plan.rs`, `tagteam-engine/tests/switch.rs` | `it has no stored credential` | cI transfer_cli.rs ×2 |
-| 42 | X (position N) needs a new login: its stored refresh token can no longer be used; … | `tagteam-engine/src/error.rs` | `) needs a new login: its stored refresh token can no longer be used;` | eI freshen.rs, launch.rs; cI cli.rs |
+| 42 | X (position N) needs a new login: its stored refresh token can no longer be used; … | `tagteam-engine/src/error.rs`, `tagteam-engine/src/switch/support.rs` | `) needs a new login: its stored refresh token can no longer be used;` | eI freshen.rs, launch.rs; cI cli.rs |
 | 43 | X (position N) has a refreshed token that is not in the vault yet: …; retry once the vault can be written | `tagteam-engine/src/error.rs` | `) has a refreshed token that is not in the vault yet:` | eI launch.rs ×3, freshen.rs, export.rs; cI cli.rs ×2 |
 | 44 | no displaced credential matches … | `tagteam-engine/src/error.rs` | `no displaced credential matches` | eI displaced.rs; cI displaced_cli.rs ×2, app.rs |
 | 45 | there is no live login to add; log in with … first | `tagteam-engine/src/error.rs` | `there is no live login to add; log in with` | cI cli.rs |
@@ -508,16 +542,25 @@ unit/integration, TUI, daemon, cc); rows marked `(added)` were found at `25cad21
 | L5 | Deleted X. | `tagteam/src/displaced_cmd.rs`, `tagteam/src/purge_cmd.rs` | `Deleted ` | (added) |
 | L6 | unknown time zone … | `tagteam/src/tokens_cmd.rs` | `unknown time zone ` | (added) |
 | L7 | (database; `tagteam map` moves it to the file) | `tagteam/src/render.rs` | ` moves it to the file)` | (added) |
+| L8 | No usage history for X. | `tagteam/src/history.rs` | `No usage history for ` | (added) |
+| L9 | warning: TAGTEAM_LOG is not a valid filter (…); the log keeps its default | `tagteam/src/logging.rs` | `is not a valid filter` | (added) |
+| S1 | needs a new login (status label, in a TUI cell) | `tagteam-engine/src/words.rs` | `✕ needs a new login` | (added; the inventory's short tokens) |
+| S1 | needs a new login (status label, at a CLI line's end) | `tagteam-engine/src/words.rs` | `needs a new login\n` | (added) |
+| S1 | needs a new login (status label, after the Live line) | `tagteam-engine/src/words.rs` | `, needs a new login` | (added) |
+| S1 | needs a new login (status label, in an event) | `tagteam-engine/src/words.rs` | `needs a new login · ` | (added) |
+| S2 | rate-limited (status label) | `tagteam-engine/src/words.rs` | `rate-limited` | (added; the inventory's short tokens) |
+| S3 | not checked yet (status label) | `tagteam-engine/src/words.rs` | `not checked yet` | (added; the inventory's short tokens) |
+| S4 | ▲ fast (status marker) | `tagteam-engine/src/words.rs` | `▲ fast` | (added) |
+| 27d | login expired | `tagteam-engine/src/words.rs` | `login expired` | (added; the inventory's short tokens) |
 
-Rows without a check line (ruling 6 and ruling 2), converted where they are pinned all the same:
+Rows without a check line (ruling 6), converted where they are pinned all the same:
 
 - 25e `at the limit` and 25g `no projection` (projection words): no non-owner pin, and no fixed run
   that does not match unrelated test code.
 - 27a `updated N ago`: pinned in the TUI's Accounts tests (Task 4); its fixed runs (`updated `, ` ago`)
-  match unrelated test code.
+  match unrelated test code, so Task 4 searches for it with a regular expression.
 - `C2` `claude daemon stop --any` (`tagteam-cc/src/provider.rs`): a command, a token at every level
   (ruling 3); owner test in Task 1.
-- The status labels and event words of ruling 2.
 
 ## Appendix B: the check (`pin-check.py`)
 
@@ -570,6 +613,76 @@ def test_files(crates):
     return out
 
 
+def item_end(lines, j):
+    """Index of the line where the item starting at line j ends: its matching closing brace, or a
+    `;` or `,` at depth 0 before any brace. Skips comments, strings, raw strings and char literals."""
+    depth, paren, opened = 0, 0, False
+    k = j
+    while k < len(lines):
+        s = lines[k]
+        i = 0
+        while i < len(s):
+            c = s[i]
+            if s.startswith("//", i):
+                break
+            if s.startswith("/*", i):
+                close = s.find("*/", i + 2)
+                while close < 0 and k + 1 < len(lines):
+                    k += 1
+                    s, i = lines[k], 0
+                    close = s.find("*/")
+                i = close + 2
+                continue
+            m = re.match(r'b?r(#*)"', s[i:])
+            if m and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] == "_")):
+                term = '"' + m.group(1)
+                i += m.end()
+                close = s.find(term, i)
+                while close < 0 and k + 1 < len(lines):
+                    k += 1
+                    s, i = lines[k], 0
+                    close = s.find(term)
+                i = close + len(term)
+                continue
+            if c == '"':
+                i += 1
+                while True:
+                    while i < len(s) and s[i] != '"':
+                        i += 2 if s[i] == "\\" else 1
+                    if i < len(s) or k + 1 >= len(lines):
+                        break
+                    k += 1
+                    s, i = lines[k], 0
+                i += 1
+                continue
+            if c == "'":
+                if s.startswith("\\", i + 1):
+                    close = s.find("'", i + 2)
+                    i = close + 1 if close > 0 else i + 1
+                    continue
+                if i + 2 < len(s) and s[i + 2] == "'":
+                    i += 3
+                    continue
+                i += 1
+                continue
+            if c in "([":
+                paren += 1
+            elif c in ")]":
+                paren -= 1
+            elif c == "{":
+                depth += 1
+                opened = True
+            elif c == "}":
+                depth -= 1
+                if opened and depth == 0:
+                    return k
+            elif c in ";," and depth == 0 and paren == 0 and not opened:
+                return k
+            i += 1
+        k += 1
+    return len(lines) - 1
+
+
 def test_regions(path):
     """Line ranges (1-based, inclusive) of items under a cfg(test) attribute."""
     lines = open(path, encoding="utf-8").read().split("\n")
@@ -583,14 +696,7 @@ def test_regions(path):
                 j += 1
             if j >= len(lines):
                 break
-            item = lines[j]
-            indent = item[: len(item) - len(item.lstrip())]
-            if item.rstrip().endswith(";"):
-                end = j
-            else:
-                end = j
-                while end < len(lines) and lines[end] != indent + "}" and lines[end] != indent + "};":
-                    end += 1
+            end = item_end(lines, j)
             regions.append((start + 1, end + 1))
             i = end + 1
         else:
