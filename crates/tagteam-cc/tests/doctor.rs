@@ -772,10 +772,18 @@ fn the_unreadable_item_fixes_do_not_claim_an_attributes_probe_shows_why() {
     let svc = keychain_service(&f.env, ItemKind::ManagedKey);
     f.kc.put(&svc, &acct, b"x");
     f.kc.set_unreadable(&svc, &acct, true);
-    for c in f.checks().iter().filter(|c| {
-        matches!(c.id.as_str(), "cc.former-item" | "cc.managed-key")
-            && c.status == CheckStatus::Warn
-    }) {
+    let checks = f.checks();
+    let warned: Vec<_> = checks
+        .iter()
+        .filter(|c| {
+            matches!(c.id.as_str(), "cc.former-item" | "cc.managed-key")
+                && c.status == CheckStatus::Warn
+        })
+        .collect();
+    let mut ids: Vec<_> = warned.iter().map(|c| c.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["cc.former-item", "cc.managed-key"]);
+    for c in warned {
         let fix = c.fix.as_deref().unwrap();
         assert!(!fix.contains("find-generic-password"), "{}: {fix}", c.id);
         assert!(fix.contains("unlock"), "{}: {fix}", c.id);

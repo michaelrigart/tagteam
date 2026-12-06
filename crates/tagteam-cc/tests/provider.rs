@@ -698,9 +698,16 @@ fn claude_code_has_every_capability_and_the_kind_table() {
             transcripts: true,
         }
     );
-    for kind in f.cc.credential_kinds() {
-        assert_eq!(f.cc.kind_traits(kind), tagteam_cc::shape::kind_traits(kind));
-    }
+    assert_eq!(f.cc.credential_kinds(), ["oauth", "setup_token", "api_key"]);
+    assert_eq!(
+        f.cc.kind_traits("setup_token"),
+        KindTraits {
+            refreshable: false,
+            managed_key_axis: false,
+            default_email_prefix: Some("setup-token"),
+            display: Some("setup token"),
+        }
+    );
     assert_eq!(
         f.cc.kind_traits("api_key"),
         KindTraits {
@@ -766,7 +773,7 @@ fn claude_code_s_live_locks_share_the_nine_second_budget_of_section_9_1() {
 }
 
 #[test]
-fn the_stages_are_taken_separately_and_released_config_first() {
+fn the_credential_stage_skips_the_config_lock_and_dropping_the_live_locks_releases_all_three() {
     let f = fx();
     let paths = CcPaths::resolve(&f.env);
     let g = MutationGuard::acquire(&f.env, Duration::from_secs(1)).unwrap();
