@@ -95,7 +95,38 @@ cargo install --path crates/tagteam --locked
 This puts `tagteam` in `~/.cargo/bin`. To build without installing, run
 `cargo build --release -p tagteam`; the binary is `target/release/tagteam`.
 
-Shell completions for bash, zsh and fish are printed by `tagteam completions <shell>`.
+### Shell completions
+
+`tagteam completions <shell>` prints a completion script for bash, zsh or fish. No install
+method sets one up, Homebrew included. For zsh, write the script to a directory of its own:
+
+```sh
+mkdir -p ~/.zfunc
+tagteam completions zsh >| ~/.zfunc/_tagteam
+```
+
+Then add this line to `~/.zshenv`, creating the file if there is none; if you set `ZDOTDIR`,
+add it to `$ZDOTDIR/.zshenv` too, which zsh reads in its place once `ZDOTDIR` is set. zsh reads
+that file before anything that runs `compinit`, such as `~/.zshrc` or a framework like Oh My
+Zsh, so the directory is on `fpath` whichever of them runs it. The line adds the directory only
+if `fpath` lacks it, because a shell started from another one can inherit `fpath` (Homebrew's
+`brew shellenv` exports it):
+
+```sh
+(( ${fpath[(Ie)$HOME/.zfunc]} )) || fpath=(~/.zfunc $fpath)
+```
+
+Open a new shell, type `tagteam` and a space, and press Tab. If Tab does not offer tagteam's
+commands:
+
+- If `whence -w compdef` prints `compdef: none`, nothing runs `compinit`. Add
+  `autoload -Uz compinit && compinit` at the end of `~/.zshrc` and open another shell.
+- Otherwise run `rm -f "$_comp_dumpfile"`, which deletes the completion cache `compinit` read,
+  and open another shell.
+
+The script is a snapshot of the installed version: after upgrading tagteam, run the
+`tagteam completions zsh` line again. Its `>|` replaces the old file even where the `noclobber`
+option is set.
 
 ## Quick start
 
@@ -496,8 +527,9 @@ tagteam purge --keychain-orphans # macOS: also delete leftover `tagteam` Keychai
 
 Purge keeps your `config.toml`, the lock files and the emptied store file. To remove them,
 delete the `tagteam` directories under `~/.config`, `~/.local/share` and `~/.local/state` (or
-their `XDG_*` equivalents). Also remove the `statusLine` entry from Claude Code's `settings.json` and the
-`shell-init` line from your shell rc file if you added them. tagteam never edited those.
+their `XDG_*` equivalents). Also remove the `statusLine` entry from Claude Code's `settings.json`, the
+`shell-init` line from your shell rc file and the zsh completion script `~/.zfunc/_tagteam` if you
+added them. tagteam never edited those.
 
 Then remove the program:
 
