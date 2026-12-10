@@ -125,8 +125,8 @@ commands:
   must belong to you or root. Fix them and open another shell.
 - If `whence -w compdef` prints `compdef: none`, `compinit` did not run, or stopped at its
   question about insecure directories. If no startup file runs `compinit`, add
-  `autoload -Uz compinit && compinit` at the end of `~/.zshrc`; otherwise fix the paths
-  `compaudit` prints. Then open another shell.
+  `autoload -Uz compinit && compinit` at the end of `~/.zshrc`; otherwise run `compaudit` with
+  no directory and fix the paths it prints. Then open another shell.
 - Otherwise run `rm -f "$_comp_dumpfile"`, which deletes the completion cache `compinit` read,
   and open another shell.
 
