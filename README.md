@@ -102,7 +102,7 @@ method sets one up, Homebrew included. For zsh, write the script to a directory 
 
 ```sh
 mkdir -p ~/.zfunc
-tagteam completions zsh >| ~/.zfunc/.tagteam.tmp && mv -f ~/.zfunc/.tagteam.tmp ~/.zfunc/_tagteam
+completion=$(tagteam completions zsh) && print -r -- "$completion" >| ~/.zfunc/_tagteam
 ```
 
 Then add this line to `~/.zshenv`, creating the file if there is none; if you set `ZDOTDIR`,
@@ -129,9 +129,9 @@ commands:
   and open another shell.
 
 The script is a snapshot of the installed version: after upgrading tagteam, run the
-`tagteam completions zsh` line again. It writes the script to a temporary file and moves it over
-`_tagteam` only if `tagteam` succeeds, so a failed run keeps the working script; its `>|`
-overwrites a temporary file an earlier failed run left, even where the `noclobber` option is set.
+`tagteam completions zsh` line again. It writes `_tagteam` only once `tagteam` has succeeded, so
+a failed run keeps the working script, and its `>|` replaces the old file even where the
+`noclobber` option is set.
 
 ## Quick start
 
