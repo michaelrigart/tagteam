@@ -13,6 +13,11 @@ with the one before, so any release may contain breaking changes. Each section s
   account `claude-code-user`, as any name outside `[a-zA-Z0-9._-]` does, instead of an empty
   account name.
 
+### Security
+
+- serde_json is updated to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659).
+
 ## [20261130.1234.0] - 2026-11-30
 
 ### Added
