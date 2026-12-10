@@ -119,12 +119,14 @@ if `fpath` lacks it, because a shell started from another one can inherit `fpath
 Open a new shell, type `tagteam` and a space, and press Tab. If Tab does not offer tagteam's
 commands:
 
-- If `whence -w compdef` prints `compdef: none`, nothing runs `compinit`. Add
-  `autoload -Uz compinit && compinit` at the end of `~/.zshrc` and open another shell.
-- If `compaudit` prints `~/.zfunc`, your home directory or `~/.zfunc/_tagteam`, `compinit`
-  skips `~/.zfunc` as insecure, and deleting its cache does not help. Each directory it names
-  must belong to you and be writable only by you (`chmod go-w` it), and the script must belong
-  to you; then open another shell.
+- If `autoload -Uz compaudit && compaudit ~/.zfunc` prints `~/.zfunc` or `~/.zfunc/_tagteam`,
+  `compinit` does not load the script, and deleting its cache does not help. `~/.zfunc` must
+  belong to you or root and be writable by no one else (`chmod go-w ~/.zfunc`), and `_tagteam`
+  must belong to you or root. Fix them and open another shell.
+- If `whence -w compdef` prints `compdef: none`, `compinit` did not run, or stopped at its
+  question about insecure directories. If no startup file runs `compinit`, add
+  `autoload -Uz compinit && compinit` at the end of `~/.zshrc`; otherwise fix the paths
+  `compaudit` prints. Then open another shell.
 - Otherwise run `rm -f "$_comp_dumpfile"`, which deletes the completion cache `compinit` read,
   and open another shell.
 
