@@ -124,7 +124,7 @@ commands:
   belong to you or root and be writable by no one else (`chmod go-w ~/.zfunc`), and `_tagteam`
   must belong to you or root. Fix them and open another shell.
 - If `whence -w compdef` prints `compdef: none`, `compinit` did not run, or stopped at its
-  question about insecure directories. If no startup file runs `compinit`, add
+  question about insecure directories or files. If no startup file runs `compinit`, add
   `autoload -Uz compinit && compinit` at the end of `~/.zshrc`; otherwise run
   `autoload -Uz compaudit && compaudit` with no directory and fix the paths it prints. Then
   open another shell.
