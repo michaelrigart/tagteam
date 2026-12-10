@@ -102,7 +102,7 @@ method sets one up, Homebrew included. For zsh, write the script to a directory 
 
 ```sh
 mkdir -p ~/.zfunc
-tagteam completions zsh >| ~/.zfunc/_tagteam
+completion=$(tagteam completions zsh) && printf '%s\n' "$completion" >| ~/.zfunc/_tagteam
 ```
 
 Then add this line to `~/.zshenv`, creating the file if there is none; if you set `ZDOTDIR`,
@@ -119,14 +119,22 @@ if `fpath` lacks it, because a shell started from another one can inherit `fpath
 Open a new shell, type `tagteam` and a space, and press Tab. If Tab does not offer tagteam's
 commands:
 
-- If `whence -w compdef` prints `compdef: none`, nothing runs `compinit`. Add
-  `autoload -Uz compinit && compinit` at the end of `~/.zshrc` and open another shell.
+- If `autoload -Uz compaudit && compaudit ~/.zfunc` prints `~/.zfunc` or `~/.zfunc/_tagteam`,
+  `compinit` does not load the script, and deleting its cache does not help. `~/.zfunc` must
+  belong to you or root and be writable by no one else (`chmod go-w ~/.zfunc`), and `_tagteam`
+  must belong to you or root. Fix them and open another shell.
+- If `whence -w compdef` prints `compdef: none`, `compinit` did not run, or stopped at its
+  question about insecure directories or files. If no startup file runs `compinit`, add
+  `autoload -Uz compinit && compinit` at the end of `~/.zshrc`; otherwise run
+  `autoload -Uz compaudit && compaudit` with no directory and fix the paths it prints. Then
+  open another shell.
 - Otherwise run `rm -f "$_comp_dumpfile"`, which deletes the completion cache `compinit` read,
   and open another shell.
 
 The script is a snapshot of the installed version: after upgrading tagteam, run the
-`tagteam completions zsh` line again. Its `>|` replaces the old file even where the `noclobber`
-option is set.
+`tagteam completions zsh` line again. It writes `_tagteam` only once `tagteam` has succeeded, so
+a failed run keeps the working script, and its `>|` replaces the old file even where the
+`noclobber` option is set.
 
 ## Quick start
 
