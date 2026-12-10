@@ -102,7 +102,7 @@ method sets one up, Homebrew included. For zsh, write the script to a directory 
 
 ```sh
 mkdir -p ~/.zfunc
-completion=$(tagteam completions zsh) && print -r -- "$completion" >| ~/.zfunc/_tagteam
+completion=$(tagteam completions zsh) && printf '%s\n' "$completion" >| ~/.zfunc/_tagteam
 ```
 
 Then add this line to `~/.zshenv`, creating the file if there is none; if you set `ZDOTDIR`,
