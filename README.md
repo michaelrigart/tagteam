@@ -121,6 +121,10 @@ commands:
 
 - If `whence -w compdef` prints `compdef: none`, nothing runs `compinit`. Add
   `autoload -Uz compinit && compinit` at the end of `~/.zshrc` and open another shell.
+- If `compaudit` prints `~/.zfunc`, your home directory or `~/.zfunc/_tagteam`, `compinit`
+  skips `~/.zfunc` as insecure, and deleting its cache does not help. Each directory it names
+  must belong to you and be writable only by you (`chmod go-w` it), and the script must belong
+  to you; then open another shell.
 - Otherwise run `rm -f "$_comp_dumpfile"`, which deletes the completion cache `compinit` read,
   and open another shell.
 
