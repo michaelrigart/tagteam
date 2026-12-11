@@ -160,7 +160,9 @@ changelog says, not that tagteam verified the variable.
 - **The variable is not verified live.** The dialog does not reproduce on 2.1.345, so no run
   showed the variable working, or `settings.json`'s `env` carrying it. The README says what the
   changelog says. The PR's "Check by hand" asks Michael, the next time the dialog appears, to
-  set the variable and confirm that the session continues, and whether it continues in a copy.
+  start a fresh `claude` with the variable already set (a running process does not take it up),
+  send a message, switch again, and confirm that this session continues without the dialog, and
+  whether it continues in a copy.
 - **Claude Code renames or drops the variable.** Nothing catches this by itself: the weekly
   drift job reports only names no `known-env` entry matches, not an entry whose name is gone.
   The cost is a stale note and README paragraph that recommend a variable with no effect; a
