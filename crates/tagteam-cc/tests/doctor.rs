@@ -118,12 +118,14 @@ fn logged_in(email: &str, org: &str) -> Captured {
     )
 }
 
+#[track_caller]
 fn one<'c>(checks: &'c [Check], id: &str) -> &'c Check {
     let all: Vec<&Check> = checks.iter().filter(|c| c.id == id).collect();
     assert_eq!(all.len(), 1, "{id}: {checks:#?}");
     all[0]
 }
 
+#[track_caller]
 fn none(checks: &[Check], id: &str) {
     assert!(checks.iter().all(|c| c.id != id), "{id}: {checks:#?}");
 }
@@ -544,6 +546,27 @@ fn two_accounts_without_the_account_dialog_switch_get_a_note() {
 
     fs::write(&settings, json!({"env": {ACCOUNT_DIALOG: 1}}).to_string()).unwrap();
     one(&f.checks_for(2), "cc.env.account-dialog");
+}
+
+#[test]
+fn a_settings_file_that_is_a_pipe_is_not_read_and_sets_nothing() {
+    let f = fx();
+    let settings = f.settings_path();
+    let c = std::ffi::CString::new(settings.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        s.spawn(|| tx.send(f.checks_for(2)).unwrap());
+        let checks = rx.recv_timeout(Duration::from_secs(5));
+        if checks.is_err() {
+            // A reader is blocked on the pipe: opening and closing its write end ends the read.
+            drop(fs::OpenOptions::new().write(true).open(&settings));
+        }
+        one(
+            &checks.expect("doctor waited on a pipe"),
+            "cc.env.account-dialog",
+        );
+    });
 }
 
 #[test]

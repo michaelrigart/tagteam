@@ -488,9 +488,14 @@ fn environment(env: &Env, out: &mut Vec<Check>) {
 }
 
 /// Whether the user `settings.json` in `config_home` sets `name` to the string `1` under `env`.
-/// A file that is missing, unreadable or not JSON sets nothing.
+/// A file that is missing, unreadable, not JSON or not a regular file sets nothing: only a
+/// regular file is read, since reading a pipe would wait for its writer.
 fn settings_env_is_one(config_home: &Path, name: &str) -> bool {
-    fs::read(config_home.join("settings.json"))
+    let path = config_home.join("settings.json");
+    if !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .is_some_and(|v| v["env"][name] == "1")
