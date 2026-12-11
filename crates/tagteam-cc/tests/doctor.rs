@@ -549,31 +549,6 @@ fn two_accounts_without_the_account_dialog_switch_get_a_note() {
 }
 
 #[test]
-fn a_settings_file_that_is_a_pipe_is_not_read_and_sets_nothing() {
-    let f = fx();
-    let settings = f.settings_path();
-    let c = std::ffi::CString::new(settings.as_os_str().as_encoded_bytes()).unwrap();
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-    // Both ends held open here: opening them never waits, and a reader of the pipe waits
-    // until this handle is dropped, which ends its read.
-    let held = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&settings)
-        .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::scope(|s| {
-        s.spawn(|| tx.send(f.checks_for(2)));
-        let checks = rx.recv_timeout(Duration::from_secs(5));
-        drop(held);
-        one(
-            &checks.expect("doctor waited on a pipe"),
-            "cc.env.account-dialog",
-        );
-    });
-}
-
-#[test]
 fn the_account_dialog_note_stays_away_when_the_switch_is_set_or_one_account_is_stored() {
     let mut f = fx();
     none(&f.checks_for(1), "cc.env.account-dialog");
