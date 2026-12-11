@@ -180,3 +180,10 @@ changelog says, not that tagteam verified the variable.
   not tagteam's file (§2).
 - **A second compat test account and an automated live check.** A new login flow and pty
   driving for a dialog that does not reproduce; not worth it now.
+
+## After sign-off
+
+- **2026-12-11, Michael, in the line's pane ("yes"):** the line may edit one test expectation in
+  `crates/tagteam/src/app/context.rs`, outside `May touch`. The variable has to be among the
+  provider's captured variables (`VARS.captured`) for an exported value to reach the check of
+  §3, and that file's unit test pins the captured list. Nothing else in the file changes.

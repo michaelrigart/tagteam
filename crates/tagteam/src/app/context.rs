@@ -783,6 +783,7 @@ mod tests {
                 "CLAUDE_CONFIG_DIR",
                 "CLAUDECODE",
                 "CLAUDE_CODE_SESSION_ID",
+                "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG",
                 "PATH"
             ]
         );
