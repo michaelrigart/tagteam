@@ -122,22 +122,35 @@ doctor's summary for every user with two accounts. The existing `cc.env` "ok" li
 - **Message:** "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG is not set: Claude Code 2.1.339 and later can
   stop a running session after a switch and ask which account continues it ("This session
   belongs to another account")".
-- **Fix:** "set CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 in the shell that starts `claude`, or under
-  `env` in <config home>/settings.json", with the resolved path.
+- **Fix:** "set CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 in the shell that starts `claude`, or add
+  "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1" (a string) under "env" in <config home>/settings.json",
+  with the resolved path.
 
-Tests, in `crates/tagteam-cc/tests/doctor.rs`, one per table row plus: the variable in the
-environment with another value (`0`) gives the note; `settings.json` with the string `"1"`
-gives none; `settings.json` that is not JSON gives the note. `crates/tagteam-engine/tests/doctor.rs`
-gets one case showing the engine passes the stored count. Each test fails with the check
-reverted.
+Tests, in `crates/tagteam-cc/tests/doctor.rs`. Each names the regression it catches, and is
+shown to fail under it before the PR:
+
+| Case (2 accounts unless said) | Expect | Fails when |
+|---|---|---|
+| variable nowhere | the note, with its text and fix | the check is removed |
+| environment `0`, no `settings.json` | the note | any value counts as set |
+| `settings.json` is not JSON | the note | a bad file is an error or counts as set |
+| `settings.json` holds the number `1` | the note | a non-string counts as set |
+| environment `1`, no `settings.json` | no note | the environment is ignored |
+| `settings.json` holds the string `"1"`, environment unset | no note | the file is ignored |
+| 1 account, variable nowhere | no note | the account condition is dropped |
+
+`crates/tagteam-engine/tests/doctor.rs` gets one case: with two stored accounts and the variable
+nowhere, doctor's report holds the note; with one, it does not. It fails when the engine passes
+a fixed count.
 
 ## 4. README and changelog
 
 In "Quick start", after "A running Claude Code session picks up the new login…", one paragraph:
 since Claude Code 2.1.339 a running session may stop after a switch and ask which account
 continues it; `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` turns that off; set it in the shell that
-starts `claude` or under `env` in Claude Code's `settings.json`; `tagteam doctor` notes when it is
-missing. "Automatic switching" gets one sentence pointing there. The text claims only what the
+starts `claude`, or in Claude Code's `settings.json`, shown as the exact entry
+`"env": { "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1" }` with the value a string; `tagteam doctor`
+notes when it is missing. "Automatic switching" gets one sentence pointing there. The text claims only what the
 changelog says, not that tagteam verified the variable.
 
 `CHANGELOG.md`, Unreleased, Added: the doctor note and the README paragraph, in one entry.
@@ -148,9 +161,11 @@ changelog says, not that tagteam verified the variable.
   showed the variable working, or `settings.json`'s `env` carrying it. The README says what the
   changelog says. The PR's "Check by hand" asks Michael, the next time the dialog appears, to
   set the variable and confirm that the session continues, and whether it continues in a copy.
-- **Claude Code renames or drops the variable.** The weekly drift job compares `known-env` with
-  the newest `claude`; a `known` name that vanished is that job's finding, and the note's text
-  is then changed with it.
+- **Claude Code renames or drops the variable.** Nothing catches this by itself: the weekly
+  drift job reports only names no `known-env` entry matches, not an entry whose name is gone.
+  The cost is a stale note and README paragraph that recommend a variable with no effect; a
+  renamed variable does show up there as unclassified. Accepted: teaching the drift job to
+  report vanished names is the drift line's kind of work, outside this spec.
 - **The note nags someone who chose "don't ask again".** That choice is undocumented state
   tagteam does not read; the note is `Info` and names its fix, so the cost is one line.
 
