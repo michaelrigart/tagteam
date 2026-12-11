@@ -55,9 +55,6 @@ table; this plan does not repeat them.
   `1`, or `settings.json` in `paths.config_home` parses as JSON and `/env/<NAME>` is the string
   `"1"`; any read or parse failure counts as not set. Not set: push the `Info` check with §3's
   message and fix. `environment` and its `cc.env` rule are untouched.
-- [ ] **The capture.** The binary puts only declared variables into `Env.vars`, so add the name
-  to `VARS.captured` in `crates/tagteam-cc/src/provider.rs`, as a constant the check shares;
-  without it an exported variable never reaches `env.var`.
   At this step the engine's call passes a literal `0`, only so the workspace compiles.
 - [ ] **The engine and CLI tests, before the wiring.** In
   `crates/tagteam-engine/tests/doctor.rs`: with `fx.add` twice the report holds one
@@ -66,11 +63,14 @@ table; this plan does not repeat them.
   the new entry directly after `cc.env`: id `cc.env.account-dialog`, provider `claude-code`,
   status `info`, and its fix with the root replaced as the test already does. A second CLI
   test runs the same two-account fixture with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` in the
-  child's environment and expects no such entry; it fails when the name is taken out of
-  `VARS.captured`. Run both files with the literal `0` still in place: the two-account
-  assertions fail.
+  child's environment and expects no such entry. Run both files with the literal `0` still in
+  place: the two-account assertions that expect the note fail.
 - [ ] **The engine.** In `Engine::doctor`, replace the `0` with the count of
   `run.all_accounts()` rows whose `provider` is `p.id()` (`0` when `all_accounts()` is `None`).
+  Run the two files again: the note assertions pass, and the exported-variable CLI test now
+  fails, because the binary puts only declared variables into `Env.vars`.
+- [ ] **The capture.** Add the name to `VARS.captured` in `crates/tagteam-cc/src/provider.rs`,
+  as a constant the check shares. The exported-variable CLI test passes.
 - [ ] **Run** `cargo test -p tagteam-cc --test doctor`, `cargo test -p tagteam-engine --test
   doctor`, `cargo test -p tagteam --features test-support --test doctor_cli` (the file is gated
   on that feature; check that the run reports its tests, not zero), and `cargo clippy
