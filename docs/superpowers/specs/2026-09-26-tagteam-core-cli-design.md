@@ -3204,6 +3204,11 @@ for a check that is not a provider's, and `fix` is null when there is nothing to
   - a non-production OAuth switch (Appendix A.1) → warn
   - any variable that `run` scrubs because it supplies, points at or redirects a login (§12.5)
     → warn, naming it
+  - with two or more stored accounts, `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` not `1` in that
+    environment nor, as the string `"1"`, under `env` in the config home's `settings.json` →
+    info (`cc.env.account-dialog`), naming both places: CC 2.1.339 and later can stop a
+    running session after a switch and ask which account continues it. *(Added by the
+    [account-dialog spec](2026-12-11-tagteam-account-dialog-design.md) §3.)*
 - **The default home's login,** by `claude auth status` (Appendix A.7) with a 10 s timeout, in
   the outer home's environment inside a run shell (§12.8). When that home's global config does
   not exist, doctor does not run it, since it would create the config (A.7), and reports
