@@ -2,7 +2,7 @@
 
 **Status:** Approved
 **Date:** 2026-12-11
-**Sign-off:** pending
+**Sign-off:** Michael, 2026-12-11, in the line's pane: "ok"
 **Size:** about 90 lines of non-test code, in one increment. It rests on the files in Scope: one
 new `doctor` check beside `environment` in `crates/tagteam-cc/src/doctor.rs` (the
 `keychain.file_fallback` change added a comparable check and trait argument), one argument on
