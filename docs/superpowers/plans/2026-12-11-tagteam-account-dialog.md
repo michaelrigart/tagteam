@@ -34,7 +34,8 @@ table; this plan does not repeat them.
 
 **Files:** `crates/tagteam-provider/src/provider.rs`, `crates/tagteam-cc/src/provider.rs`,
 `crates/tagteam-cc/src/doctor.rs`, `crates/tagteam-cc/tests/doctor.rs`,
-`crates/tagteam-engine/src/doctor/mod.rs`, `crates/tagteam-engine/tests/doctor.rs`.
+`crates/tagteam-engine/src/doctor/mod.rs`, `crates/tagteam-engine/tests/doctor.rs`,
+`crates/tagteam/tests/doctor_cli.rs`.
 
 - [ ] **Tests first, in `crates/tagteam-cc/tests/doctor.rs`.** Give `Fx` a
   `checks_for(accounts: usize)` beside `checks()`; `checks()` and `checks_with()` pass `0`, so
@@ -54,13 +55,20 @@ table; this plan does not repeat them.
   `1`, or `settings.json` in `paths.config_home` parses as JSON and `/env/<NAME>` is the string
   `"1"`; any read or parse failure counts as not set. Not set: push the `Info` check with §3's
   message and fix. `environment` and its `cc.env` rule are untouched.
-- [ ] **The engine.** In `Engine::doctor`, pass the count of `run.all_accounts()` rows whose
-  `provider` is `p.id()` (`0` when `all_accounts()` is `None`).
-- [ ] **The engine test,** in `crates/tagteam-engine/tests/doctor.rs`: with `fx.add` twice the
-  report holds one `cc.env.account-dialog` under the Claude Code provider; with it once, none.
+  At this step the engine's call passes a literal `0`, only so the workspace compiles.
+- [ ] **The engine and CLI tests, before the wiring.** In
+  `crates/tagteam-engine/tests/doctor.rs`: with `fx.add` twice the report holds one
+  `cc.env.account-dialog` under the Claude Code provider; with it once, none. In
+  `crates/tagteam/tests/doctor_cli.rs`, `the_json_shape_of_a_fixture_with_two_accounts` expects
+  the new entry directly after `cc.env`: id `cc.env.account-dialog`, provider `claude-code`,
+  status `info`, and its fix with the root replaced as the test already does. Run both with the
+  literal `0` still in place: the two-account assertions fail.
+- [ ] **The engine.** In `Engine::doctor`, replace the `0` with the count of
+  `run.all_accounts()` rows whose `provider` is `p.id()` (`0` when `all_accounts()` is `None`).
 - [ ] **Run** `cargo test -p tagteam-cc --test doctor`, `cargo test -p tagteam-engine --test
-  doctor`, `cargo test -p tagteam --test doctor_cli`, and `cargo clippy --workspace
-  --all-targets`.
+  doctor`, `cargo test -p tagteam --features test-support --test doctor_cli` (the file is gated
+  on that feature; check that the run reports its tests, not zero), and `cargo clippy
+  --workspace --all-targets --locked --features tagteam/test-support -- -D warnings`.
 - [ ] **Revert checks,** each applied, run and restored, never committed. Every row of the
   spec's "Fails when" column is produced once: remove the `account_dialog` call; accept any
   environment value; accept any JSON value; treat a parse failure as set; skip the environment
@@ -86,8 +94,12 @@ table; this plan does not repeat them.
   added by this spec, and the `doctor_checks` signature where §13.6 or §4.5 shows it, as far as
   that text already tracks the later arguments.
 
-**Done when:** `rg -n CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG README.md CHANGELOG.md
-crates/tagteam-cc/compat/known-env` finds each file, and `cargo test -p tagteam-cc` passes.
+**Done when:** each of these finds exactly one line, and `cargo test -p tagteam-cc` passes:
+
+- `rg -nx 'known CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG' crates/tagteam-cc/compat/known-env`
+- `rg -n 'cc\.env\.account-dialog' docs/superpowers/specs/2026-09-26-tagteam-core-cli-design.md`
+- `rg -n '"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"' README.md`
+- `rg -c 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG' CHANGELOG.md`
 
 ## After the tasks
 
