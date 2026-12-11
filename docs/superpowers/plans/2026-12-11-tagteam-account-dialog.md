@@ -15,7 +15,7 @@ the rows it already read.
 **Tech stack:** Rust, cargo workspace (`crates/*`); `serde_json` is already a dependency of
 `tagteam-cc`.
 
-**Status:** In progress
+**Status:** Implemented — #83
 
 **Spec:** `docs/superpowers/specs/2026-12-11-tagteam-account-dialog-design.md` (signed at
 `9debd841dd40de9007a1f9edafc6d3f0a3598fc5`). The spec's §3 holds the exact message, fix and test

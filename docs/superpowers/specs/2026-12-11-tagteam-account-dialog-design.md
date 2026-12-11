@@ -1,6 +1,6 @@
 # tagteam — Claude Code's account dialog after a switch
 
-**Status:** Approved
+**Status:** Implemented — https://github.com/michaelrigart/tagteam/pull/83
 **Date:** 2026-12-11
 **Sign-off:** Michael, 2026-12-11, in the line's pane: "ok"
 **Size:** about 90 lines of non-test code, in one increment. It rests on the files in Scope: one
