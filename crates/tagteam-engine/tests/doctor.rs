@@ -144,6 +144,16 @@ fn tagteam_s_own_findings_come_first_then_each_provider_s() {
 }
 
 #[test]
+fn the_provider_s_checks_are_told_how_many_accounts_it_has() {
+    let fx = Fx::new();
+    fx.add("a@x.co", "rt-a");
+    assert!(found(&doctor(&fx), "cc.env.account-dialog").is_empty());
+    fx.add("b@x.co", "rt-b");
+    let r = doctor(&fx);
+    assert_eq!(under(&r, "cc.env.account-dialog").0, Some(&cc()));
+}
+
+#[test]
 fn an_unknown_provider_is_refused_and_a_named_one_narrows_the_report() {
     let ff = FakeFx::new();
     ff.fx.add("a@x.co", "rt-a");

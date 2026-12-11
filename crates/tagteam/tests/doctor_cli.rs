@@ -205,9 +205,27 @@ fn the_json_shape_of_a_fixture_with_two_accounts() {
             cc("cc.keychain", "ok"),
             cc("cc.keychain-account", "ok"),
             cc("cc.env", "ok"),
+            json!({"id": "cc.env.account-dialog", "provider": "claude-code", "status": "info",
+                "fix": "set CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 in the shell that starts `claude`, or add \"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\": \"1\" (a string) under \"env\" in <root>/home/.claude/settings.json"}),
             cc("cc.locks", "ok"),
         ]
     );
+}
+
+#[test]
+fn the_exported_account_dialog_switch_reaches_the_check() {
+    let d = tempfile::tempdir().unwrap();
+    two_fresh_accounts(d.path());
+    let out = std_cmd(d.path())
+        .env("PATH", d.path().join("no-bin"))
+        .env("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1")
+        .args(["doctor", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(with_id(&v, "cc.env").len() == 1, "{v}");
+    assert!(with_id(&v, "cc.env.account-dialog").is_empty(), "{v}");
 }
 
 #[test]

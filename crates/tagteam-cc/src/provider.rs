@@ -254,7 +254,11 @@ impl ClaudeCode {
 
 static VARS: ProviderVars = ProviderVars {
     homes: &[env::CONFIG_DIR, env::SECURE_STORAGE_DIR],
-    captured: &["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"],
+    captured: &[
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        env::DISABLE_ACCOUNT_DIALOG,
+    ],
     unit: &[env::CONFIG_DIR, env::SECURE_STORAGE_DIR],
     session_id: Some("CLAUDE_CODE_SESSION_ID"),
 };
@@ -908,8 +912,9 @@ impl Provider for ClaudeCode {
         spawner: &dyn ProcessSpawner,
         cancel: &Cancel,
         file_fallback: bool,
+        accounts: usize,
     ) -> Vec<Check> {
-        doctor::checks(&self.live, env, spawner, cancel, file_fallback)
+        doctor::checks(&self.live, env, spawner, cancel, file_fallback, accounts)
     }
 
     /// The state of the Keychain `cc.keychain` asks about: only on macOS does CC use one.

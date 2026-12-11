@@ -16,8 +16,8 @@ use tagteam_provider::{Cancel, Check, Env, Keychain, LockState, Read};
 
 use crate::config;
 use crate::env::{
-    CONFIG_DIR, SECURE_STORAGE_DIR, config_dir, securestorage_dir, set_config_dir,
-    set_securestorage_dir,
+    CONFIG_DIR, DISABLE_ACCOUNT_DIALOG, SECURE_STORAGE_DIR, config_dir, securestorage_dir,
+    set_config_dir, set_securestorage_dir,
 };
 use crate::live::{LiveStore, Platform, holds_login, read_primary_api_key};
 use crate::locks::{CONFIG_STALE, CRED_STALE, STORAGE_WRITE_STALE};
@@ -117,6 +117,7 @@ pub(crate) fn checks(
     spawner: &dyn ProcessSpawner,
     cancel: &Cancel,
     file_fallback: bool,
+    accounts: usize,
 ) -> Vec<Check> {
     let mut out = Vec::new();
     let paths = CcPaths::resolve(env);
@@ -142,6 +143,7 @@ pub(crate) fn checks(
         out.push(keychain_fallback(&paths));
     }
     environment(env, &mut out);
+    account_dialog(env, &paths, accounts, &mut out);
     // `claude auth status` reads the stored login, which a keychain that is locked, or whose
     // state cannot be told, would ask SecurityAgent to unlock (§13.6): `cc.keychain` has said
     // that what reads it is skipped.
@@ -483,6 +485,39 @@ fn environment(env: &Env, out: &mut Vec<Check>) {
             "no variable redirects Claude Code's login or its names",
         ));
     }
+}
+
+/// Whether the user `settings.json` in `config_home` sets `name` to the string `1` under `env`.
+/// A file that is missing, unreadable or not JSON sets nothing.
+fn settings_env_is_one(config_home: &Path, name: &str) -> bool {
+    fs::read(config_home.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|v| v["env"][name] == "1")
+}
+
+/// Claude Code's account dialog (2.1.339): with `accounts` to switch between, a running
+/// session can stop after a switch unless `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` reaches it,
+/// from the environment or from the user settings.
+fn account_dialog(env: &Env, paths: &CcPaths, accounts: usize, out: &mut Vec<Check>) {
+    if accounts < 2
+        || env.var(DISABLE_ACCOUNT_DIALOG).is_some_and(|v| v == "1")
+        || settings_env_is_one(&paths.config_home, DISABLE_ACCOUNT_DIALOG)
+    {
+        return;
+    }
+    out.push(
+        Check::info(
+            "cc.env.account-dialog",
+            format!(
+                "{DISABLE_ACCOUNT_DIALOG} is not set: Claude Code 2.1.339 and later can stop a running session after a switch and ask which account continues it (\"This session belongs to another account\")"
+            ),
+        )
+        .fix(format!(
+            "set {DISABLE_ACCOUNT_DIALOG}=1 in the shell that starts `claude`, or add \"{DISABLE_ACCOUNT_DIALOG}\": \"1\" (a string) under \"env\" in {}",
+            paths.config_home.join("settings.json").display()
+        )),
+    );
 }
 
 /// Where to run `claude auth status` by hand: in the home doctor checked, and outside any

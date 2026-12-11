@@ -64,7 +64,19 @@ impl Fx {
 
     fn checks_with(&self, file_fallback: bool) -> Vec<Check> {
         self.cc
-            .doctor_checks(&self.env, &self.spawner, &Cancel::new(), file_fallback)
+            .doctor_checks(&self.env, &self.spawner, &Cancel::new(), file_fallback, 0)
+    }
+
+    /// The checks with `accounts` stored for the provider.
+    fn checks_for(&self, accounts: usize) -> Vec<Check> {
+        self.cc
+            .doctor_checks(&self.env, &self.spawner, &Cancel::new(), true, accounts)
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        CcPaths::resolve(&self.env)
+            .config_home
+            .join("settings.json")
     }
 
     /// A home Claude Code has been started in: its global config exists (§13.6 runs
@@ -492,6 +504,63 @@ fn variables_that_redirect_the_login_warn_each_by_name() {
 fn a_clean_environment_passes() {
     let f = fx();
     assert_eq!(one(&f.checks(), "cc.env").status, CheckStatus::Ok);
+}
+
+const ACCOUNT_DIALOG: &str = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+
+#[test]
+fn two_accounts_without_the_account_dialog_switch_get_a_note() {
+    let mut f = fx();
+    let settings = f.settings_path();
+    let checks = f.checks_for(2);
+    let c = one(&checks, "cc.env.account-dialog");
+    assert_eq!(c.status, CheckStatus::Info);
+    assert_eq!(
+        c.message,
+        "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG is not set: Claude Code 2.1.339 and later can stop a running session after a switch and ask which account continues it (\"This session belongs to another account\")"
+    );
+    assert_eq!(
+        c.fix.as_deref(),
+        Some(
+            format!(
+                "set CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 in the shell that starts `claude`, or add \"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\": \"1\" (a string) under \"env\" in {}",
+                settings.display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        one(&checks, "cc.env").status,
+        CheckStatus::Ok,
+        "the note leaves `cc.env` as it was"
+    );
+
+    f.env.vars.insert(ACCOUNT_DIALOG.into(), "0".into());
+    one(&f.checks_for(2), "cc.env.account-dialog");
+    f.env.vars.remove(ACCOUNT_DIALOG);
+
+    fs::write(&settings, "not json").unwrap();
+    one(&f.checks_for(2), "cc.env.account-dialog");
+
+    fs::write(&settings, json!({"env": {ACCOUNT_DIALOG: 1}}).to_string()).unwrap();
+    one(&f.checks_for(2), "cc.env.account-dialog");
+}
+
+#[test]
+fn the_account_dialog_note_stays_away_when_the_switch_is_set_or_one_account_is_stored() {
+    let mut f = fx();
+    none(&f.checks_for(1), "cc.env.account-dialog");
+
+    f.env.vars.insert(ACCOUNT_DIALOG.into(), "1".into());
+    none(&f.checks_for(2), "cc.env.account-dialog");
+    f.env.vars.remove(ACCOUNT_DIALOG);
+
+    fs::write(
+        f.settings_path(),
+        json!({"env": {ACCOUNT_DIALOG: "1"}}).to_string(),
+    )
+    .unwrap();
+    none(&f.checks_for(2), "cc.env.account-dialog");
 }
 
 #[test]

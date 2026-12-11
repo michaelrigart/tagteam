@@ -165,11 +165,15 @@ impl Engine {
             run.login(p.as_ref());
             self.check_cancel()?;
             let id = p.id();
+            let accounts = run
+                .all_accounts()
+                .map_or(0, |rows| rows.iter().filter(|r| r.provider == id).count());
             for check in p.doctor_checks(
                 &self.env,
                 self.spawner.as_ref(),
                 self.cancel(),
                 self.file_fallback() == FileFallback::Allowed,
+                accounts,
             ) {
                 run.push(Some(&id), check);
             }
