@@ -554,14 +554,18 @@ fn a_settings_file_that_is_a_pipe_is_not_read_and_sets_nothing() {
     let settings = f.settings_path();
     let c = std::ffi::CString::new(settings.as_os_str().as_encoded_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    // Both ends held open here: opening them never waits, and a reader of the pipe waits
+    // until this handle is dropped, which ends its read.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&settings)
+        .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::scope(|s| {
-        s.spawn(|| tx.send(f.checks_for(2)).unwrap());
+        s.spawn(|| tx.send(f.checks_for(2)));
         let checks = rx.recv_timeout(Duration::from_secs(5));
-        if checks.is_err() {
-            // A reader is blocked on the pipe: opening and closing its write end ends the read.
-            drop(fs::OpenOptions::new().write(true).open(&settings));
-        }
+        drop(held);
         one(
             &checks.expect("doctor waited on a pipe"),
             "cc.env.account-dialog",
