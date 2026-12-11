@@ -55,14 +55,20 @@ table; this plan does not repeat them.
   `1`, or `settings.json` in `paths.config_home` parses as JSON and `/env/<NAME>` is the string
   `"1"`; any read or parse failure counts as not set. Not set: push the `Info` check with §3's
   message and fix. `environment` and its `cc.env` rule are untouched.
+- [ ] **The capture.** The binary puts only declared variables into `Env.vars`, so add the name
+  to `VARS.captured` in `crates/tagteam-cc/src/provider.rs`, as a constant the check shares;
+  without it an exported variable never reaches `env.var`.
   At this step the engine's call passes a literal `0`, only so the workspace compiles.
 - [ ] **The engine and CLI tests, before the wiring.** In
   `crates/tagteam-engine/tests/doctor.rs`: with `fx.add` twice the report holds one
   `cc.env.account-dialog` under the Claude Code provider; with it once, none. In
   `crates/tagteam/tests/doctor_cli.rs`, `the_json_shape_of_a_fixture_with_two_accounts` expects
   the new entry directly after `cc.env`: id `cc.env.account-dialog`, provider `claude-code`,
-  status `info`, and its fix with the root replaced as the test already does. Run both with the
-  literal `0` still in place: the two-account assertions fail.
+  status `info`, and its fix with the root replaced as the test already does. A second CLI
+  test runs the same two-account fixture with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` in the
+  child's environment and expects no such entry; it fails when the name is taken out of
+  `VARS.captured`. Run both files with the literal `0` still in place: the two-account
+  assertions fail.
 - [ ] **The engine.** In `Engine::doctor`, replace the `0` with the count of
   `run.all_accounts()` rows whose `provider` is `p.id()` (`0` when `all_accounts()` is `None`).
 - [ ] **Run** `cargo test -p tagteam-cc --test doctor`, `cargo test -p tagteam-engine --test
@@ -72,7 +78,8 @@ table; this plan does not repeat them.
 - [ ] **Revert checks,** each applied, run and restored, never committed. Every row of the
   spec's "Fails when" column is produced once: remove the `account_dialog` call; accept any
   environment value; accept any JSON value; treat a parse failure as set; skip the environment
-  read; skip the file read; drop the `accounts < 2` return; pass a fixed `2` from the engine.
+  read; skip the file read; drop the `accounts < 2` return; pass a fixed `2` from the engine; take
+  the name out of `VARS.captured`.
   Record which test failed for each in the ledger.
 
 **Done when:** the focused suites pass, and each mutation above fails the test the spec names.
