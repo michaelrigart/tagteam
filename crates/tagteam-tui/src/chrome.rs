@@ -1864,7 +1864,6 @@ mod tests {
     fn a_toast_keeps_the_pinned_keys_and_the_spinner_on_its_right() {
         // §5.5: the toast replaces the left side; the spinner moves right of it, before the
         // pinned two, in accent.
-        // The alias keeps the spinner's label as short as these widths are drawn for.
         let aliased = || {
             let mut accounts = many(2);
             accounts[0].row.alias = Some("a1".into());

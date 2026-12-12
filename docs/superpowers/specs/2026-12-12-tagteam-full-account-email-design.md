@@ -109,8 +109,8 @@ Rejected: lifting D6.2's promise so that a notification names the address in ful
 A passage that states the rule is edited to the new one and marked
 `*(Amended by the full-account-email spec.)*`:
 
-- Redesign §5.3 (account names), and §11.4: both table rows for an automatic switch and the
-  naming sentence under the table.
+- Redesign §5.3 (account names), §7.4's sentence on the lane gutter, and §11.4: both table rows
+  for an automatic switch, the `add` / `import` row and the naming sentence under the table.
 - The autoswitch-ceiling spec
   ([`2026-11-11-tagteam-autoswitch-ceiling-design.md`](2026-11-11-tagteam-autoswitch-ceiling-design.md)),
   where it says the sentence stays `alex's 5h reached 96%`.

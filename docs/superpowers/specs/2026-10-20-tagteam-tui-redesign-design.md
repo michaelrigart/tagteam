@@ -679,7 +679,8 @@ column winning.
 The cursor's event glyph is bold and REVERSED; with no event at the cursor, the lane shows `│` in
 accent.
 
-**Swimlanes** (all accounts): one row per account, named in the gutter (`1 alex`). Each column is
+**Swimlanes** (all accounts): one row per account, named in the gutter (`2 work`; a longer name is
+cut, `1 alex…`; *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)*). Each column is
 the account's binding usage as one eighth-block, in its severity where the account was in use in
 that column (from `active_history`), a faint `─` where it was not. Accounts never in use in the
 range are left out; at most 6 at 80×24 and 10 at 120×40, then `+2 more · f picks one` muted.
@@ -989,7 +990,7 @@ The problem sentence before it names the cause: `Needs a new login: its stored l
 | `autoswitch-paused` / `-resumed` | `auto paused` / `auto resumed` |
 | `quarantine` | `3 spare needs a new login · its stored login was refused (invalid_grant)` |
 | `unquarantine` | `3 spare works again · new login stored` (`credentials-replaced`) / `· account replaced` |
-| `add` / `import` / `remove` | `4 ci added` / `4 ci imported` / `ci@example.com removed` |
+| `add` / `import` / `remove` | `4 ci@example.com added` / `4 ci@example.com imported` / `ci@example.com removed` *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)* |
 
 Names are `<position> <alias, else the email address>` as the account reads now; a removed
 account by the label in its `remove` event (C-12), else `an account`. *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)*
