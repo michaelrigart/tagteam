@@ -558,7 +558,7 @@ mod tests {
         else {
             panic!("{:?}", state.overlay);
         };
-        assert_eq!(question, "Start Claude Code as 1 a1 in this terminal?");
+        assert_eq!(question, "Start Claude Code as 1 a1@x.co in this terminal?");
         assert_eq!(
             detail,
             "tagteam steps aside until the session ends, then comes back."
@@ -568,7 +568,7 @@ mod tests {
         assert!(
             drawn
                 .iter()
-                .any(|l| l.contains("Start Claude Code as 1 a1 in this terminal?")),
+                .any(|l| l.contains("Start Claude Code as 1 a1@x.co in this terminal?")),
             "{drawn:?}"
         );
         assert!(
@@ -604,7 +604,10 @@ mod tests {
         else {
             panic!("{:?}", state.overlay);
         };
-        assert_eq!(question, "Log in to Claude Code as 1 a1 in this terminal?");
+        assert_eq!(
+            question,
+            "Log in to Claude Code as 1 a1@x.co in this terminal?"
+        );
         assert_eq!(
             detail,
             "tagteam steps aside while the browser login runs, then comes back."
@@ -631,7 +634,7 @@ mod tests {
         let Some(Overlay::Proceed { question, .. }) = &state.overlay else {
             panic!("{:?}", state.overlay);
         };
-        assert_eq!(question, "Start FakeAgent as 1 a1 in this terminal?");
+        assert_eq!(question, "Start FakeAgent as 1 a1@x.co in this terminal?");
     }
 
     #[test]
@@ -707,7 +710,7 @@ mod tests {
         let Some(Overlay::Text { prompt, .. }) = &state.overlay else {
             panic!("{:?}", state.overlay);
         };
-        assert_eq!(prompt, "Move 1 a1 to position (1–3):");
+        assert_eq!(prompt, "Move 1 a1@x.co to position (1–3):");
         for wrong in ["4", "0", "000", "999999999"] {
             for c in wrong.chars() {
                 update(&mut state, ch(c), NOW_MS);
@@ -810,7 +813,7 @@ mod tests {
                 (toast.kind, toast.text.as_str()),
                 (
                     ToastKind::Info,
-                    "still switching to 1 a1 · wait for it to finish"
+                    "still switching to 1 a1@x.co · wait for it to finish"
                 ),
                 "{c}"
             );
@@ -1432,7 +1435,7 @@ mod tests {
                 0,
                 "",
                 "",
-                toast(Info, "session on 1 a1 ended"),
+                toast(Info, "session on 1 a1@x.co ended"),
             ),
             (
                 "run, killed",
@@ -1441,7 +1444,7 @@ mod tests {
                 130,
                 "",
                 "",
-                toast(Info, "session on 1 a1 ended"),
+                toast(Info, "session on 1 a1@x.co ended"),
             ),
             (
                 "hand-over ok",
@@ -1708,7 +1711,7 @@ mod tests {
             reread(&cmds, "run");
             assert_eq!(
                 toast(&state),
-                (ToastKind::Info, "session on 1 a1 ended".to_owned()),
+                (ToastKind::Info, "session on 1 a1@x.co ended".to_owned()),
                 "{exit}"
             );
             assert!(state.overlay.is_none() && state.running.is_none(), "{exit}");
@@ -2815,7 +2818,7 @@ mod tests {
         assert!(update(&mut state, ch('P'), NOW_MS).is_empty());
         assert_eq!(
             state.toast.as_ref().unwrap().text,
-            "still switching to 1 a1 · wait for it to finish"
+            "still switching to 1 a1@x.co · wait for it to finish"
         );
         assert!(state.overlay.is_none());
     }

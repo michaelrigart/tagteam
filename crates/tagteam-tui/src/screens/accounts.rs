@@ -2907,7 +2907,7 @@ mod tests {
             }]
         );
         let row = body_of(&state, 80, 24, NOW_MS).remove(0);
-        assert!(row.starts_with(" f 2 a2   [ ] 7 days"), "{row:?}");
+        assert!(row.starts_with(" f 2 a2@x.co   [ ] 7 days"), "{row:?}");
         let mut empty = loaded(vec![]);
         let cmds = update(&mut empty, key(KeyCode::Enter), NOW_MS);
         assert_eq!((empty.screen, cmds), (Screen::Accounts, vec![]));

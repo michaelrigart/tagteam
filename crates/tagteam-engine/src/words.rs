@@ -618,15 +618,15 @@ pub fn trigger(trigger: Trigger) -> &'static str {
     }
 }
 
-/// `<position> <alias, else the email's local part>`: `2 work`, `1 alex` (spec §5.3, §11.4).
+/// `<position> <alias, else the email address>`: `2 work`, `1 alex@example.com` (spec §5.3,
+/// §11.4).
 pub fn short_name(position: u32, alias: Option<&str>, email_or_label: &str) -> String {
     format!("{position} {}", bare_name(alias, email_or_label))
 }
 
-/// The alias, else the email's local part: `short_name` without its position, and the
-/// possessive of an automatic switch's sentence (T4-29).
+/// The alias, else the email address or label whole: `short_name` without its position.
 fn bare_name<'a>(alias: Option<&'a str>, email_or_label: &'a str) -> &'a str {
-    alias.unwrap_or_else(|| email_or_label.split('@').next().unwrap_or(email_or_label))
+    alias.unwrap_or(email_or_label)
 }
 
 /// An account as the timeline names it (T4-28): `short_name` while it is current, its stored
@@ -651,22 +651,17 @@ fn detail_str<'a>(e: &'a EventView, field: &str) -> Option<&'a str> {
     e.detail.as_ref()?.get(field)?.as_str()
 }
 
-/// The `detail`-worded clause of an automatic switch (§11.4, C-17): `alex's 5h reached 93%`,
-/// only for `proactive` and `at-limit`, the possessive being the `from` account's alias, else its
-/// email's local part (T4-29).
+/// The `detail`-worded clause of an automatic switch (§11.4, C-17): `5h reached 93%`, only for
+/// `proactive` and `at-limit` with a `from` account, which the sentence names just before it.
 fn binding_reached(e: &EventView, trigger: Option<Trigger>) -> Option<String> {
     if !matches!(trigger, Some(Trigger::Proactive | Trigger::AtLimit)) {
         return None;
     }
-    let from = e.from.as_ref()?;
-    let whose = match (from.alias.as_deref(), from.email.as_deref()) {
-        (None, None) => return None,
-        (alias, email) => bare_name(alias, email.unwrap_or_default()),
-    };
+    e.from.as_ref()?;
     let detail = e.detail.as_ref()?;
     let label = detail.get("label")?.as_str()?;
     let pct = detail.get("pct")?.as_f64()?;
-    Some(format!("{whose}'s {label} reached {}%", pct.round() as i64))
+    Some(format!("{label} reached {}%", pct.round() as i64))
 }
 
 /// A stored event in plain words (spec §11.4, T4-29), for History's event list and the auto
@@ -1994,9 +1989,12 @@ mod tests {
     }
 
     #[test]
-    fn a_short_name_is_the_alias_else_the_email_s_local_part() {
+    fn a_short_name_is_the_alias_else_the_whole_address() {
         assert_eq!(short_name(2, Some("work"), "sam@corp.example"), "2 work");
-        assert_eq!(short_name(1, None, "alex@example.com"), "1 alex");
+        assert_eq!(
+            short_name(1, None, "alex@example.com"),
+            "1 alex@example.com"
+        );
         assert_eq!(short_name(3, None, "ci-label"), "3 ci-label");
     }
 
@@ -2011,7 +2009,10 @@ mod tests {
                 removed: position.is_none(),
             })
         };
-        assert_eq!(named(Some(1), None, Some("alex@example.com")), "1 alex");
+        assert_eq!(
+            named(Some(1), None, Some("alex@example.com")),
+            "1 alex@example.com"
+        );
         assert_eq!(
             named(Some(2), Some("work"), Some("sam@corp.example")),
             "2 work"
@@ -2071,7 +2072,7 @@ mod tests {
                     binding(),
                 ),
                 None,
-                "auto switched 1 alex → 2 work · alex's 5h reached 93%",
+                "auto switched 1 alex@example.com → 2 work · 5h reached 93%",
             ),
             (
                 ev(
@@ -2083,7 +2084,7 @@ mod tests {
                     binding(),
                 ),
                 None,
-                "auto switched 1 alex → 2 work · alex's 5h reached 93%",
+                "auto switched 1 alex@example.com → 2 work · 5h reached 93%",
             ),
             (
                 ev(
@@ -2095,7 +2096,7 @@ mod tests {
                     binding(),
                 ),
                 None,
-                "auto switched 1 alex → 2 work (to use up the account that resets first)",
+                "auto switched 1 alex@example.com → 2 work (to use up the account that resets first)",
             ),
             (
                 ev(
@@ -2107,7 +2108,7 @@ mod tests {
                     None,
                 ),
                 None,
-                "auto switched 1 alex → 2 work (before it reached the limit)",
+                "auto switched 1 alex@example.com → 2 work (before it reached the limit)",
             ),
             (
                 ev(
@@ -2119,7 +2120,7 @@ mod tests {
                     None,
                 ),
                 None,
-                "auto switched 1 alex → 2 work",
+                "auto switched 1 alex@example.com → 2 work",
             ),
             (
                 ev(
@@ -2148,7 +2149,7 @@ mod tests {
                     None,
                 ),
                 None,
-                "auto switched 1 alex → alex@personal.example (before it reached the limit)",
+                "auto switched 1 alex@example.com → alex@personal.example (before it reached the limit)",
             ),
             (
                 ev(K::SwitchRecovered, S::Auto, None, None, Some(&work), None),
@@ -2255,17 +2256,17 @@ mod tests {
             (
                 ev(K::Add, S::Cli, None, None, Some(&ci), None),
                 None,
-                "4 ci added",
+                "4 ci@example.com added",
             ),
             (
                 ev(K::Import, S::Cli, None, None, Some(&ci), None),
                 None,
-                "4 ci imported",
+                "4 ci@example.com imported",
             ),
             (
                 ev(K::Login, S::Cli, None, None, Some(&ci), None),
                 None,
-                "4 ci logged in",
+                "4 ci@example.com logged in",
             ),
             (
                 ev(
@@ -2307,7 +2308,7 @@ mod tests {
     }
 
     #[test]
-    fn an_automatic_switch_without_a_usable_detail_or_possessive_says_its_trigger() {
+    fn an_automatic_switch_without_a_usable_detail_or_a_from_says_its_trigger() {
         let account = |position: Option<u32>, email: Option<&str>| AccountRef {
             id: AccountId::from_string("id-1"),
             position,
@@ -2340,7 +2341,7 @@ mod tests {
         ] {
             assert_eq!(
                 event(&proactive(Some(&alex), detail.clone()), None),
-                "auto switched 1 alex → 2 work (before it reached the limit)",
+                "auto switched 1 alex@example.com → 2 work (before it reached the limit)",
                 "{detail}"
             );
         }
@@ -2352,7 +2353,7 @@ mod tests {
                 ),
                 None
             ),
-            "auto switched 1 alex → 2 work · alex's 5h reached 93%"
+            "auto switched 1 alex@example.com → 2 work · 5h reached 93%"
         );
         assert_eq!(
             event(&proactive(None, valid.clone()), None),
@@ -2360,7 +2361,7 @@ mod tests {
         );
         assert_eq!(
             event(&proactive(Some(&account(None, None)), valid), None),
-            "auto switched an account → 2 work (before it reached the limit)"
+            "auto switched an account → 2 work · 5h reached 93%"
         );
     }
 
