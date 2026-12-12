@@ -219,30 +219,31 @@ mod tests {
             "window": "5h", "label": "5h", "pct": 93.0, "threshold": 90.0
         }));
         let state = shown(with_events(vec![e]));
-        let switches = |w: u16| -> Vec<String> {
-            body_of(&state, w, 24, NOW_MS)
-                .into_iter()
-                .filter(|r| r.contains("auto switched") || r.contains("longname"))
-                .collect()
+        // The one event's row, and nothing in the row under it.
+        let switch_row = |w: u16| -> String {
+            let body = body_of(&state, w, 24, NOW_MS);
+            let at = body
+                .iter()
+                .position(|r| r.contains("auto switched"))
+                .unwrap();
+            assert_eq!(body[at + 1].trim(), "", "{w}: {body:?}");
+            body[at].clone()
         };
-        let wide = switches(160);
-        assert_eq!(wide.len(), 1, "{wide:?}");
+        let wide = switch_row(160);
         assert!(
-            wide[0].contains(
+            wide.contains(
                 "auto switched 1 alexander.longname@example.com → \
                  2 samantha.longname@example.com · 5h reached 93%"
             ),
-            "{wide:?}"
+            "{wide}"
         );
-        let narrow = switches(80);
-        assert_eq!(narrow.len(), 1, "{narrow:?}");
-        let row = &narrow[0];
+        let row = switch_row(80);
         assert!(
             row.contains("auto switched 1 alexander.longname@example.com → 2 sam"),
             "{row}"
         );
         assert!(row.ends_with('…'), "{row}");
-        assert!(crate::view::width_of(row) <= 80, "{row}");
+        assert!(crate::view::width_of(&row) <= 80, "{row}");
     }
 
     #[test]
