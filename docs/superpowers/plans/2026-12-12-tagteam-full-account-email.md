@@ -24,8 +24,9 @@ Nothing else in the code changes; the rest is tests and records.
 
 ## Review Focus
 
-- A `from` account with neither alias nor email (a row from an old store): the clause
-  `5h reached 93%` still appears and the sentence names `an account`. Test in Task 1.
+- A `from` account without position, alias or email: the sentence names `an account` and the
+  clause `5h reached 93%` still appears; with no `from` at all the trigger's words stay.
+  Tests in Task 1.
 - Two long addresses at 80 columns: the row is cut, one row, never wider than 80. Test in Task 1.
 - An address in the scope line beside the range and cursor controls at 80 columns: one row.
   Test in Task 1.
@@ -43,8 +44,10 @@ Nothing else in the code changes; the rest is tests and records.
   and `bare_name`'s body, about line 621; `binding_reached`, about line 654; their tests from
   line 1997)
 - Modify (doc comments and tests only): `crates/tagteam-tui/src/screens/history/list.rs`,
-  `crates/tagteam-tui/src/screens/history.rs`, and whichever of `autoline.rs`, `actions.rs`,
-  `state.rs`, `chrome.rs`, `screens/tokens/table.rs`, `screens/accounts.rs` and
+  `crates/tagteam-tui/src/screens/history.rs`, `crates/tagteam-tui/src/screens/history/lanes.rs`
+  (its gutter expectation becomes the seven-column cut of the full name, ending in `…`),
+  `crates/tagteam-tui/src/autoline.rs`, and whichever of `actions.rs`,
+  `state.rs`, `chrome.rs`, `testutil.rs`, `screens/tokens/table.rs`, `screens/accounts.rs` and
   `crates/tagteam-engine/tests/` hold an expected name that changes
 
 **Interfaces:**
@@ -59,15 +62,18 @@ Nothing else in the code changes; the rest is tests and records.
 `a_short_name_is_the_alias_else_the_whole_address` and asserts:
 
 ```rust
-assert_eq!(short_name(2, Some("work"), "sam@corp.example"), "2 work");
 assert_eq!(short_name(1, None, "alex@example.com"), "1 alex@example.com");
 assert_eq!(short_name(3, None, "ci-label"), "3 ci-label");
 ```
 
+Its alias assertion stays as it is (`2 work`).
+
 Every expected sentence in `words.rs`'s tests that holds `1 alex` becomes
-`1 alex@example.com`, and `· alex's 5h reached 93%` becomes `· 5h reached 93%`. Extend the
-existing automatic-switch case with a `from` that has a position but neither alias nor email:
-the sentence still ends `· 5h reached 93%`.
+`1 alex@example.com`, and `· alex's 5h reached 93%` becomes `· 5h reached 93%`.
+`an_automatic_switch_without_a_usable_detail_or_possessive_says_its_trigger` is renamed
+`an_automatic_switch_without_a_usable_detail_or_a_from_says_its_trigger`: its no-`from` case
+keeps `auto switched to 2 work (before it reached the limit)`, and its unnamed-`from` case
+(`account(None, None)`) now expects `auto switched an account → 2 work · 5h reached 93%`.
 
 - [ ] **Step 2: Run them and see them fail**
 
@@ -77,7 +83,8 @@ Expected: the changed assertions fail on `1 alex` and on `alex's`.
 - [ ] **Step 3: Change `bare_name` and `binding_reached`**
 
 `bare_name` returns `alias.unwrap_or(email_or_label)`. `binding_reached` formats
-`{label} reached {pct}%` and no longer reads `e.from`. The doc comments of `short_name`,
+`{label} reached {pct}%`: it still returns `None` without a `from`, and no longer reads the
+`from` account's alias or email. The doc comments of `short_name`,
 `bare_name` and `binding_reached` state the new rule and drop T4-29's possessive.
 
 - [ ] **Step 4: Run the engine and TUI suites; update each expected name that changed**
@@ -87,16 +94,25 @@ Each failure is an expected name or sentence: change the expectation to the new 
 that pins a layout is handled as the spec's expected decision 2 says (the test's data or cut,
 never the layout). Doc comments in the TUI that say "local part" for these names follow.
 
-- [ ] **Step 5: Add the width tests**
+- [ ] **Step 5: Add the surface tests**
 
-In `history/list.rs`, beside the existing 80-column test: an automatic `proactive` switch with
-`detail` (`label` `5h`, `pct` 93) from position 1 `alexander.longname@example.com` to position 2
-`samantha.longname@example.com`, rendered at width 80. Assert the list has one row for it, the
-row's width is at most 80 and its text ends with `…`.
+These assert literal text, so they fail on the old formatter (check each with the revert check:
+restore `words.rs` from `HEAD`, see it fail, restore the change).
 
-In `history.rs`, beside the scope-line tests: History scoped to that first account, the head
-rendered at 80 and at 120 columns. Assert one row each, and that the 120-column row contains
-`1 alexander.longname@example.com`.
+In `history/list.rs`: an automatic `proactive` switch with `detail` (`label` `5h`, `pct` 93)
+from position 1 `alexander.longname@example.com` to position 2 `samantha.longname@example.com`.
+At width 160 the row contains
+`auto switched 1 alexander.longname@example.com → 2 samantha.longname@example.com · 5h reached 93%`.
+At width 80 it is one row, at most 80 columns, ends with `…` and contains
+`auto switched 1 alexander.longname@example.com → 2 sam`.
+
+In `autoline.rs`: one assertion that the auto line for `stored_switch` contains the literal
+`→ 2 ` followed by the second fixture account's full address and `· 5h reached 93%`, written
+out from the fixture in `testutil.rs`, not built with `words::event`.
+
+In `history.rs`, beside the scope-line tests: History scoped to the first long-address account,
+the head rendered at 80 and at 120 columns. Assert one row each, and that the 120-column row
+contains `1 alexander.longname@example.com`.
 
 - [ ] **Step 6: Run the focused suites and the linters**
 
@@ -149,3 +165,26 @@ update it; the notification examples stay.
 Run: `rg -n "local part" docs/superpowers/specs/2026-10-20-tagteam-tui-redesign-design.md`
 Expected: no line that states the account-name rule without the amendment mark.
 `git commit -m "Amend the specs and changelog for full account addresses"`
+
+### Task 3: Verify and finish
+
+**Depends on:** Tasks 1 and 2.
+
+- [ ] **Step 1: The full suite and the linters on the last commit**
+
+Run `cargo test --workspace` with its output redirected to a file (unsandboxed after a
+sandboxed failure on pty or socket tests), `cargo clippy --workspace --all-targets -- -D
+warnings`, `cargo fmt --check` and `cargo deny check`. Sum the result lines of the log and
+report passed/total. Expected: no failure.
+
+- [ ] **Step 2: Run it as its user does**
+
+`cargo run -p tagteam -- tui` against a scratch home holding two example accounts without an
+alias; History's list and the auto line show the full addresses.
+
+- [ ] **Step 3: Reviews and the PR**
+
+The whole-branch review, then Codex's pre-merge review against `origin/main...fix/full-account-email`
+until it approves; set the spec's Status to `In progress` with the PR, push the branch and open
+the Draft PR, assigned to Michael, with its merge state. A commit after the approval gets a
+fresh pre-merge round.
