@@ -222,7 +222,7 @@ mod tests {
         let switches = |w: u16| -> Vec<String> {
             body_of(&state, w, 24, NOW_MS)
                 .into_iter()
-                .filter(|r| r.contains("auto switched"))
+                .filter(|r| r.contains("auto switched") || r.contains("longname"))
                 .collect()
         };
         let wide = switches(160);
