@@ -11,6 +11,8 @@ Nothing else in the code changes; the rest is tests and records.
 **Tech Stack:** Rust 1.100.1, the workspace's own crates. Prefix cargo with
 `export PATH=$HOME/.rustup/toolchains/1.100.1-aarch64-apple-darwin/bin:$PATH; unset RUSTUP_TOOLCHAIN;`.
 
+**Status:** Implemented — #84
+
 **Spec:** [`../specs/2026-12-12-tagteam-full-account-email-design.md`](../specs/2026-12-12-tagteam-full-account-email-design.md)
 
 ## Global Constraints

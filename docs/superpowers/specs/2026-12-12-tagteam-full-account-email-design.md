@@ -1,6 +1,6 @@
 # tagteam — an account's full email address in its name
 
-**Status:** Approved
+**Status:** Implemented — https://github.com/michaelrigart/tagteam/pull/84
 **Date:** 2026-12-12
 **Sign-off:** Michael, 2026-12-12, in the line's pane: "go"
 **Size:** about 30 lines of non-test code, in one increment. It rests on the two places in
