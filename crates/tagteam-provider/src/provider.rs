@@ -941,15 +941,17 @@ pub trait Provider: Send + Sync {
     /// environment `env` with the engine's spawn port (Decision 2). They read and probe only:
     /// nothing is written or unlocked, nothing asks, and every spawn is bounded by its timeout.
     /// A set `cancel` stops any spawn under way. `file_fallback` is the `keychain.file_fallback`
-    /// setting. A provider without checks of its own has none.
+    /// setting. `accounts` is the number of accounts the store holds for this provider, `0`
+    /// when the store cannot be read. A provider without checks of its own has none.
     fn doctor_checks(
         &self,
         env: &Env,
         spawner: &dyn ProcessSpawner,
         cancel: &Cancel,
         file_fallback: bool,
+        accounts: usize,
     ) -> Vec<Check> {
-        let _ = (env, spawner, cancel, file_fallback);
+        let _ = (env, spawner, cancel, file_fallback, accounts);
         Vec::new()
     }
 

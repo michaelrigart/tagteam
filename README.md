@@ -173,6 +173,19 @@ A running Claude Code session picks up the new login within about 30 seconds on 
 the next message on Linux. If an API-key account is on either side of the switch, restart
 Claude Code.
 
+Since Claude Code 2.1.339, a running session may stop after a switch and ask which account
+continues it ("This session belongs to another account"). Claude Code turns that dialog off
+when `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` is set. Set it in the shell that starts `claude`,
+or in your user `settings.json` (`~/.claude/settings.json`, or the one in `CLAUDE_CONFIG_DIR`),
+with the value as a string:
+
+```json
+{ "env": { "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1" } }
+```
+
+`tagteam doctor` notes when you have two or more accounts and finds the value `1` in neither
+place; a number in `settings.json` does not count.
+
 For an API key (`sk-ant-api...`) or a setup token, use `tagteam add-token`. Pass `-` to read the
 token from stdin so it stays out of your shell history.
 
@@ -268,6 +281,8 @@ seconds and waits 300 seconds between automatic switches. Change these with flag
 `autoswitch.threshold`, `autoswitch.interval_seconds`, `autoswitch.cooldown_seconds` and
 `autoswitch.strategy`, for example `tagteam config set autoswitch.threshold 85`. To switch in
 the background, without a terminal, use the [daemon](#daemon), which reads the same settings.
+To keep a running session from stopping at Claude Code's account dialog after an automatic
+switch, see [Quick start](#quick-start).
 With the `consume-first` strategy, auto moves to the account below the threshold whose long
 window (for Claude Code, the 7-day one) resets soonest, also when it leaves a full account, and
 an account with an unknown reset comes last among them. When auto leaves a full account or one

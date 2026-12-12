@@ -4,6 +4,9 @@ use tagteam_provider::Env;
 
 pub const CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 pub const SECURE_STORAGE_DIR: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
+/// Set to `1`, it turns off Claude Code's "This session belongs to another account" dialog
+/// (Claude Code 2.1.339).
+pub const DISABLE_ACCOUNT_DIALOG: &str = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
 
 fn get<'e>(env: &'e Env, name: &str) -> Option<&'e OsStr> {
     env.homes.get(name).map(OsString::as_os_str)

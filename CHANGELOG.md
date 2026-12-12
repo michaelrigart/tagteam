@@ -7,6 +7,14 @@ with the one before, so any release may contain breaking changes. Each section s
 
 ## [Unreleased]
 
+### Added
+
+- `tagteam doctor` notes (`cc.env.account-dialog`) when two or more Claude Code accounts are
+  stored and `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` is set neither in its environment nor under
+  `env` in Claude Code's `settings.json`. Since Claude Code 2.1.339 a running session can
+  otherwise stop after a switch and ask which account continues it; the README's Quick start
+  says how to set the variable.
+
 ### Fixed
 
 - With `$USER` unset or empty, an empty passwd name for the current user now gives the Keychain
