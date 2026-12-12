@@ -106,9 +106,10 @@ At width 160 the row contains
 At width 80 it is one row, at most 80 columns, ends with `…` and contains
 `auto switched 1 alexander.longname@example.com → 2 sam`.
 
-In `autoline.rs`: one assertion that the auto line for `stored_switch` contains the literal
-`→ 2 ` followed by the second fixture account's full address and `· 5h reached 93%`, written
-out from the fixture in `testutil.rs`, not built with `words::event`.
+In `autoline.rs`: one test whose stored switch is `stored_switch` with `from` and `to` replaced
+by current accounts 1 `alex@example.com` and 2 `sam@example.com`, both without an alias and
+present in the state's accounts view. Assert the auto line's text contains the literal
+`auto switched 1 alex@example.com → 2 sam@example.com · 5h reached 93%`.
 
 In `history.rs`, beside the scope-line tests: History scoped to the first long-address account,
 the head rendered at 80 and at 120 columns. Assert one row each, and that the 120-column row
@@ -179,12 +180,22 @@ report passed/total. Expected: no failure.
 
 - [ ] **Step 2: Run it as its user does**
 
-`cargo run -p tagteam -- tui` against a scratch home holding two example accounts without an
-alias; History's list and the auto line show the full addresses.
+In a scratch data directory and config home, store two accounts without an alias at
+`example.com` addresses through the fake provider (`crates/tagteam-fake`, as the CLI's
+integration tests set it up), run one `tagteam switch 2`, then open `tagteam tui` and look at
+History: its list shows `you switched 1 <address> → 2 <address>` with both addresses whole. The
+automatic-switch clause and the auto line are covered by Task 1's tests, not by this check. If
+the scratch setup cannot be built from the released binary's own commands, record that in the
+ledger and the PR's `Check by hand`, and rely on the render tests.
 
 - [ ] **Step 3: Reviews and the PR**
 
-The whole-branch review, then Codex's pre-merge review against `origin/main...fix/full-account-email`
-until it approves; set the spec's Status to `In progress` with the PR, push the branch and open
-the Draft PR, assigned to Michael, with its merge state. A commit after the approval gets a
-fresh pre-merge round.
+The whole-branch review, then Codex's pre-merge review against
+`origin/main...fix/full-account-email` until it approves; push the branch and open the Draft
+PR, assigned to Michael, with its merge state.
+
+- [ ] **Step 4: The status commit**
+
+Set the spec's Status to `In progress` with the PR's link and mark this plan as run, in one
+docs-only commit. On that commit, the branch's last, run Step 1's full suite and linters again
+and a fresh pre-merge round, then push and refresh the PR's merge state.
