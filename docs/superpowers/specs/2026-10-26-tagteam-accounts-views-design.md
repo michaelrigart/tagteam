@@ -18,6 +18,9 @@ Line numbers are as of `eda9605` and will drift.
 
 ---
 
+*Screens here show account names and the automatic-switch clause as they were before the
+[full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).*
+
 ## 1. Purpose
 
 ### 1.1 Why

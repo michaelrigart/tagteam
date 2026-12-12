@@ -32,6 +32,9 @@ restated here. Line numbers are as of `683b266`, and will drift.
 
 ---
 
+*Screens here show account names and the automatic-switch clause as they were before the
+[full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).*
+
 ## 1. Purpose
 
 ### 1.1 Why
@@ -406,8 +409,9 @@ One row: a glyph, a time, auto's last action in plain words, and on the right `w
 4. `no switches in the last 30 days`.
 
 - **`next check HH:MM`** from `status.nextTickAt`, in live mode with auto on, from 120 columns.
-- **Account names** are `<position> <alias, else the email's local part>` (`2 work`, `1 alex`), as
-  the notifications have them, resolved when read; the position keeps two `alex`es apart.
+- **Account names** are `<position> <alias, else the email address>` (`2 work`,
+  `1 alex@example.com`), resolved when read. Notifications keep the alias, else the email's
+  local part. *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)*
 - **The time** is in the TUI's time zone, `HH:MM` today, `Fri 15:38` this week, `Oct 12 15:38`
   before that.
 - **Roles:** the glyph in its event's role (§7.4), the time muted, the text in text, `w` accent.
@@ -976,8 +980,8 @@ The problem sentence before it names the cause: `Needs a new login: its stored l
 
 | Event | Sentence |
 |---|---|
-| `switch`, by auto or the daemon, trigger `proactive` or `at-limit`, with `detail` | `auto switched 1 alex → 2 work · alex's 5h reached 93%` |
-| `switch`, by auto or the daemon, any other trigger or no `detail` | `auto switched 1 alex → 2 work (to use up the account that resets first)`, from §11.3's trigger words (C-14, C-17) |
+| `switch`, by auto or the daemon, trigger `proactive` or `at-limit`, with `detail` | `auto switched 1 alex@example.com → 2 work · 5h reached 93%` *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)* |
+| `switch`, by auto or the daemon, any other trigger or no `detail` | `auto switched 1 alex@example.com → 2 work (to use up the account that resets first)`, from §11.3's trigger words (C-14, C-17) *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)* |
 | `switch`, by the CLI or the TUI | `you switched 2 work → 3 spare` |
 | `switch-recovered` | `tagteam finished an interrupted switch to 2 work` |
 | `switch-failed` | `auto couldn't switch to 3 spare · the Keychain was locked` (its message) |
@@ -987,8 +991,8 @@ The problem sentence before it names the cause: `Needs a new login: its stored l
 | `unquarantine` | `3 spare works again · new login stored` (`credentials-replaced`) / `· account replaced` |
 | `add` / `import` / `remove` | `4 ci added` / `4 ci imported` / `ci@example.com removed` |
 
-Names are `<position> <alias, else the email's local part>` as the account reads now; a removed
-account by the label in its `remove` event (C-12), else `an account`.
+Names are `<position> <alias, else the email address>` as the account reads now; a removed
+account by the label in its `remove` event (C-12), else `an account`. *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)*
 
 ## 12. Engine, store and daemon changes
 
