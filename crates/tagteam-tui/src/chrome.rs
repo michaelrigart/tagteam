@@ -1864,10 +1864,16 @@ mod tests {
     fn a_toast_keeps_the_pinned_keys_and_the_spinner_on_its_right() {
         // §5.5: the toast replaces the left side; the spinner moves right of it, before the
         // pinned two, in accent.
+        let aliased = || {
+            let mut accounts = many(2);
+            accounts[0].row.alias = Some("a1".into());
+            accounts
+        };
         let busy = "still switching to 1 a1 · wait for it to finish";
         let right = "⠋ switching to 1 a1…  ? keys  q quit";
         for theme in TIERS {
             let mut state = accounts_of(2);
+            state.accounts.apply(snapshot(aliased()));
             state.theme = theme;
             state.running = Some(Action::Switch(AccountRef {
                 id: id(1),
@@ -1894,6 +1900,7 @@ mod tests {
         // At 80 columns the room beside the right part is 41: it wraps, and the right part sits
         // on the last row.
         let mut state = accounts_of(2);
+        state.accounts.apply(snapshot(aliased()));
         state.running = Some(Action::Switch(AccountRef {
             id: id(1),
             provider: cc(),

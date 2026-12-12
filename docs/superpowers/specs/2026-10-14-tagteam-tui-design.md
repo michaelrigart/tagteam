@@ -21,6 +21,9 @@ links when it rebases. Until then it tests them against fixtures.
 
 ---
 
+*Screens here show account names and the automatic-switch clause as they were before the
+[full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).*
+
 ## 1. Purpose
 
 `tagteam tui` puts on one screen what today takes `list`, `history` and the token report's CLI

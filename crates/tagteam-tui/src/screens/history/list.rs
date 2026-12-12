@@ -205,6 +205,48 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_between_long_addresses_reads_whole_when_wide_and_is_cut_at_80_columns() {
+        let long = |position: u32, name: &str| {
+            let mut account = account_ref(position);
+            account.email = Some(format!("{name}.longname@example.com"));
+            account
+        };
+        let mut e = event_at(NOW_MS - HOUR * 1000, EventKind::Switch, EventSource::Auto);
+        e.trigger = Some("proactive".into());
+        e.from = Some(long(1, "alexander"));
+        e.to = Some(long(2, "samantha"));
+        e.detail = Some(serde_json::json!({
+            "window": "5h", "label": "5h", "pct": 93.0, "threshold": 90.0
+        }));
+        let state = shown(with_events(vec![e]));
+        // The one event's row, and nothing in the row under it.
+        let switch_row = |w: u16| -> String {
+            let body = body_of(&state, w, 24, NOW_MS);
+            let at = body
+                .iter()
+                .position(|r| r.contains("auto switched"))
+                .unwrap();
+            assert_eq!(body[at + 1].trim(), "", "{w}: {body:?}");
+            body[at].clone()
+        };
+        let wide = switch_row(160);
+        assert!(
+            wide.contains(
+                "auto switched 1 alexander.longname@example.com → \
+                 2 samantha.longname@example.com · 5h reached 93%"
+            ),
+            "{wide}"
+        );
+        let row = switch_row(80);
+        assert!(
+            row.contains("auto switched 1 alexander.longname@example.com → 2 sam"),
+            "{row}"
+        );
+        assert!(row.ends_with('…'), "{row}");
+        assert!(crate::view::width_of(&row) <= 80, "{row}");
+    }
+
+    #[test]
     fn the_list_is_newest_first_with_its_time_glyph_and_sentence() {
         let events = three_events();
         let [refused, stored, switch] = [0, 1, 2].map(|i| words::event(&events[i], None));
@@ -298,9 +340,9 @@ mod tests {
         assert_eq!(
             body[16..20],
             [
-                "▌  13:13   + 1 a1 added",
-                "   12:13   + 1 a1 added",
-                "   11:13   + 1 a1 added",
+                "▌  13:13   + 1 a1@x.co added",
+                "   12:13   + 1 a1@x.co added",
+                "   11:13   + 1 a1@x.co added",
                 "   ⋮ 9 more · z full list",
             ],
             "{body:?}"
@@ -320,8 +362,8 @@ mod tests {
         update(&mut state, ch('z'), NOW_MS);
         let body = body_of(&state, 80, 24, NOW_MS);
         assert!(body[0].starts_with(" f all accounts"), "{body:?}");
-        assert_eq!(body[1], "▌  13:13   + 1 a1 added", "{body:?}");
-        assert_eq!(body[12], "   02:13   + 1 a1 added", "{body:?}");
+        assert_eq!(body[1], "▌  13:13   + 1 a1@x.co added", "{body:?}");
+        assert_eq!(body[12], "   02:13   + 1 a1@x.co added", "{body:?}");
         assert!(body[13..].iter().all(String::is_empty), "{body:?}");
         // `z` again gives the charts back.
         update(&mut state, ch('z'), NOW_MS);
@@ -339,9 +381,9 @@ mod tests {
         assert_eq!(
             body[16..20],
             [
-                "   12:13   + 1 a1 added",
-                "   11:13   + 1 a1 added",
-                "▌  10:13   + 1 a1 added",
+                "   12:13   + 1 a1@x.co added",
+                "   11:13   + 1 a1@x.co added",
+                "▌  10:13   + 1 a1@x.co added",
                 "   ⋮ 9 more · z full list",
             ],
             "{body:?}"
@@ -351,8 +393,8 @@ mod tests {
         let mut state = shown(with_events(hourly(30)));
         update(&mut state, ch('z'), NOW_MS);
         let body = body_of(&state, 80, 24, NOW_MS);
-        assert_eq!(body[1], "▌  13:13       + 1 a1 added", "{body:?}");
-        assert_eq!(body[18], "   Sun 20:13   + 1 a1 added", "{body:?}");
+        assert_eq!(body[1], "▌  13:13       + 1 a1@x.co added", "{body:?}");
+        assert_eq!(body[18], "   Sun 20:13   + 1 a1@x.co added", "{body:?}");
         assert_eq!(body[19], "   ⋮ 12 more · z charts", "{body:?}");
     }
 
@@ -470,9 +512,9 @@ mod tests {
         assert_eq!(
             body[16..20],
             [
-                "   04:13   + 1 a1 added",
-                "   03:13   + 1 a1 added",
-                "▌  02:13   + 1 a1 added",
+                "   04:13   + 1 a1@x.co added",
+                "   03:13   + 1 a1@x.co added",
+                "▌  02:13   + 1 a1@x.co added",
                 "   ⋮ 2 more · z full list",
             ],
             "{body:?}"
@@ -483,7 +525,11 @@ mod tests {
         let body = body_of(&state, 80, 24, NOW_MS);
         assert_eq!(
             body[16..19],
-            ["   13:13   + 1 a1 added", "   12:13   + 1 a1 added", ""],
+            [
+                "   13:13   + 1 a1@x.co added",
+                "   12:13   + 1 a1@x.co added",
+                ""
+            ],
             "{body:?}"
         );
         update(&mut state, ch('k'), NOW_MS);

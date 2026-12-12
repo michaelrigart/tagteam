@@ -397,14 +397,14 @@ mod tests {
             provider: testutil::cc(),
             position: 1,
         };
-        assert_eq!(state.short_name(&first), "1 a1");
+        assert_eq!(state.short_name(&first), "1 a1@x.co");
         // The re-read while an action runs: a1 is now second, and a2 is first.
         let mut moved = testutil::many(2);
         moved[0].row.position = 2;
         moved[1].row.position = 1;
         moved.reverse();
         state.accounts.apply(testutil::snapshot(moved));
-        assert_eq!(state.short_name(&first), "2 a1");
+        assert_eq!(state.short_name(&first), "2 a1@x.co");
         // Gone from the view: the position it had is all there is to go on.
         let mut removed = testutil::many(2);
         removed.remove(0);

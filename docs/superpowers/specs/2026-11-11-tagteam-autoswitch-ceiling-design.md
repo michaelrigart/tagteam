@@ -214,7 +214,7 @@ times. How it does so is the builder's choice.
 `SwitchCause` gains `ceiling` beside `threshold` (`engine/src/auto.rs:1216-1225`,
 `switch/mod.rs:94-108`). A stored switch's `detail` becomes
 `{"window","label","pct","threshold","ceiling"}`. The field is additive, and readers ignore
-unknown fields. The sentence stays as it is ("alex's 5h reached 96%").
+unknown fields. The sentence stays as it is ("5h reached 96%"). *(Amended by the [full-account-email spec](2026-12-12-tagteam-full-account-email-design.md).)*
 
 ### 3.7 The `no-qualifying-candidate` sentence
 

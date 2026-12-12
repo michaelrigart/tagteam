@@ -15,6 +15,16 @@ with the one before, so any release may contain breaking changes. Each section s
   otherwise stop after a switch and ask which account continues it; the README's Quick start
   says how to set the variable.
 
+### Changed
+
+- `tagteam tui` names an account without an alias by its full email address instead of the part
+  before the `@`: `1 alex@example.com`, not `1 alex`. This holds in History's event list and
+  scope line, the auto line, the action messages and questions, and the token report's account
+  filter. History's lane gutter is seven columns wide, so it cuts such a name (`1 alex…`). An
+  account with an alias reads as before. After an automatic switch the reason no longer repeats
+  the account: `· 5h reached 93%`, not `· alex's 5h reached 93%`. Notifications and the
+  statusline's `{account}` are unchanged.
+
 ### Fixed
 
 - With `$USER` unset or empty, an empty passwd name for the current user now gives the Keychain

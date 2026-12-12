@@ -384,6 +384,24 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_switch_names_both_accounts_by_their_whole_address() {
+        let mut e = stored_switch("2026-09-21T12:13:20Z");
+        for (account, email) in [
+            (&mut e.from, "alex@example.com"),
+            (&mut e.to, "sam@example.com"),
+        ] {
+            account.as_mut().unwrap().email = Some(email.into());
+        }
+        let mut timer = timer();
+        store(&mut timer, e);
+        let line = line(&timer, 110);
+        assert!(
+            line.contains("auto switched 1 alex@example.com → 2 sam@example.com · 5h reached 93%"),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn a_decision_shows_without_a_recent_stored_event() {
         // §5.3 rank 2, live mode only; timer mode reads the same store as rank 3.
         let mut live = live_with(auto_on());
@@ -401,8 +419,8 @@ mod tests {
         let mut timer = timer();
         store(&mut timer, stored_switch("2026-09-21T12:13:20Z"));
         assert_eq!(
-            line(&timer, 80),
-            hinted(&format!(" ⇄ last switch 12:13 · {}", switched()), 80)
+            line(&timer, 100),
+            hinted(&format!(" ⇄ last switch 12:13 · {}", switched()), 100)
         );
         assert_eq!(
             said(&timer, 80, NOW_MS).unwrap().pin,
@@ -589,7 +607,7 @@ mod tests {
         refused.detail = Some(json!({"reason": "invalid_grant"}));
         let words = words::event(&refused, None);
         assert!(
-            words.starts_with(&format!("3 a3 {}", words::NEEDS_LOGIN)),
+            words.starts_with(&format!("3 a3@x.co {}", words::NEEDS_LOGIN)),
             "{words}"
         );
         store(&mut state, refused);
@@ -799,7 +817,7 @@ mod tests {
         state.accounts.apply(snap);
         assert_eq!(
             line(&state, 80),
-            hinted(&format!(" ✕ 14:12  1 f {}", words::NEEDS_LOGIN), 80),
+            hinted(&format!(" ✕ 14:12  1 f@x.co {}", words::NEEDS_LOGIN), 80),
             "the fake account's provider's stored event, of the last 30 minutes"
         );
     }

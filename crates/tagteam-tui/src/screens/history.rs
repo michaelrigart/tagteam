@@ -1344,7 +1344,10 @@ mod tests {
                     chart.into_iter().map(text).collect::<Vec<_>>(),
                     "{w}×{h}"
                 );
-                for (i, name) in [" 1 a1 ", " 2 a2 ", " 3 a3 "].into_iter().enumerate() {
+                for (i, name) in [" 1 a1@x… ", " 2 a2@x… ", " 3 a3@x… "]
+                    .into_iter()
+                    .enumerate()
+                {
                     assert!(body[lane + i].starts_with(name), "{body:?}");
                     let row = lanes::lane_row(&view.lanes[i], columns - 1, theme);
                     assert_eq!(body[lane + i], text(row));
@@ -1367,8 +1370,8 @@ mod tests {
             .collect();
         arrived(&mut state, timeline_view(70, vec![], lanes));
         let body = body_of(&state, 80, 24, NOW_MS);
-        assert!(body[8].starts_with(" 1 a1 "), "{body:?}");
-        assert!(body[13].starts_with(" 6 a6 "), "{body:?}");
+        assert!(body[8].starts_with(" 1 a1@x… "), "{body:?}");
+        assert!(body[13].starts_with(" 6 a6@x… "), "{body:?}");
         assert_eq!(body[14], " +6 more · f picks one");
     }
 
@@ -1414,7 +1417,7 @@ mod tests {
         };
         let lane = body
             .iter()
-            .find(|r| r.starts_with(" 1 a1 "))
+            .find(|r| r.starts_with(" 1 a1@x… "))
             .expect("the lane");
         let (chart, lane) = (column(&body[2]), column(lane));
         assert_eq!(chart, lane, "the lane's │ in the chart's column: {body:?}");
@@ -1472,6 +1475,29 @@ mod tests {
     }
 
     #[test]
+    fn the_scope_line_names_a_long_address_whole_and_stays_one_row() {
+        let long = "alexander.longname@example.com";
+        let mut accounts = many(2);
+        accounts[0].row.email = Some(long.into());
+        accounts[0].row.label = long.into();
+        let mut state = fresh(Screen::History);
+        state.start();
+        state.accounts.apply(snapshot(accounts));
+        arrived(&mut state, nothing(70));
+        state.history.scope = Scope::Account(id(1));
+        for w in [80, 120] {
+            let body = body_of(&state, w, 24, NOW_MS);
+            assert!(
+                body[0].starts_with(&format!(" f 1 {long}   [ ]")),
+                "{w}: {:?}",
+                body[0]
+            );
+            assert!(width_of(&body[0]) <= usize::from(w), "{w}: {:?}", body[0]);
+            assert!(!body[1].contains("example.com"), "{w}: {:?}", body[1]);
+        }
+    }
+
+    #[test]
     fn f_chooses_all_accounts_or_one_and_the_accounts_selection_follows() {
         let (mut state, _) = opened(3);
         arrived(&mut state, nothing(70));
@@ -1485,14 +1511,14 @@ mod tests {
         assert_eq!(selected_id(&state), Some(id(1)));
         assert_eq!(cmds, [read_of(2, Scope::Account(id(1)), NOW_S - WEEK, 70)]);
         let row = scope_row(&state);
-        assert!(row.starts_with(" f 1 a1   [ ]"), "{row:?}");
+        assert!(row.starts_with(" f 1 a1@x.co   [ ]"), "{row:?}");
         // A digit picks the account at that position; the scope is preselected.
         update(&mut state, ch('f'), NOW_MS);
         assert_eq!(choosing(&state).1, 1, "the current scope is preselected");
         let cmds = update(&mut state, ch('2'), NOW_MS);
         assert_eq!(cmds, [read_of(3, Scope::Account(id(2)), NOW_S - WEEK, 70)]);
         assert_eq!(selected_id(&state), Some(id(2)));
-        assert!(scope_row(&state).starts_with(" f 2 a2   [ ]"));
+        assert!(scope_row(&state).starts_with(" f 2 a2@x.co   [ ]"));
         // `0` picks all accounts, and leaves the Accounts selection where it is.
         update(&mut state, ch('f'), NOW_MS);
         let cmds = update(&mut state, ch('0'), NOW_MS);
@@ -2016,10 +2042,10 @@ mod tests {
             body[11].starts_with(&" ".repeat(9)) && body[11].ends_with('+'),
             "the events lane: {body:?}"
         );
-        assert!(body[12].starts_with(" 1 a1 "), "{body:?}");
+        assert!(body[12].starts_with(" 1 a1@x… "), "{body:?}");
         assert!(body[15].ends_with("now"), "the axis: {body:?}");
         for row in &body[16..19] {
-            assert!(row.ends_with("+ 3 a3 added"), "{body:?}");
+            assert!(row.ends_with("+ 3 a3@x.co added"), "{body:?}");
         }
         assert_eq!(body[19], "   ⋮ 9 more · z full list");
     }

@@ -236,7 +236,7 @@ mod tests {
             vec![true, true, true, false],
         );
         let buf = buffer_of(vec![lane_row(&lane, 0, theme)], 13);
-        assert_eq!(text_of(&buf)[0], " 1 a1    ▄█ ─");
+        assert_eq!(text_of(&buf)[0], " 1 a1@x… ▄█ ─");
         assert_eq!(&roles(&buf, theme, 0)[9..], canon(theme, "ac f"));
 
         let lane = lane_of(1, vec![Some(40.0); 3], vec![true, false, true]);
@@ -258,8 +258,8 @@ mod tests {
             )
         };
         let want = |text: &str, roles: &str| (text.to_owned(), canon(theme, roles));
-        assert_eq!(row(lane_row(&lane, 1, theme)), want(" 1 a1    ▄│─", "aaf"));
-        assert_eq!(row(lane_row(&lane, 0, theme)), want(" 1 a1    ▄──", "aff"));
+        assert_eq!(row(lane_row(&lane, 1, theme)), want(" 1 a1@x… ▄│─", "aaf"));
+        assert_eq!(row(lane_row(&lane, 0, theme)), want(" 1 a1@x… ▄──", "aff"));
         assert_eq!(
             row(in_use_row(&lane, 2, theme)),
             want("         ━─│", "afa")
@@ -270,8 +270,8 @@ mod tests {
         );
         // An in-use cell with no reading is empty: the cursor runs through it too.
         let lane = lane_of(1, vec![None, Some(40.0), None], vec![true, true, false]);
-        assert_eq!(row(lane_row(&lane, 0, theme)), want(" 1 a1    │▄─", "aaf"));
-        assert_eq!(row(lane_row(&lane, 1, theme)), want(" 1 a1     ▄─", " af"));
+        assert_eq!(row(lane_row(&lane, 0, theme)), want(" 1 a1@x… │▄─", "aaf"));
+        assert_eq!(row(lane_row(&lane, 1, theme)), want(" 1 a1@x…  ▄─", " af"));
     }
 
     #[test]
@@ -279,7 +279,7 @@ mod tests {
         let theme = Theme::new(true);
         let lane = lane_of(1, vec![Some(150.0), Some(f64::NAN)], vec![true, true]);
         let buf = buffer_of(vec![lane_row(&lane, 0, theme)], 11);
-        assert_eq!(text_of(&buf)[0], " 1 a1    █▁");
+        assert_eq!(text_of(&buf)[0], " 1 a1@x… █▁");
         assert_eq!(&roles(&buf, theme, 0)[9..], canon(theme, "ca"));
     }
 
