@@ -221,3 +221,20 @@ report none.
   sessions it starts itself, not through `tagteam run`. Compat's `claude` runs go through `run`, so
   a login that stops working shows there.
 - **CC changes its string storage again.** Then the check finds no scrubbed name and fails.
+
+## Decisions made without you
+
+1. **`tagteam run` also removes `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`** (2026-12-15).
+   - *What came up.* A review found a third new login name. It lacks the `CLAUDE_CODE_` prefix, so
+     the drift check does not look for it. It is in 2.1.345 and 2.1.347 and not in 2.1.332. CC keeps
+     it in its own list of sign-in variables, beside `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`. By its
+     name it points at a file that holds the token §2 removes; the text does not show how it is
+     read. Of the names in that list that are new since 2.1.332, it is the only other one that
+     points at a login.
+   - *Options.* Remove it too, or leave it and only name it in the PR.
+   - *Taken.* Remove it, by core §12.5's rule and the Mandate's first decision: with only the token
+     removed, a session could still get the same token through the file. It joins `CC_SCRUB`,
+     `known-env`'s `scrub` entries, core §12.5's fourth bullet, Appendix A.7 and the changelog, with
+     the same tests as the other two. The drift check keeps its two prefixes.
+   - *To reverse.* Take the name out of `CC_SCRUB`, `known-env`, the three test lists and the
+     records.
