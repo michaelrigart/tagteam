@@ -2511,12 +2511,14 @@ renames CC's config file or Keychain item (Appendix A.1, A.7):
 - `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
   `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_OAUTH_SCOPES`, `CLAUDE_CODE_OAUTH_CLIENT_ID`,
   and every `CLAUDE_CODE_*_FILE_DESCRIPTOR`;
-- `CLAUDE_CODE_ACCOUNT_UUID`, `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ORGANIZATION_UUID`;
+- `CLAUDE_CODE_ACCOUNT_UUID`, `CLAUDE_CODE_USER_EMAIL`, `CLAUDE_CODE_ORGANIZATION_UUID`,
+  `CLAUDE_CODE_SESSION_OWNER`;
 - `ANTHROPIC_PROFILE`, `ANTHROPIC_CONFIG_DIR`, `ANTHROPIC_FEDERATION_RULE_ID`,
   `ANTHROPIC_IDENTITY_TOKEN`, `ANTHROPIC_IDENTITY_TOKEN_FILE`;
 - `CLAUDE_CODE_SESSION_ACCESS_TOKEN`, `CLAUDE_CODE_GATEWAY_TOKEN`,
   `CLAUDE_CODE_HOST_CREDS_FILE`, `CLAUDE_CODE_HOST_AUTH_ENV_VAR`,
-  `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN`, `CLAUDE_CODE_RUNNER_MODEL_SOCKET`;
+  `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN`, `CLAUDE_CODE_RUNNER_MODEL_SOCKET`,
+  `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`;
 - `CLAUDE_CODE_CUSTOM_OAUTH_URL`, `USE_LOCAL_OAUTH`, `USE_STAGING_OAUTH`;
 - `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
 
@@ -2527,7 +2529,10 @@ workload-identity profile file, is caught by validation as `overridden` (§12.3)
 **What is scrubbed.** A name is scrubbed when it supplies a credential or points at one, and
 validation cannot see it: `claude auth status` reports no change when it is set (Appendix A.7),
 so a session could use a login other than the account's own without `overridden` ever firing.
-That is why the names in the fourth bullet are on the list.
+That is why the names in the fourth bullet are on the list. A name that states which account a
+session belongs to (the second bullet) is scrubbed too: left over from another session, it names
+another account than the one `run` starts.
+*(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
 
 **What is not.** Two kinds of name stay in the session environment:
 - Names that only route traffic, which people set on purpose: `ANTHROPIC_BASE_URL`,
@@ -3618,6 +3623,13 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
   the report changes.
   - A logged-out `claude` creates almost nothing in `~/.claude`. So before listing entries,
     the job runs one headless `claude -p` with a dummy API key, which the API rejects.
+  - CC packs its strings without separators, so a name is found whatever stands around it. It
+    starts at `CLAUDE_CODE_` or `ANTHROPIC_` and ends where the next name or a character other than
+    `A-Z`, `0-9` and `_` comes. A name no entry matches is drift, with one exception: a name that
+    never stands alone, begins with a whole known name and goes on with a letter or digit may be
+    that known name against the next text. Such names are listed for a person to read, only beside
+    other drift, and are none by themselves.
+    *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
 
 ## 16. Build, release, repository
 
@@ -4001,6 +4013,18 @@ caches account- and org-scoped data (`groveConfigCache`, `modelAccessCache`,
   on the stored login. CC's own subprocess scrub lists the name beside `CLAUDE_CODE_OAUTH_TOKEN`.
   `auth status` reports no change for it in a throwaway home; the adoption itself needs a runner
   and was not exercised.
+  *2.1.347* reads `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`, which its strings list among its
+  credentials and one of its commands decodes, and `CLAUDE_CODE_SESSION_OWNER`, which it passes to
+  the sessions it starts itself beside `ANTHROPIC_CONFIG_DIR` and
+  `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
+  Its text has "This session belongs to another account, so nothing was sent"; that the variable
+  leads to it is inferred and was not exercised. `auth status` reports no change for either, nor
+  for the other names new since *2.1.332*, but for `CLAUDE_CODE_PANE_FOLDER_HASH`, with which CC
+  stops over a tmux pane's folder.
+- **How the binary stores its strings** (*2.1.347*, also *2.1.345* and *2.1.348*): most stand end to
+  end in one table without a separator, and the few with characters outside Latin-1 are UTF-16. A
+  variable's name then has no boundary of its own: `CLAUDE_CODE_SIGNED_CALLS` shows only as the
+  beginning of `CLAUDE_CODE_SIGNED_CALLS_NO_ONE_TO_ASK`, which no scan of the text can tell.
 - **The config lock's retries** (*2.1.292*): CC retries the config lock on a backoff of 200, 400,
   800, 1600, 3200 and 4000 ms (each stretched by a random factor of 1 to 2, so 10.2 to 20.4 s in
   all, as *2.1.322* reads); during its first 30 s, until its interactive UI is up, it stops

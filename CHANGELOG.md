@@ -24,6 +24,11 @@ with the one before, so any release may contain breaking changes. Each section s
   account with an alias reads as before. After an automatic switch the reason no longer repeats
   the account: `· 5h reached 93%`, not `· alex's 5h reached 93%`. Notifications and the
   statusline's `{account}` are unchanged.
+- `tagteam run` now also removes `CLAUDE_CODE_SESSION_IDENTITY_TOKEN` and
+  `CLAUDE_CODE_SESSION_OWNER`, which newer Claude Code versions read, from the session's
+  environment. The first carries a credential and the second states which account a session belongs
+  to, so a value left over from another session could work against the account `run` starts. `run`
+  warns when one was set, and `tagteam doctor` reports it.
 
 ### Fixed
 
