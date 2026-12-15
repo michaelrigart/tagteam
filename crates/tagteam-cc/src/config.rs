@@ -14,6 +14,18 @@ use crate::paths::CcPaths;
 use crate::provider::CONFIG_REMEDY;
 use crate::shape::identity_from_oauth_account;
 
+/// §3 and §9.5: the top-level keys of the global config that tagteam writes: the three its
+/// identity surface names, and the five a session profile is seeded with (`oauthAccount` is both).
+pub const WRITTEN_KEYS: [&str; 7] = [
+    "oauthAccount",
+    "primaryApiKey",
+    "customApiKeyResponses",
+    "projects",
+    "mcpServers",
+    "hasCompletedOnboarding",
+    "theme",
+];
+
 pub fn read_bytes(path: &Path) -> Read<Vec<u8>> {
     match fs::read(path) {
         Ok(b) => Read::Present(b),

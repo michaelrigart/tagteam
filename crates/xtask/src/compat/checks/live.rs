@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tagteam_cc::ItemKind;
+use tagteam_cc::config::WRITTEN_KEYS;
 use tagteam_cc::locks::{CONFIG_ACQUIRE_TIMEOUT, acquire_config};
 use tagteam_provider::atomic::write_atomic_private;
 use tagteam_provider::splice::{get_top_level, remove_top_level, replace_top_level};
@@ -43,9 +44,25 @@ fn bearer(credential: &[u8]) -> Option<Sent> {
         .map(|t| Sent::Bearer(fingerprint(t)))
 }
 
+/// The keys among `keys` whose value in `doc` (parsed from `bytes`) tagteam's splice would not
+/// leave byte for byte as it is.
+fn unrendered(bytes: &[u8], doc: &Value, keys: &[String]) -> Result<Vec<String>, HarnessError> {
+    let mut differ = Vec::new();
+    for key in keys {
+        let spliced = replace_top_level(bytes, key, &doc[key])
+            .map_err(|e| harness(format!("splicing {key}: {e}")))?;
+        if spliced != bytes {
+            differ.push(key.clone());
+        }
+    }
+    Ok(differ)
+}
+
 /// §9.5: CC accepts the global config tagteam created on a fresh machine (the activation that
 /// opened this phase made it), and CC's next write of it re-renders, byte for byte, as tagteam's
-/// splice renders each top-level value: that pins §9.5's rendering against `JSON.stringify`.
+/// splice renders each top-level value of the keys tagteam writes (`WRITTEN_KEYS`): that pins
+/// §9.5's rendering against `JSON.stringify`. Other keys CC writes, some with escapes tagteam
+/// never writes, are only noted.
 pub fn fresh_global_config(ctx: &mut Ctx) -> Result<Outcome, HarnessError> {
     Ok(Probe::run(|p| {
         let live = ctx.live();
@@ -76,19 +93,27 @@ pub fn fresh_global_config(ctx: &mut Ctx) -> Result<Outcome, HarnessError> {
             doc["oauthAccount"]["emailAddress"] == made["oauthAccount"]["emailAddress"],
             json!(null),
         );
-        let mut differ = Vec::new();
-        for key in keys(&doc) {
-            let spliced = replace_top_level(&after, &key, &doc[&key])
-                .map_err(|e| harness(format!("splicing {key}: {e}")))?;
-            if spliced != after {
-                differ.push(key);
-            }
-        }
+        let (compared, other): (Vec<String>, Vec<String>) = keys(&doc)
+            .into_iter()
+            .partition(|k| WRITTEN_KEYS.contains(&k.as_str()));
         p.expect(
-            "every top-level value CC wrote renders as tagteam renders it",
+            "CC's write holds at least one of the keys tagteam writes",
+            !compared.is_empty(),
+            json!(compared),
+        );
+        let differ = unrendered(&after, &doc, &compared)?;
+        p.expect(
+            "every top-level value CC wrote of the keys tagteam writes renders as tagteam renders it",
             differ.is_empty(),
             json!(differ),
         );
+        let differ = unrendered(&after, &doc, &other)?;
+        if !differ.is_empty() {
+            p.note(
+                "other top-level values CC wrote that tagteam would render differently (not compared)",
+                json!(differ),
+            );
+        }
         if doc["oauthAccount"] == made["oauthAccount"] {
             let same = replace_top_level(&after, "oauthAccount", &made["oauthAccount"])
                 .map_err(|e| harness(format!("splicing oauthAccount: {e}")))?
@@ -880,6 +905,72 @@ esac"#;
             .iter()
             .find(|e| e.label.contains(text))
             .unwrap_or_else(|| panic!("no evidence line {text:?} in {:?}", o.evidence))
+    }
+
+    /// The check on a `claude` that leaves `written` as the global config, after an activation
+    /// that made tagteam's file holding only `oauthAccount`.
+    fn fresh_global_config_on(written: &str) -> (Outcome, PathBuf) {
+        let (mut ctx, scratch) =
+            ctx_with_claude(r#"cp "${0%/*}/written.json" "$home/.claude.json""#);
+        fs::write(scratch.join("written.json"), written).unwrap();
+        ctx.activation_config = Some(tagteam_config());
+        let out = fresh_global_config(&mut ctx).unwrap();
+        (out, scratch)
+    }
+
+    fn account() -> Value {
+        json!({"emailAddress": "alex@example.com", "organizationName": "Example"})
+    }
+
+    /// The file tagteam creates on a fresh machine.
+    fn tagteam_config() -> Vec<u8> {
+        replace_top_level(b"{}\n", "oauthAccount", &account()).unwrap()
+    }
+
+    /// `tagteam_config` with a second key whose value CC wrote with a `\uXXXX` escape.
+    fn with_escaped(key: &str) -> String {
+        let value = json!({"emailAddress": "alex@example.com", "text": "a\u{2014}b"});
+        let bytes = replace_top_level(&tagteam_config(), key, &value).unwrap();
+        String::from_utf8(bytes)
+            .unwrap()
+            .replace('\u{2014}', "\\u2014")
+    }
+
+    #[test]
+    fn an_escaped_value_tagteam_never_writes_is_a_note_and_not_a_failure() {
+        let _serial = crate::compat::sys::serial();
+        let (out, scratch) = fresh_global_config_on(&with_escaped("cachedFeatureFlags"));
+        assert_eq!(out.status, Status::Pass, "{:?}", out.evidence);
+        let rendered = label(&out, "renders as tagteam renders it");
+        assert_eq!((rendered.ok, &rendered.value), (Some(true), &json!([])));
+        let other = label(&out, "differently");
+        assert_eq!(other.ok, None, "a note, not an expectation");
+        assert_eq!(other.value, json!(["cachedFeatureFlags"]));
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn an_escape_in_a_value_tagteam_writes_fails_the_rendering_expectation() {
+        let _serial = crate::compat::sys::serial();
+        let (out, scratch) = fresh_global_config_on(&with_escaped("oauthAccount"));
+        assert_eq!(out.status, Status::Fail, "{:?}", out.evidence);
+        let rendered = label(&out, "renders as tagteam renders it");
+        assert_eq!(
+            (rendered.ok, &rendered.value),
+            (Some(false), &json!(["oauthAccount"]))
+        );
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_file_holding_none_of_the_keys_tagteam_writes_fails_the_presence_expectation() {
+        let _serial = crate::compat::sys::serial();
+        let (out, scratch) =
+            fresh_global_config_on(r#"{"cachedFeatureFlags":{"text":"a\u2014b"}}"#);
+        assert_eq!(out.status, Status::Fail, "{:?}", out.evidence);
+        let held = label(&out, "holds at least one");
+        assert_eq!((held.ok, &held.value), (Some(false), &json!([])));
+        fs::remove_dir_all(&scratch).unwrap();
     }
 
     const NOT_SAVED_UNDER_LOCK: &str = "claude mcp add did not save while tagteam held";
