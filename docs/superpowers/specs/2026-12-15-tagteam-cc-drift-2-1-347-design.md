@@ -217,6 +217,9 @@ report none.
 - **A real name goes unnoticed in the joined list.** That takes a name that extends a known one and
   never stands alone, and a reader who passes over it. For this version §2's exact list is compared
   with what the check finds.
+- **A name the check cannot find.** One that is stored only as the start of a longer name (§1), and
+  a login's name without either prefix, as the two of decisions 1 and 3. Widening the check to
+  `CLAUDE_` would add about 215 names to classify in 2.1.347, so it is left for a change of its own.
 - **Removing `CLAUDE_CODE_SESSION_OWNER` loses something a session needs.** CC sets it for the
   sessions it starts itself, not through `tagteam run`. Compat's `claude` runs go through `run`, so
   a login that stops working shows there.
@@ -243,3 +246,38 @@ report none.
      the same tests as the other two. The drift check keeps its two prefixes.
    - *To reverse.* Take the name out of `CC_SCRUB`, `known-env`, the three test lists and the
      records.
+2. **The change is split into two increments** (2026-12-15).
+   - *What came up.* Built, it is 356 non-test lines and 176 in `known-env`, 532 together, where
+     `**Size:**` says about 310. That is more than half again, which asks for a split.
+     `cc-drift.sh` took 101 lines instead of 60, the reachability step 84 instead of 35, and the
+     renewal evidence with `fresh-global-config` 171 instead of 65.
+   - *Options.* One increment all the same, or two.
+   - *Taken.* Two, the second stacked on the first:
+     1. **The names,** about 290 lines: §1, §2, their records in core §12.5, §15.4 (the weekly job)
+        and Appendix A.7, and the changelog's entry on the variables; done-when 1, 3 and the names
+        of 2. `main` works with it alone: `run` removes the new login names, and the weekly check
+        lists what is new. The check still reports 2.1.347 as newer than the tested version, as it
+        does today. It needs no compat run, so it does not wait for one.
+     2. **Compat and the recording,** about 250 lines: §3, §4, §5, their records in core §9.5 and
+        §15.4, `README.md` and the changelog's version line; done-when 2's exit 0, 4, 5 and 6. Its
+        PR closes #81.
+     The line that took up the signed increment keeps the second one and alone performs the
+     Mandate's compat runs. The first one is finished by a line of its own on
+     `fix/cc-drift-names-2-1-347`, which performs none. Done-when 7 holds for each PR, except that
+     only the second closes #81.
+   - *To reverse.* Merge both PRs; nothing depends on the split itself.
+3. **`tagteam run` also removes `CLAUDE_SESSION_INGRESS_TOKEN_FILE`** (2026-12-15).
+   - *What came up.* The review of the whole change found the same pair as in decision 1, older than
+     this change: CC takes its cloud session's token from `CLAUDE_CODE_SESSION_ACCESS_TOKEN`, and
+     without that from the descriptor in `CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR` or the file
+     this variable names. 2.1.332's code reads so, and 2.1.347 still lists the name among its
+     sign-in variables. `run` removes the first two and so leaves exactly the file.
+   - *Evidence.* CC's self-hosted runner sets the variable for its agent sessions, so `tagteam run`
+     inside one would start a session that can present the outer session's token. `claude auth
+     status --json` in an empty home reports no change with it set, for the five cases of decision
+     1 (with `CLAUDE_CODE_SESSION_ACCESS_TOKEN` as the second name). Read from the code, not
+     exercised in a runner.
+   - *Options.* Remove it too, or name it in the PR as an open gap.
+   - *Taken.* Remove it, by core §12.5's rule and the Mandate's first decision, in the first
+     increment, in the same places as decision 1's name.
+   - *To reverse.* As decision 1.
