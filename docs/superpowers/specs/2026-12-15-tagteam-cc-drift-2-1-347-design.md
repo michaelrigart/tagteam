@@ -297,4 +297,7 @@ second increment's line.
    code. A run that gets through after the approval will show it. No check ran, and nothing was
    recorded as tested.
 2. `cargo xtask compat --bless`, at f355cde, after Michael allowed the build in the firewall. Started
-   2026-12-15T21:57Z.
+   2026-12-15T21:57Z, ended the same minute with exit 2 at the same point. The build that had been
+   allowed reached both hosts; the run then made its own, since cargo started from within `cargo
+   xtask` does not reuse a build made outside it, and that one was not allowed. Building as the run
+   does gives the same program each time, so the next approval is for that one. No check ran.
