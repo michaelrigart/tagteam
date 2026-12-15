@@ -303,3 +303,5 @@ second increment's line.
    allowed reached both hosts; the run then made its own, since cargo started from within `cargo
    xtask` does not reuse a build made outside it, and that one was not allowed. Building as the run
    does gives the same program each time, so the next approval is for that one. No check ran.
+3. `cargo xtask compat --bless`, at ff01cd1, after Michael allowed the run's own build in the firewall.
+   Started 2026-12-15T22:07Z.
