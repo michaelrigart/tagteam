@@ -81,6 +81,12 @@ fn reach_of(doctor: &Value, host: &str) -> Option<(String, String)> {
     })
 }
 
+/// `tagteam` as an error names it: from the workspace on, since a report's redaction takes a long
+/// checkout name for a token.
+fn named<'a>(workspace: &Path, tagteam: &'a Path) -> &'a Path {
+    tagteam.strip_prefix(workspace).unwrap_or(tagteam)
+}
+
 /// `tagteam doctor --online --json`, which sends no credential: the run goes on only when this
 /// build of `tagteam` reaches both hosts. A `fail`, a `warn` (the request went out, and nothing
 /// answered) and a missing check refuse it, whatever `doctor`'s exit code, since a firewall that
@@ -109,7 +115,7 @@ pub fn online(ctx: &Ctx) -> Result<Value, HarnessError> {
     Err(harness(format!(
         "tagteam cannot reach every host it needs, so nothing was activated: {}; a firewall may be waiting for an answer to this newly built program ({}); doctor said: {}",
         refused.join("; "),
-        ctx.tagteam.display(),
+        named(&ctx.layout.workspace, &ctx.tagteam).display(),
         ran.summary_full(),
     )))
 }
@@ -191,6 +197,20 @@ mod tests {
     use crate::compat::report::Redactor;
 
     const ID: &str = "01a";
+
+    #[test]
+    fn a_report_still_names_the_program_of_a_checkout_with_a_long_name() {
+        let workspace = Path::new("/code/tagteam-fix-cc-compatibility-drift-2026-12");
+        let built = workspace.join("target/debug/tagteam");
+        let written = |p: &Path| Redactor::default().text(&format!("program ({})", p.display()));
+        assert!(written(&built).contains("<token>"));
+        assert_eq!(
+            written(named(workspace, &built)),
+            "program (target/debug/tagteam)"
+        );
+        let elsewhere = Path::new("/opt/bin/tagteam");
+        assert_eq!(named(workspace, elsewhere), elsewhere);
+    }
 
     fn credential(refresh: &str) -> String {
         json!({"claudeAiOauth": {"accessToken": "at", "refreshToken": refresh, "expiresAt": 1}})

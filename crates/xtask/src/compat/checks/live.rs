@@ -469,8 +469,10 @@ fn interop(ctx: &Ctx, p: &mut Probe, token: &LiveToken) -> Result<&'static str, 
     let cc_early = cc.finished();
     fs::write(pause_dir.join("resume"), b"")?;
     let tt = tt.wait()?;
-    let renewed = vault_generation(ctx)?;
+    let renewed = vault_generation(ctx);
+    // CC may be in the middle of a refresh of its own: it ends before anything fails here.
     let cc = cc.wait()?;
+    let renewed = renewed?;
     let (vault, held) = (vault_generation(ctx)?, live_generation(ctx)?);
     judge_tagteam_first(
         p,
