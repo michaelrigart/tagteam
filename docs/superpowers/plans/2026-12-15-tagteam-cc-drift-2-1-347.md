@@ -143,11 +143,10 @@ split_names() {
 
 After the whole-entry loop finds no match: a name in `env-alone` is unclassified. Otherwise it is
 joined when `[[ "$name" == ${pattern}[A-Z0-9]* ]]` holds for an entry that ends in neither `_` nor
-`*`, and else unclassified. A joined name is split after its longest known part: over the entries
-that match so, the longest prefix of the name that is a whole match of the entry and is followed by
-a letter or digit. `${name#$pattern}` is not used, because for a glob it takes the shortest. The
-joined section is added only when `drift` is already 1. A line shows at most 80 characters of the
-name, with `…` where the rest was cut.
+`*`, and else unclassified. A joined name is split after its longest known part: the
+longest prefix that `${name##$pattern}` cuts off over the entries that match so. `#` is not used,
+because for a glob it takes the shortest. The joined section is added only when `drift` is already
+1. A line shows at most 80 characters of the name, with `…` where the rest was cut.
 
 - [ ] **Step 5: Run the test, then the script on real builds**
 

@@ -187,10 +187,11 @@ expected+=' CLAUDE_CODE_TAGTEAM_FIXTURE_DD'
 [[ -z "$joined" ]] || fail "joined: '$joined'"
 
 # 10. A known name with other text joined to it (a letter, a word, text after a scrub glob,
-#     between letters or binary bytes) is listed apart beside other drift, split after the longest known part, and is no
-#     unclassified name.
+#     between letters or binary bytes) is listed apart beside other drift, split after the
+#     longest known part, and is no unclassified name.
 JOINED='x("CLAUDE_CODE_OAUTH_TOKEN");\n'
 JOINED+='aCLAUDE_CODE_SESSION_IDENTITY_FIXTUREb aCLAUDE_CODE_CHILD_SESSIONThe\n'
+JOINED+='aCLAUDE_CODE_REPLY_GATE_POLICYThe\n'
 JOINED+='\001CLAUDE_CODE_SESSION_IDFIXTURE\002 aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORBASHb\n'
 JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTORZb\n'
 fake_claude "$work/joined/claude" "$JOINED"'x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");\n'
@@ -199,6 +200,7 @@ expect_rc 1
 [[ "$names" == "CLAUDE_CODE_TAGTEAM_FIXTURE_ONE" ]] || fail "names: '$names'"
 # shellcheck disable=SC2016 # the backticks are the report's, not a substitution
 JOINED_LINES='- `CLAUDE_CODE_CHILD_SESSION` + `T`
+- `CLAUDE_CODE_REPLY_GATE_POLICY` + `T`
 - `CLAUDE_CODE_SESSION_ID` + `ENTITY_FIXTURE`
 - `CLAUDE_CODE_SESSION_ID` + `FIXTURE`
 - `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTOR` + `BASH`
@@ -208,7 +210,7 @@ JOINED_LINES='- `CLAUDE_CODE_CHILD_SESSION` + `T`
   fail "env-names.txt: $(cat "$report.env-names.txt")"
 run_case joined-capped "$work/joined/claude" CC_DRIFT_ENV_REPORT_MAX=1
 expect_rc 1
-[[ "$joined" == "${JOINED_LINES%%$'\n'*}"$'\n''- … and 4 more.' ]] || fail "joined:"$'\n'"$joined"
+[[ "$joined" == "${JOINED_LINES%%$'\n'*}"$'\n''- … and 5 more.' ]] || fail "joined:"$'\n'"$joined"
 
 # 11. Joined names alone are no drift: nothing is reported.
 fake_claude "$work/joined-only/claude" "$JOINED"
