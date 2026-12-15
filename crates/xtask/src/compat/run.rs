@@ -554,8 +554,9 @@ fn real_vault(macos: bool) -> VaultOpener {
 }
 
 /// Setup once the scratch directory exists: the guard over every home a run will use, the
-/// vault unlocked, `claude`'s version, the scratch default home seeded, and the account found.
-/// A `store_less` run opens no vault and looks for no account.
+/// vault unlocked, `claude`'s version, `tagteam`'s own network, the scratch default home seeded,
+/// and the account found. A `store_less` run opens no vault, asks nothing of the network and looks
+/// for no account.
 fn prepare(
     args: &CompatArgs,
     layout: Layout,
@@ -628,6 +629,14 @@ fn prepare(
         json!(managed),
     ));
 
+    // Before the default home is seeded: `doctor` starts `claude auth status` in a home that
+    // holds a global config, and CC's first start there would come before the checks.
+    if !store_less {
+        report
+            .setup
+            .push(note("tagteam's own network", gate::online(&ctx)?));
+    }
+
     // The default home's own copies of the files a profile links to (§12.2).
     let dir = ctx.layout.live();
     fs::write(dir.join("settings.json"), "{}\n")?;
@@ -650,9 +659,6 @@ fn prepare(
         ));
         return Ok(ctx);
     }
-    report
-        .setup
-        .push(note("tagteam's own network", gate::online(&ctx)?));
     let list = ctx.list()?;
     ctx.oauth = account(&list, ALIAS_OAUTH).ok_or_else(|| {
         harness("the compat store has no compat-oauth account: run `cargo xtask compat login`")
@@ -1527,14 +1533,15 @@ mod tests {
 
     /// `prepare` with an account, a vault opener that opens none, and a stand-in `tagteam` that
     /// prints `doctor` for `doctor` (exit `exit`) and an empty list for `list`. Returns what it
-    /// made, the calls of the stand-in and its path.
+    /// made, the calls of the stand-in (and whether `doctor` found a global config) and its path.
     fn prepared_with_doctor(doctor: &str, exit: i32) -> (Prepared, Vec<String>, PathBuf) {
         let bin = temp("bin");
         let (claude, tagteam) = (bin.join("claude"), bin.join("tagteam"));
         let log = bin.join("calls");
         stand_in(&claude, &bin.join("claude-calls"), CLAUDE);
         let body = format!(
-            "case \"$1\" in\ndoctor) printf '%s\\n' '{doctor}'; exit {exit} ;;\nlist) echo '{{\"accounts\":[]}}' ;;\nesac"
+            "case \"$1\" in\ndoctor) [ -e \"$CLAUDE_CONFIG_DIR/.claude.json\" ] && echo 'in a seeded home' >> {}; printf '%s\\n' '{doctor}'; exit {exit} ;;\nlist) echo '{{\"accounts\":[]}}' ;;\nesac",
+            crate::compat::sys::shell_quote(&log.to_string_lossy())
         );
         stand_in(&tagteam, &log, &body);
         let tools = Tools {

@@ -287,8 +287,8 @@ All expectations of `interop`'s tagteam-first half move into one function in `li
 `judge_tagteam_first`, which takes the probe and what the half observed (paused, locked, whether CC
 ended early, both `Ran`s, the expired generation, the vault's generation once `tagteam list` had
 ended, and the two generations at the end). It gains "tagteam first: tagteam renewed the login
-itself": the vault's generation is there and is not the expired one, the account's row has no
-`usageError`, and stderr has no `could not refresh`.
+itself": the vault's generation is there and is not the expired one, the account's row shows no
+failed refresh, and stderr has no `could not refresh`.
 
 The tests run it on what this line's compat runs recorded and read the finished outcome. The offline
 run (expired and vault equal, `ambiguous`, the warning), where every older expectation holds, fails

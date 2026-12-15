@@ -25,7 +25,7 @@ use crate::compat::ctx::{
 };
 use crate::compat::report::{Outcome, Probe, fingerprint};
 use crate::compat::store;
-use crate::compat::sys::{HarnessError, Ran, harness, pause, wait_until};
+use crate::compat::sys::{HarnessError, Ran, harness, interrupted, pause, wait_until};
 
 const STATUS: [&str; 3] = ["auth", "status", "--json"];
 const REQUEST: [&str; 6] = ["-p", PROMPT, "--model", MODEL, "--max-turns", "1"];
@@ -143,7 +143,7 @@ pub fn fresh_global_config(ctx: &mut Ctx) -> Result<Outcome, HarnessError> {
             corrupt.is_empty(),
             json!(corrupt),
         );
-        Ok("CC took tagteam's file, and its write re-renders as tagteam's")
+        Ok("CC took tagteam's file, and its write renders tagteam's keys as tagteam does")
     }))
 }
 
@@ -255,7 +255,7 @@ fn config_lock_within(ctx: &mut Ctx, window: Duration) -> Result<Outcome, Harnes
 ///   CC's generation or the one it held before. Which path ran is recorded.
 /// - tagteam first: tagteam stops at its `active-before-request` point with the locks held
 ///   (`TAGTEAM_TEST_PAUSE_AT`); CC waits, then sends with the generation tagteam wrote, so both
-///   end on one generation.
+///   end on one generation, and it must be tagteam that renewed the login.
 ///
 /// `tagteam list` runs the active refresh only inside a collection, and §8.3's floor and the
 /// plan the last collection or switch recorded would hold it back, so each order first makes
@@ -393,9 +393,11 @@ fn interop(ctx: &Ctx, p: &mut Probe, token: &LiveToken) -> Result<&'static str, 
     let cc = ctx.claude(&live, &REQUEST).spawn(&ctx.roots)?;
     let locked = wait_until(Duration::from_secs(60), || paths.refresh_lock.is_dir());
     let still_held = paths.refresh_lock.is_dir();
-    let live_at_start = live_generation(ctx)?;
-    let tt = ctx.tagteam(&["list", "--json"]).run(&ctx.roots)?;
+    let live_at_start = live_generation(ctx);
+    let tt = ctx.tagteam(&["list", "--json"]).run(&ctx.roots);
+    // CC may be in the middle of its refresh: it ends before anything fails here.
     let cc = cc.wait()?;
+    let (live_at_start, tt) = (live_at_start?, tt?);
     p.expect("CC first: CC took the refresh lock", locked, json!(null));
     p.expect("CC first: claude -p succeeded", cc.success(), cc.summary());
     p.expect(
@@ -466,6 +468,10 @@ fn interop(ctx: &Ctx, p: &mut Probe, token: &LiveToken) -> Result<&'static str, 
     let locked = paths.refresh_lock.is_dir();
     let mut cc = ctx.claude(&live, &REQUEST).spawn(&ctx.roots)?;
     pause(HOLD);
+    // tagteam is still parked, so ending it here sends nothing.
+    if let Some(n) = ctx.cancel.requested() {
+        return Err(interrupted(n));
+    }
     let cc_early = cc.finished();
     fs::write(pause_dir.join("resume"), b"")?;
     let tt = tt.wait()?;
