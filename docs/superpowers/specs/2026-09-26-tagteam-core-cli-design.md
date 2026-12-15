@@ -2518,7 +2518,7 @@ renames CC's config file or Keychain item (Appendix A.1, A.7):
 - `CLAUDE_CODE_SESSION_ACCESS_TOKEN`, `CLAUDE_CODE_GATEWAY_TOKEN`,
   `CLAUDE_CODE_HOST_CREDS_FILE`, `CLAUDE_CODE_HOST_AUTH_ENV_VAR`,
   `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN`, `CLAUDE_CODE_RUNNER_MODEL_SOCKET`,
-  `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`;
+  `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`, `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`;
 - `CLAUDE_CODE_CUSTOM_OAUTH_URL`, `USE_LOCAL_OAUTH`, `USE_STAGING_OAUTH`;
 - `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
 
@@ -4014,11 +4014,12 @@ caches account- and org-scoped data (`groveConfigCache`, `modelAccessCache`,
   `auth status` reports no change for it in a throwaway home; the adoption itself needs a runner
   and was not exercised.
   *2.1.347* reads `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`, which its strings list among its
-  credentials and one of its commands decodes, and `CLAUDE_CODE_SESSION_OWNER`, which it passes to
+  credentials and one of its commands decodes, `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`, listed beside
+  it and by its name a file that holds it, and `CLAUDE_CODE_SESSION_OWNER`, which it passes to
   the sessions it starts itself beside `ANTHROPIC_CONFIG_DIR` and
   `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
   Its text has "This session belongs to another account, so nothing was sent"; that the variable
-  leads to it is inferred and was not exercised. `auth status` reports no change for either, nor
+  leads to it is inferred and was not exercised. `auth status` reports no change for the three, nor
   for the other names new since *2.1.332*, but for `CLAUDE_CODE_PANE_FOLDER_HASH`, with which CC
   stops over a tmux pane's folder.
 - **How the binary stores its strings** (*2.1.347*, also *2.1.345* and *2.1.348*): most stand end to
