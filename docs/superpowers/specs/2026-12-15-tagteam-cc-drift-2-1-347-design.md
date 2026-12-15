@@ -283,3 +283,16 @@ report none.
    - *Taken.* Remove it, by core §12.5's rule and the Mandate's first decision, in the first
      increment, in the same places as decision 1's name.
    - *To reverse.* As decision 1.
+
+## Actions performed
+
+Runs on the test account in `~/.local/state/tagteam-compat`, at most five since sign-off, all by the
+second increment's line.
+
+1. `cargo xtask compat --bless`, before the split. Started 2026-12-15T19:21Z, ended 19:22Z with exit
+   2 before the account was looked at: the rebuilt `tagteam` sent its requests to
+   `platform.claude.com` and `api.anthropic.com` and got no answer, while `curl` and the installed
+   `tagteam` got one from both at the same moment. The likely cause is the firewall, which holds
+   back a newly built program until it is allowed: this change touches none of `tagteam`'s network
+   code. A run that gets through after the approval will show it. No check ran, and nothing was
+   recorded as tested.
