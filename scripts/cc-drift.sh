@@ -16,11 +16,18 @@
 #      dummy API key, is on the known-shared or known-private list. The probe must have
 #      created ~/.claude/projects/*, else the check proves nothing (harness failure).
 #   d. Every CLAUDE_CODE_* and ANTHROPIC_* name in the claude executable (and, for an npm
-#      install, in every file of its package) is matched by a known-env entry. A name counts
-#      only where it stands alone between punctuation or whitespace, so a byte that a string
-#      table packs after a name never makes a new one. The check must find a name that `run`
-#      scrubs, else it proves nothing (harness failure). The report lists the first 150
-#      unmatched names (override: CC_DRIFT_ENV_REPORT_MAX); FILE.env-names.txt lists them all.
+#      install, in every file of its package) is matched by a known-env entry. A name is found
+#      whatever stands around it, because claude packs its strings without separators; it ends
+#      where the next name or any character but A-Z, 0-9 and '_' comes. So a known name may
+#      run on into other text: an unmatched name that begins with a whole known one, goes on
+#      with a letter or digit and never stands alone between punctuation or whitespace is
+#      listed apart, only beside other drift, and is no drift by itself. Three kinds of name go
+#      unseen: one stored only as the start of a longer name; one without either prefix, such
+#      as CLAUDE_SESSION_IDENTITY_TOKEN_FILE; and one packed right before text that ends in
+#      _FILE_DESCRIPTOR, which known-env's glob then matches whole. The check must find a name
+#      that `run` scrubs, else it proves nothing (harness failure). The report lists the first
+#      150 names of each kind (override: CC_DRIFT_ENV_REPORT_MAX); FILE.env-names.txt lists
+#      every name that is drift.
 #
 # Data files live in crates/tagteam-cc/compat/ (override: CC_DRIFT_COMPAT_DIR).
 # The probe timeout in seconds defaults to 300 (override: CC_DRIFT_PROBE_TIMEOUT): claude
@@ -315,18 +322,65 @@ for _ in 1 2 3; do
   dir="$(dirname "$dir")"
 done
 
-# Bytes other than printable ASCII, tab, LF and CR become '~'; every byte but a letter, digit,
-# '_' or '~' then ends a token; a token is a name only when the whole of it is one.
+# Cuts each line, a run of A-Z, 0-9 and '_', into names. One starts at every CLAUDE_CODE_ and
+# ANTHROPIC_, except an ANTHROPIC_ that follows a '_' inside a name already begun
+# (CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH), and a bare prefix is none.
+split_names() {
+  LC_ALL=C awk '
+    function emit(end) {
+      if (start && end - start > prefix) print substr($0, start, end - start)
+    }
+    {
+      start = 0
+      for (i = 1; i <= length($0); i++) {
+        if (substr($0, i, 12) == "CLAUDE_CODE_") len = 12
+        else if (substr($0, i, 10) == "ANTHROPIC_" && !(start && substr($0, i - 1, 1) == "_")) len = 10
+        else continue
+        emit(i)
+        start = i
+        prefix = len
+        i += len - 1
+      }
+      emit(length($0) + 1)
+    }'
+}
+
+# Bytes other than printable ASCII, tab, LF and CR become '~', and every byte but a letter, digit,
+# '_' or '~' then ends a token. A name stands alone where it is a whole token.
+env_tokens="$work/env-tokens"
 env_names="$work/env-names"
+env_alone="$work/env-alone"
 for src in "${env_sources[@]}"; do
   LC_ALL=C tr '\000-\010\013\014\016-\037\177-\377' '~' <"$src"
   echo
 done | LC_ALL=C tr -cs 'A-Za-z0-9_~' '\n' |
-  { LC_ALL=C grep -E '^(CLAUDE_CODE|ANTHROPIC)_[A-Z0-9_]+$' || true; } |
-  LC_ALL=C sort -u >"$env_names"
+  { LC_ALL=C grep -E 'CLAUDE_CODE_|ANTHROPIC_' || true; } |
+  LC_ALL=C sort -u >"$env_tokens"
+LC_ALL=C tr -cs 'A-Z0-9_' '\n' <"$env_tokens" | split_names | LC_ALL=C sort -u >"$env_names"
+LC_ALL=C comm -12 "$env_tokens" "$env_names" >"$env_alone"
+
+# The longest part of the name $1 that a known-env entry matches whole and that goes on with a
+# letter or digit; empty when there is none. An entry that ends in '_' or '*' has no end to run on
+# from, so it counts for nothing here.
+known_part() {
+  local name="$1" best="" pattern rest len
+  for pattern in "${env_patterns[@]}"; do
+    # shellcheck disable=SC2053 # the entry is a glob pattern on purpose
+    [[ "$pattern" != *[_*] && "$name" == ${pattern}[!_]* ]] || continue
+    # shellcheck disable=SC2295 # the entry is a glob pattern on purpose
+    rest="${name##${pattern}[!_]}"
+    len=$((${#name} - ${#rest} - 1))
+    ((len <= ${#best})) || best="${name:0:len}"
+  done
+  printf '%s' "$best"
+}
 
 unknown_env=""
 unknown_count=0
+joined_env=""
+joined_count=0
+joined_width=80
+joined_part_width=70
 scrub_seen=0
 while IFS= read -r name; do
   matched=""
@@ -342,8 +396,20 @@ while IFS= read -r name; do
     scrub) scrub_seen=1 ;;
     known) ;;
     *)
-      unknown_env+="$name"$'\n'
-      unknown_count=$((unknown_count + 1))
+      part=""
+      LC_ALL=C grep -qxF -- "$name" "$env_alone" || part="$(known_part "$name")"
+      if [[ -z "$part" ]]; then
+        unknown_env+="$name"$'\n'
+        unknown_count=$((unknown_count + 1))
+        continue
+      fi
+      rest="${name:${#part}}"
+      ((${#part} <= joined_part_width)) || part="${part:0:joined_part_width}…"
+      room=$((joined_width - joined_part_width))
+      ((${#part} > joined_part_width)) || room=$((joined_width - ${#part}))
+      ((${#rest} <= room)) || rest="${rest:0:room}…"
+      joined_env+="- \`$part\` + \`$rest\`"$'\n'
+      joined_count=$((joined_count + 1))
       ;;
   esac
 done <"$env_names"
@@ -357,6 +423,14 @@ if ((unknown_count)); then
   fi
   add_section "Unclassified environment names" \
     "$unknown_count \`CLAUDE_CODE_*\` or \`ANTHROPIC_*\` name(s) in the binary that no \`known-env\` entry matches:"$'\n\n'"$shown"
+fi
+if ((drift && joined_count)); then
+  shown="$(printf '%s' "$joined_env" | sed -n "1,${env_report_max}p")"
+  if ((joined_count > env_report_max)); then
+    shown+=$'\n'"- … and $((joined_count - env_report_max)) more."
+  fi
+  add_section "Names joined to other text" \
+    "$joined_count known name(s) run on into other text in the binary. Most are a known name against the next string, but a new variable that begins with a known name looks the same, so read them:"$'\n\n'"$shown"
 fi
 
 # Report ----------------------------------------------------------------------

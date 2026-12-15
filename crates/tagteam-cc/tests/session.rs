@@ -1870,7 +1870,7 @@ mod validation {
     use tagteam_provider::{Cancel, Identity, SessionEnv, Validity};
 
     /// §12.5's list, verbatim, so a change to `CC_SCRUB` cannot hide behind itself.
-    const SCRUBBED: [&str; 24] = [
+    const SCRUBBED: [&str; 28] = [
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_TOKEN",
@@ -1880,6 +1880,7 @@ mod validation {
         "CLAUDE_CODE_ACCOUNT_UUID",
         "CLAUDE_CODE_USER_EMAIL",
         "CLAUDE_CODE_ORGANIZATION_UUID",
+        "CLAUDE_CODE_SESSION_OWNER",
         "ANTHROPIC_PROFILE",
         "ANTHROPIC_CONFIG_DIR",
         "ANTHROPIC_FEDERATION_RULE_ID",
@@ -1891,6 +1892,9 @@ mod validation {
         "CLAUDE_CODE_HOST_AUTH_ENV_VAR",
         "CLAUDE_CODE_SESSIONS_OAUTH_TOKEN",
         "CLAUDE_CODE_RUNNER_MODEL_SOCKET",
+        "CLAUDE_CODE_SESSION_IDENTITY_TOKEN",
+        "CLAUDE_SESSION_IDENTITY_TOKEN_FILE",
+        "CLAUDE_SESSION_INGRESS_TOKEN_FILE",
         "CLAUDE_CODE_CUSTOM_OAUTH_URL",
         "USE_LOCAL_OAUTH",
         "USE_STAGING_OAUTH",
