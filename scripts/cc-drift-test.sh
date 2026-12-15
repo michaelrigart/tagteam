@@ -43,15 +43,18 @@ EOF
   chmod 755 "$path"
 }
 
-# The names every native fake carries: scrubbed, known, unknown, and three that are not
-# names on their own (a table byte after one, a prefix before one, a lower-case tail).
+# The names every native fake carries: scrubbed, known, unknown, and in the last three lines
+# unknown ones against other text (binary bytes, a prefix, a lower-case tail).
 NATIVE='const a=process.env.CLAUDE_CODE_OAUTH_TOKEN,b=process.env.CLAUDE_CODE_SESSION_ID;\n'
 NATIVE+='x("CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR","CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");\n'
 NATIVE+='y={ANTHROPIC_TAGTEAM_FIXTURE_TWO:1,CLAUDE_CODE_TAGTEAM_FIXTURE_THREE:2};\n'
 NATIVE+='\000\020\000CLAUDE_CODE_TAGTEAM_FIXTURE_TABLE5\000\200\000\n'
 NATIVE+='_CLAUDE_CODE_TAGTEAM_FIXTURE_PREFIXED ANT_CLAUDE_CODE_TAGTEAM_FIXTURE_ANT\n'
 NATIVE+='CLAUDE_CODE_TAGTEAM_FIXTURE_LOWERx\n'
-NATIVE_UNKNOWN='ANTHROPIC_TAGTEAM_FIXTURE_TWO CLAUDE_CODE_TAGTEAM_FIXTURE_ONE CLAUDE_CODE_TAGTEAM_FIXTURE_THREE'
+NATIVE_UNKNOWN='ANTHROPIC_TAGTEAM_FIXTURE_TWO CLAUDE_CODE_TAGTEAM_FIXTURE_ANT'
+NATIVE_UNKNOWN+=' CLAUDE_CODE_TAGTEAM_FIXTURE_LOWER CLAUDE_CODE_TAGTEAM_FIXTURE_ONE'
+NATIVE_UNKNOWN+=' CLAUDE_CODE_TAGTEAM_FIXTURE_PREFIXED CLAUDE_CODE_TAGTEAM_FIXTURE_TABLE5'
+NATIVE_UNKNOWN+=' CLAUDE_CODE_TAGTEAM_FIXTURE_THREE'
 
 failed=0
 fail() {
@@ -60,8 +63,9 @@ fail() {
 }
 
 # run_case NAME CLAUDE [VAR=VALUE...]: runs cc-drift.sh with the variables set, on CLAUDE, or
-# on the claude its PATH finds when CLAUDE is empty, into $work/NAME.md. Sets rc, and names:
-# the unclassified environment names the report lists, space-separated.
+# on the claude its PATH finds when CLAUDE is empty, into $work/NAME.md. The bash that runs this
+# file runs the script too. Sets rc, names (the unclassified environment names the report lists,
+# space-separated) and joined (the lines of its section on names joined to other text).
 run_case() {
   case_name="$1"
   local claude="$2"
@@ -70,19 +74,22 @@ run_case() {
   local args=(--report "$report")
   [[ -z "$claude" ]] || args+=(--claude "$claude")
   rc=0
-  env CC_DRIFT_PROBE_TIMEOUT=30 "$@" "$drift" "${args[@]}" >"$work/$case_name.out" 2>&1 || rc=$?
+  env CC_DRIFT_PROBE_TIMEOUT=30 "$@" "$BASH" "$drift" "${args[@]}" >"$work/$case_name.out" 2>&1 || rc=$?
   names=""
   # shellcheck disable=SC2016 # the backticks are the report's, not a substitution
   [[ ! -f "$report" ]] || names="$(sed -n 's/^- `\([A-Z0-9_]*\)`$/\1/p' "$report" | tr '\n' ' ')"
   names="${names% }"
+  joined=""
+  [[ ! -f "$report" ]] ||
+    joined="$(sed -n '/^### Names joined to other text$/,/^### /p' "$report" | grep '^- ' || true)"
 }
 
 expect_rc() {
   [[ "$rc" == "$1" ]] || fail "exit $rc, expected $1; output:"$'\n'"$(cat "$work/$case_name.out")"
 }
 
-# 1. A native build: only the three unknown names are reported, sorted, and nothing else
-#    drifts. Found on PATH, with the compat files the script finds by itself.
+# 1. A native build: only the unknown names are reported, sorted, and nothing else drifts.
+#    Found on PATH, with the compat files the script finds by itself.
 fake_claude "$work/native/bin/claude" "$NATIVE"
 run_case native "" PATH="$work/native/bin:$PATH"
 expect_rc 1
@@ -119,9 +126,9 @@ expect_rc 1
 #    of them beside the report.
 run_case capped "$work/native/bin/claude" CC_DRIFT_ENV_REPORT_MAX=2
 expect_rc 1
-[[ "$names" == "ANTHROPIC_TAGTEAM_FIXTURE_TWO CLAUDE_CODE_TAGTEAM_FIXTURE_ONE" ]] || fail "names: '$names'"
-grep -q '^- … and 1 more: all 3 are in ' "$report" || fail "no count of the rest:"$'\n'"$(cat "$report")"
-[[ "$(wc -l <"$report.env-names.txt" | tr -d ' ')" == 3 ]] || fail "env-names.txt is not complete"
+[[ "$names" == "ANTHROPIC_TAGTEAM_FIXTURE_TWO CLAUDE_CODE_TAGTEAM_FIXTURE_ANT" ]] || fail "names: '$names'"
+grep -q '^- … and 5 more: all 7 are in ' "$report" || fail "no count of the rest:"$'\n'"$(cat "$report")"
+[[ "$(wc -l <"$report.env-names.txt" | tr -d ' ')" == 7 ]] || fail "env-names.txt is not complete"
 
 # 5. A build whose strings the extraction cannot read: no name run scrubs is found, so the
 #    check proves nothing and the harness fails.
@@ -160,7 +167,66 @@ cp -R "$compat" "$work/compat-order"
 run_case scrub-wins "$work/oauth/claude" CC_DRIFT_COMPAT_DIR="$work/compat-order"
 expect_rc 0
 
+# 9. Names packed end to end, and after and before other text, are each found. An ANTHROPIC_
+#    inside a name starts none; one after other text that ends in '_' does.
+PACKED='x("CLAUDE_CODE_OAUTH_TOKEN");\n'
+PACKED+='yepCLAUDE_CODE_TAGTEAM_FIXTURE_AACLAUDE_CODE_OAUTH_TOKENCLAUDE_CODE_TAGTEAM_FIXTURE_BByea\n'
+PACKED+='\001CLAUDE_CODE_TAGTEAM_FIXTURE_ANTHROPIC_INNER\002 PROMPT_ANTHROPIC_TAGTEAM_FIXTURE_CC\n'
+PACKED+='CLAUDE_CODE_ ANTHROPIC_ CLAUDE_CODE_CLAUDE_CODE_SESSION_ID\n'
+fake_claude "$work/packed/claude" "$PACKED"
+run_case packed "$work/packed/claude"
+expect_rc 1
+expected='ANTHROPIC_TAGTEAM_FIXTURE_CC CLAUDE_CODE_TAGTEAM_FIXTURE_AA'
+expected+=' CLAUDE_CODE_TAGTEAM_FIXTURE_ANTHROPIC_INNER CLAUDE_CODE_TAGTEAM_FIXTURE_BB'
+[[ "$names" == "$expected" ]] || fail "names: '$names'"
+[[ -z "$joined" ]] || fail "joined: '$joined'"
+
+# 10. A known name with other text joined to it (a letter, a word, text after a scrub glob) is
+#     listed apart beside other drift, split after the longest known part, and is no
+#     unclassified name.
+JOINED='x("CLAUDE_CODE_OAUTH_TOKEN");\n'
+JOINED+='aCLAUDE_CODE_SESSION_IDENTITY_FIXTUREb aCLAUDE_CODE_CHILD_SESSIONThe\n'
+JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORBASHb\n'
+JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTORZb\n'
+fake_claude "$work/joined/claude" "$JOINED"'x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");\n'
+run_case joined "$work/joined/claude"
+expect_rc 1
+[[ "$names" == "CLAUDE_CODE_TAGTEAM_FIXTURE_ONE" ]] || fail "names: '$names'"
+# shellcheck disable=SC2016 # the backticks are the report's, not a substitution
+JOINED_LINES='- `CLAUDE_CODE_CHILD_SESSION` + `T`
+- `CLAUDE_CODE_SESSION_ID` + `ENTITY_FIXTURE`
+- `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTOR` + `BASH`
+- `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTOR` + `Z`'
+[[ "$joined" == "$JOINED_LINES" ]] || fail "joined:"$'\n'"$joined"
+[[ "$(cat "$report.env-names.txt")" == CLAUDE_CODE_TAGTEAM_FIXTURE_ONE ]] ||
+  fail "env-names.txt: $(cat "$report.env-names.txt")"
+run_case joined-capped "$work/joined/claude" CC_DRIFT_ENV_REPORT_MAX=1
+expect_rc 1
+[[ "$joined" == "${JOINED_LINES%%$'\n'*}"$'\n''- … and 3 more.' ]] || fail "joined:"$'\n'"$joined"
+
+# 11. Joined names alone are no drift: nothing is reported.
+fake_claude "$work/joined-only/claude" "$JOINED"
+run_case joined-only "$work/joined-only/claude"
+expect_rc 0
+[[ ! -s "$report" ]] || fail "report not empty:"$'\n'"$(cat "$report")"
+
+# 12. A name that also stands alone somewhere is an unclassified one, though it begins with a
+#     known name.
+fake_claude "$work/alone/claude" "$JOINED"'x("CLAUDE_CODE_SESSION_IDENTITY_FIXTURE");\n'
+run_case alone "$work/alone/claude"
+expect_rc 1
+[[ "$names" == "CLAUDE_CODE_SESSION_IDENTITY_FIXTURE" ]] || fail "names: '$names'"
+[[ "$joined" != *ENTITY_FIXTURE* ]] || fail "listed as joined too:"$'\n'"$joined"
+
+# 13. A joined line shows at most 80 characters of the name.
+long="$(printf 'X%.0s' $(seq 1 90))"
+fake_claude "$work/long/claude" "$JOINED"'x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");aCLAUDE_CODE_SESSION_ID'"$long"'b\n'
+run_case long "$work/long/claude"
+expect_rc 1
+# shellcheck disable=SC2016 # the backticks are the report's, not a substitution
+grep -qx -- '- `CLAUDE_CODE_SESSION_ID` + `'"${long:0:58}"'…`' "$report" || fail "joined:"$'\n'"$joined"
+
 if ((failed)); then
   exit 1
 fi
-echo "cc-drift-test: all cases passed"
+echo "cc-drift-test: all cases passed under bash $BASH_VERSION"
