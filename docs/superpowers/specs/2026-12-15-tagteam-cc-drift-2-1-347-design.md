@@ -304,4 +304,8 @@ second increment's line.
    xtask` does not reuse a build made outside it, and that one was not allowed. Building as the run
    does gives the same program each time, so the next approval is for that one. No check ran.
 3. `cargo xtask compat --bless`, at ff01cd1, after Michael allowed the run's own build in the firewall.
-   Started 2026-12-15T22:07Z.
+   Started 2026-12-15T22:07Z, ended 22:09Z with exit 0: 18 passed, none failed or skipped, against
+   2.1.347, and the teardown finished. Both hosts answered `tagteam`, and in `refresh-lock-interop`
+   it renewed the login itself: the vault moved to a new generation, with no failed refresh. CC's
+   two cache keys were noted and not compared. `tested-cc-version` now says 2.1.347. Two of the five
+   runs are left unused.
