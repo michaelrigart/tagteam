@@ -168,25 +168,30 @@ run_case scrub-wins "$work/oauth/claude" CC_DRIFT_COMPAT_DIR="$work/compat-order
 expect_rc 0
 
 # 9. Names packed end to end, and after and before other text, are each found. An ANTHROPIC_
-#    inside a name starts none; one after other text that ends in '_' does.
+#    that follows a '_' inside a name starts none; any other does. A name that goes on from a
+#    known one with a '_', or from an entry that ends in one, is a new name.
 PACKED='x("CLAUDE_CODE_OAUTH_TOKEN");\n'
 PACKED+='yepCLAUDE_CODE_TAGTEAM_FIXTURE_AACLAUDE_CODE_OAUTH_TOKENCLAUDE_CODE_TAGTEAM_FIXTURE_BByea\n'
 PACKED+='\001CLAUDE_CODE_TAGTEAM_FIXTURE_ANTHROPIC_INNER\002 PROMPT_ANTHROPIC_TAGTEAM_FIXTURE_CC\n'
 PACKED+='CLAUDE_CODE_ ANTHROPIC_ CLAUDE_CODE_CLAUDE_CODE_SESSION_ID\n'
+PACKED+='aCLAUDE_CODE_TAGTEAM_FIXTURE_DDANTHROPIC_TAGTEAM_FIXTURE_EEb\n'
+PACKED+='aCLAUDE_CODE_SESSION_ID_FIXTUREb aCLAUDE_CODE_SESSION_FIXTUREb\n'
 fake_claude "$work/packed/claude" "$PACKED"
 run_case packed "$work/packed/claude"
 expect_rc 1
-expected='ANTHROPIC_TAGTEAM_FIXTURE_CC CLAUDE_CODE_TAGTEAM_FIXTURE_AA'
+expected='ANTHROPIC_TAGTEAM_FIXTURE_CC ANTHROPIC_TAGTEAM_FIXTURE_EE CLAUDE_CODE_SESSION_FIXTURE'
+expected+=' CLAUDE_CODE_SESSION_ID_FIXTURE CLAUDE_CODE_TAGTEAM_FIXTURE_AA'
 expected+=' CLAUDE_CODE_TAGTEAM_FIXTURE_ANTHROPIC_INNER CLAUDE_CODE_TAGTEAM_FIXTURE_BB'
+expected+=' CLAUDE_CODE_TAGTEAM_FIXTURE_DD'
 [[ "$names" == "$expected" ]] || fail "names: '$names'"
 [[ -z "$joined" ]] || fail "joined: '$joined'"
 
-# 10. A known name with other text joined to it (a letter, a word, text after a scrub glob) is
-#     listed apart beside other drift, split after the longest known part, and is no
+# 10. A known name with other text joined to it (a letter, a word, text after a scrub glob,
+#     between letters or binary bytes) is listed apart beside other drift, split after the longest known part, and is no
 #     unclassified name.
 JOINED='x("CLAUDE_CODE_OAUTH_TOKEN");\n'
 JOINED+='aCLAUDE_CODE_SESSION_IDENTITY_FIXTUREb aCLAUDE_CODE_CHILD_SESSIONThe\n'
-JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORBASHb\n'
+JOINED+='\001CLAUDE_CODE_SESSION_IDFIXTURE\002 aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORBASHb\n'
 JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTORZb\n'
 fake_claude "$work/joined/claude" "$JOINED"'x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");\n'
 run_case joined "$work/joined/claude"
@@ -195,6 +200,7 @@ expect_rc 1
 # shellcheck disable=SC2016 # the backticks are the report's, not a substitution
 JOINED_LINES='- `CLAUDE_CODE_CHILD_SESSION` + `T`
 - `CLAUDE_CODE_SESSION_ID` + `ENTITY_FIXTURE`
+- `CLAUDE_CODE_SESSION_ID` + `FIXTURE`
 - `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTOR` + `BASH`
 - `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTOR` + `Z`'
 [[ "$joined" == "$JOINED_LINES" ]] || fail "joined:"$'\n'"$joined"
@@ -202,7 +208,7 @@ JOINED_LINES='- `CLAUDE_CODE_CHILD_SESSION` + `T`
   fail "env-names.txt: $(cat "$report.env-names.txt")"
 run_case joined-capped "$work/joined/claude" CC_DRIFT_ENV_REPORT_MAX=1
 expect_rc 1
-[[ "$joined" == "${JOINED_LINES%%$'\n'*}"$'\n''- … and 3 more.' ]] || fail "joined:"$'\n'"$joined"
+[[ "$joined" == "${JOINED_LINES%%$'\n'*}"$'\n''- … and 4 more.' ]] || fail "joined:"$'\n'"$joined"
 
 # 11. Joined names alone are no drift: nothing is reported.
 fake_claude "$work/joined-only/claude" "$JOINED"
@@ -218,13 +224,17 @@ expect_rc 1
 [[ "$names" == "CLAUDE_CODE_SESSION_IDENTITY_FIXTURE" ]] || fail "names: '$names'"
 [[ "$joined" != *ENTITY_FIXTURE* ]] || fail "listed as joined too:"$'\n'"$joined"
 
-# 13. A joined line shows at most 80 characters of the name.
+# 13. A joined line shows at most 80 characters of the name, and always some of what is joined.
 long="$(printf 'X%.0s' $(seq 1 90))"
-fake_claude "$work/long/claude" "$JOINED"'x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");aCLAUDE_CODE_SESSION_ID'"$long"'b\n'
+LONG='x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");aCLAUDE_CODE_SESSION_ID'"$long"'b\n'
+LONG+="aCLAUDE_CODE_${long}_FILE_DESCRIPTORBASHb"'\n'
+fake_claude "$work/long/claude" "$JOINED$LONG"
 run_case long "$work/long/claude"
 expect_rc 1
 # shellcheck disable=SC2016 # the backticks are the report's, not a substitution
 grep -qx -- '- `CLAUDE_CODE_SESSION_ID` + `'"${long:0:58}"'…`' "$report" || fail "joined:"$'\n'"$joined"
+# shellcheck disable=SC2016 # the backticks are the report's, not a substitution
+grep -qx -- '- `CLAUDE_CODE_'"${long:0:58}"'…` + `BASH`' "$report" || fail "joined:"$'\n'"$joined"
 
 if ((failed)); then
   exit 1

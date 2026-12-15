@@ -365,6 +365,10 @@ known_part() {
     [[ "$pattern" != *[_*] ]] || continue
     # shellcheck disable=SC2053 # the entry is a glob pattern on purpose
     [[ "$name" == ${pattern}[!_]* ]] || continue
+    if [[ "$pattern" != *'*'* ]]; then
+      ((${#pattern} <= ${#best})) || best="$pattern"
+      continue
+    fi
     for ((len = ${#name} - 1; len > ${#best}; len--)); do
       # shellcheck disable=SC2053 # the entry is a glob pattern on purpose
       if [[ "${name:len:1}" != _ && "${name:0:len}" == $pattern ]]; then
@@ -381,6 +385,7 @@ unknown_count=0
 joined_env=""
 joined_count=0
 joined_width=80
+joined_part_width=70
 scrub_seen=0
 while IFS= read -r name; do
   matched=""
@@ -404,7 +409,9 @@ while IFS= read -r name; do
         continue
       fi
       rest="${name:${#part}}"
-      room=$((joined_width > ${#part} ? joined_width - ${#part} : 0))
+      ((${#part} <= joined_part_width)) || part="${part:0:joined_part_width}…"
+      room=$((joined_width - joined_part_width))
+      ((${#part} > joined_part_width)) || room=$((joined_width - ${#part}))
       ((${#rest} <= room)) || rest="${rest:0:room}…"
       joined_env+="- \`$part\` + \`$rest\`"$'\n'
       joined_count=$((joined_count + 1))
