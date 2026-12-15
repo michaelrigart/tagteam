@@ -3625,12 +3625,15 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
   - A logged-out `claude` creates almost nothing in `~/.claude`. So before listing entries,
     the job runs one headless `claude -p` with a dummy API key, which the API rejects.
   - CC packs its strings without separators, so a name is found whatever stands around it. It
-    starts at `CLAUDE_CODE_` or `ANTHROPIC_` and ends where the next name or a character other than
-    `A-Z`, `0-9` and `_` comes. A name no entry matches is drift, with one exception: a name that
-    never stands alone, begins with a whole known name and goes on with a letter or digit may be
-    that known name against the next text. Such names are listed for a person to read, only beside
-    other drift, and are none by themselves. The check cannot see a name stored only as the start
-    of a longer one, nor one without either prefix, such as `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`.
+    starts at `CLAUDE_CODE_` or `ANTHROPIC_`, though not at an `ANTHROPIC_` that follows a `_`
+    inside a name already begun (`CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH` is one name), and ends where
+    the next name or a character other than `A-Z`, `0-9` and `_` comes. A name no entry matches is
+    drift, with one exception: a name that never stands alone, begins with a whole known name and
+    goes on with a letter or digit may be that known name against the next text. Such names are
+    listed for a person to read, only beside other drift, and are none by themselves. The check
+    cannot see a name stored only as the start of a longer one; one without either prefix, such as
+    `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`; nor one packed right before text that ends in
+    `_FILE_DESCRIPTOR`, which the descriptor glob then matches whole.
     *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
 
 ## 16. Build, release, repository

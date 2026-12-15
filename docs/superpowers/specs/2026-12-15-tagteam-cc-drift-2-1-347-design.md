@@ -111,7 +111,9 @@ About fifteen of the 135 are no variable but a fragment or an error code; they g
 **What it still cannot see.** A new name that is only the start of a longer one is stored inside
 it. 2.1.347 has one, `CLAUDE_CODE_SIGNED_CALLS`, found by reading the program's own string index.
 An unclassified name may carry the text after it; whoever classifies it writes the real name, and
-rule 3 covers the rest from then on.
+rule 3 covers the rest from then on. A new name packed right before text that ends in
+`_FILE_DESCRIPTOR` is matched whole by the scrub glob and so goes unreported; the macOS build of
+2.1.347 has none.
 
 The guard that fails the check when no scrubbed name is found at all stays. `known-env` holds real
 names, and fragments only where no rule above covers them.
@@ -217,9 +219,9 @@ report none.
 - **A real name goes unnoticed in the joined list.** That takes a name that extends a known one and
   never stands alone, and a reader who passes over it. For this version §2's exact list is compared
   with what the check finds.
-- **A name the check cannot find.** One that is stored only as the start of a longer name (§1), and
-  a login's name without either prefix, as the two of decisions 1 and 3. Widening the check to
-  `CLAUDE_` would add about 200 names to classify in 2.1.347, so it is left for a change of its own.
+- **A name the check cannot find.** The two kinds of §1, and a login's name without either prefix,
+  as the two of decisions 1 and 3. Widening the check to `CLAUDE_` would add about 200 names to
+  classify in 2.1.347, so it is left for a change of its own.
 - **Removing `CLAUDE_CODE_SESSION_OWNER` loses something a session needs.** CC sets it for the
   sessions it starts itself, not through `tagteam run`. Compat's `claude` runs go through `run`, so
   a login that stops working shows there.
