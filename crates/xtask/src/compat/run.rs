@@ -1380,45 +1380,79 @@ mod tests {
         assert!(!store_less(&every));
     }
 
+    fn temp(what: &str) -> PathBuf {
+        let hex = crate::compat::keychain::random_hex().unwrap();
+        let dir = std::env::temp_dir().join(format!("xtask-{what}-{hex}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
+
+    /// A `/bin/sh` stand-in for a binary: logs its arguments to `log`, then runs `body`.
+    fn stand_in(path: &Path, log: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let log = crate::compat::sys::shell_quote(&log.to_string_lossy());
+        fs::write(path, format!("#!/bin/sh\necho \"$@\" >> {log}\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    const CLAUDE: &str = "[ \"$1\" = --version ] && echo '2.1.332 (Claude Code)'\nexit 0";
+
+    /// What `prepare` made of a fresh state directory and scratch.
+    struct Prepared {
+        made: Result<Ctx, HarnessError>,
+        report: Report,
+        /// The state directory is still empty.
+        untouched: bool,
+        /// The scratch default home.
+        live: String,
+    }
+
+    fn prepared(tools: Tools, store_less: bool) -> Prepared {
+        let state = temp("state");
+        let scratch = make_scratch().unwrap();
+        let layout = Layout {
+            workspace: workspace_root(),
+            reports: state.join("reports"),
+            state: state.clone(),
+            scratch: scratch.clone(),
+        };
+        let mut report = Report::default();
+        let made = prepare(
+            &args(&[], false),
+            layout,
+            std::env::temp_dir(),
+            OsStr::new("/usr/bin:/bin"),
+            tools,
+            &mut report,
+            store_less,
+        );
+        let untouched = fs::read_dir(&state).unwrap().next().is_none();
+        let _ = fs::remove_dir_all(&state);
+        let live = scratch.join("live").to_string_lossy().into_owned();
+        let _ = fs::remove_dir_all(&scratch);
+        Prepared {
+            made,
+            report,
+            untouched,
+            live,
+        }
+    }
+
     #[test]
     fn a_store_less_setup_opens_no_vault_and_starts_no_tagteam() {
-        use crate::compat::keychain::random_hex;
         use std::cell::Cell;
-        use std::os::unix::fs::PermissionsExt as _;
         use std::rc::Rc;
 
         let _serial = crate::compat::sys::serial();
-        let temp = |what: &str| {
-            let dir = std::env::temp_dir().join(format!("xtask-{what}-{}", random_hex().unwrap()));
-            fs::create_dir_all(&dir).unwrap();
-            fs::canonicalize(dir).unwrap()
-        };
         let bin = temp("bin");
         let log = bin.join("calls");
         let claude = bin.join("claude");
-        fs::write(
-            &claude,
-            format!(
-                "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = --version ] && echo '2.1.332 (Claude Code)'\nexit 0\n",
-                crate::compat::sys::shell_quote(&log.to_string_lossy())
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        stand_in(&claude, &log, CLAUDE);
         let vault_opened = Rc::new(Cell::new(0));
-        let prepared = |managed_key_taken: bool| {
-            let state = temp("state");
-            let scratch = make_scratch().unwrap();
-            let layout = Layout {
-                workspace: workspace_root(),
-                reports: state.join("reports"),
-                state: state.clone(),
-                scratch: scratch.clone(),
-            };
-            let asked = Rc::new(Cell::new(0));
-            let counted = asked.clone();
-            let opened = vault_opened.clone();
-            let tools = Tools {
+        let asked = Rc::new(Cell::new(0));
+        let tools = |managed_key_taken: bool| {
+            let (counted, opened) = (asked.clone(), vault_opened.clone());
+            Tools {
                 claude: claude.clone(),
                 tagteam: PathBuf::from("/nonexistent/tagteam"),
                 items: Box::new(move |_, _, kind| {
@@ -1429,25 +1463,15 @@ mod tests {
                     opened.set(opened.get() + 1);
                     Ok(None)
                 }),
-            };
-            let mut report = Report::default();
-            let made = prepare(
-                &args(&[], false),
-                layout,
-                std::env::temp_dir(),
-                OsStr::new("/usr/bin:/bin"),
-                tools,
-                &mut report,
-                true,
-            );
-            let untouched = fs::read_dir(&state).unwrap().next().is_none();
-            let _ = fs::remove_dir_all(&state);
-            let live = scratch.join("live").to_string_lossy().into_owned();
-            let _ = fs::remove_dir_all(&scratch);
-            (made, report, asked.get(), untouched, live)
+            }
         };
 
-        let (made, report, asked, untouched, live) = prepared(false);
+        let Prepared {
+            made,
+            report,
+            untouched,
+            live,
+        } = prepared(tools(false), true);
         let Ok(ctx) = made else {
             panic!("a store-less setup is Ok");
         };
@@ -1456,7 +1480,7 @@ mod tests {
         assert_eq!(report.claude.as_deref(), Some("2.1.332"));
         assert!(untouched, "the state directory is still empty");
         assert_eq!(ctx.claimed.borrow().as_slice(), [live]);
-        assert_eq!(asked, 2);
+        assert_eq!(asked.get(), 2);
         assert_eq!(vault_opened.get(), 0, "no vault is opened");
         let labels: Vec<&str> = report.setup.iter().map(|e| e.label.as_str()).collect();
         assert!(!labels.contains(&"the settle gate"), "{labels:?}");
@@ -1477,8 +1501,11 @@ mod tests {
         let calls = fs::read_to_string(&log).unwrap();
         assert_eq!(calls.trim(), "--version");
         fs::remove_file(&log).unwrap();
-        let (made, _, _, _, _) = prepared(true);
-        let refused = made.err().expect("a taken name refuses the setup").0;
+        let refused = prepared(tools(true), true)
+            .made
+            .err()
+            .expect("a taken name refuses the setup")
+            .0;
         assert!(refused.contains("already exists"), "{refused}");
         assert!(!log.exists(), "claude was never started");
         fs::remove_dir_all(&bin).unwrap();
@@ -1499,74 +1526,31 @@ mod tests {
     const BOTH: [&str; 2] = ["platform.claude.com", "api.anthropic.com"];
 
     /// `prepare` with an account, a vault opener that opens none, and a stand-in `tagteam` that
-    /// logs its arguments, prints `doctor` for `doctor` (exit `exit`) and an empty list for
-    /// `list`. Returns what it made, the report and the stand-in's log.
-    fn prepared_with_doctor(
-        doctor: &str,
-        exit: i32,
-    ) -> (Result<Ctx, HarnessError>, Report, Vec<String>, PathBuf) {
-        use crate::compat::keychain::random_hex;
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let temp = |what: &str| {
-            let dir = std::env::temp_dir().join(format!("xtask-{what}-{}", random_hex().unwrap()));
-            fs::create_dir_all(&dir).unwrap();
-            fs::canonicalize(dir).unwrap()
-        };
+    /// prints `doctor` for `doctor` (exit `exit`) and an empty list for `list`. Returns what it
+    /// made, the calls of the stand-in and its path.
+    fn prepared_with_doctor(doctor: &str, exit: i32) -> (Prepared, Vec<String>, PathBuf) {
         let bin = temp("bin");
+        let (claude, tagteam) = (bin.join("claude"), bin.join("tagteam"));
         let log = bin.join("calls");
-        let quoted = |p: &Path| crate::compat::sys::shell_quote(&p.to_string_lossy());
-        let claude = bin.join("claude");
-        fs::write(
-            &claude,
-            "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.332 (Claude Code)'\nexit 0\n",
-        )
-        .unwrap();
-        let tagteam = bin.join("tagteam");
-        fs::write(
-            &tagteam,
-            format!(
-                "#!/bin/sh\necho \"$@\" >> {}\ncase \"$1\" in\ndoctor) printf '%s\\n' '{doctor}'; exit {exit} ;;\nlist) echo '{{\"accounts\":[]}}' ;;\nesac\n",
-                quoted(&log)
-            ),
-        )
-        .unwrap();
-        for f in [&claude, &tagteam] {
-            fs::set_permissions(f, fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let state = temp("state");
-        let scratch = make_scratch().unwrap();
-        let layout = Layout {
-            workspace: workspace_root(),
-            reports: state.join("reports"),
-            state: state.clone(),
-            scratch: scratch.clone(),
-        };
+        stand_in(&claude, &bin.join("claude-calls"), CLAUDE);
+        let body = format!(
+            "case \"$1\" in\ndoctor) printf '%s\\n' '{doctor}'; exit {exit} ;;\nlist) echo '{{\"accounts\":[]}}' ;;\nesac"
+        );
+        stand_in(&tagteam, &log, &body);
         let tools = Tools {
             claude,
             tagteam: tagteam.clone(),
             items: Box::new(|_, _, _| Ok(false)),
             vault: Box::new(|_| Ok(None)),
         };
-        let mut report = Report::default();
-        let made = prepare(
-            &args(&[], false),
-            layout,
-            std::env::temp_dir(),
-            OsStr::new("/usr/bin:/bin"),
-            tools,
-            &mut report,
-            false,
-        );
+        let prepared = prepared(tools, false);
         let calls = fs::read_to_string(&log)
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
             .collect();
-        let _ = fs::remove_dir_all(&state);
-        let _ = fs::remove_dir_all(&scratch);
         let _ = fs::remove_dir_all(&bin);
-        (made, report, calls, tagteam)
+        (prepared, calls, tagteam)
     }
 
     #[test]
@@ -1590,7 +1574,8 @@ mod tests {
             ("no JSON", "not json".to_owned(), 0, BOTH[0]),
         ];
         for (what, doctor, exit, host) in cases {
-            let (made, report, calls, tagteam) = prepared_with_doctor(&doctor, exit);
+            let (Prepared { made, report, .. }, calls, tagteam) =
+                prepared_with_doctor(&doctor, exit);
             let refused = made.err().unwrap_or_else(|| panic!("{what}: refused")).0;
             assert!(refused.contains(host), "{what}: {refused}");
             assert!(
@@ -1611,7 +1596,7 @@ mod tests {
         let _serial = crate::compat::sys::serial();
         let doctor = doctor_json(&[(BOTH[0], "ok"), (BOTH[1], "ok")]);
         for exit in [0, 1] {
-            let (made, report, calls, _) = prepared_with_doctor(&doctor, exit);
+            let (Prepared { made, report, .. }, calls, _) = prepared_with_doctor(&doctor, exit);
             let refused = made.err().expect("an empty list has no account").0;
             assert!(refused.contains("no compat-oauth account"), "{refused}");
             assert_eq!(calls, ["doctor --online --json", "list --json"]);

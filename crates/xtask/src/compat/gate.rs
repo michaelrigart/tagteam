@@ -1,3 +1,6 @@
+//! The two gates of a run that uses the account. `online` comes first, before the account is
+//! looked at: this build of `tagteam` must reach the hosts it needs.
+//!
 //! The settle gate: before any check, every registered profile is brought to a known state, so
 //! that no run inherits the last one's damage. A daemon a previous run left would keep the
 //! account session-owned, and tagteam then joins every launch without capturing, relinking or
@@ -92,9 +95,11 @@ pub fn online(ctx: &Ctx) -> Result<Value, HarnessError> {
     for host in HOSTS {
         match reach_of(&doctor, host) {
             Some((status, message)) if status == "ok" => {
-                reached.push(json!({"host": host, "message": message}));
+                reached.push(json!({"host": host, "message": ctx.redact.text(&message)}));
             }
-            Some((status, message)) => refused.push(format!("{host}: {status}, {message}")),
+            Some((status, message)) => {
+                refused.push(format!("{host}: {status}, {}", ctx.redact.text(&message)));
+            }
             None => refused.push(format!("{host}: doctor said nothing of it")),
         }
     }
