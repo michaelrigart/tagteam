@@ -296,3 +296,5 @@ second increment's line.
    back a newly built program until it is allowed: this change touches none of `tagteam`'s network
    code. A run that gets through after the approval will show it. No check ran, and nothing was
    recorded as tested.
+2. `cargo xtask compat --bless`, at f355cde, after Michael allowed the build in the firewall. Started
+   2026-12-15T21:57Z.
