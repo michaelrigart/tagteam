@@ -91,9 +91,17 @@ fn named<'a>(workspace: &Path, tagteam: &'a Path) -> &'a Path {
 /// build of `tagteam` reaches both hosts. A `fail`, a `warn` (the request went out, and nothing
 /// answered) and a missing check refuse it, whatever `doctor`'s exit code, since a firewall that
 /// has not yet allowed a newly built program looks like either. Nothing has been activated yet.
+///
+/// It runs in directories with no account in them, so `doctor` reads nothing of the account's. The
+/// compat vault stays named, locked as it is: without the name `doctor` would ask the user's own
+/// Keychain.
 pub fn online(ctx: &Ctx) -> Result<Value, HarnessError> {
+    let empty = ctx.layout.scratch.join("no-account");
     let ran = ctx
         .tagteam(&["doctor", "--online", "--json"])
+        .var("XDG_CONFIG_HOME", empty.join("config"))
+        .var("XDG_DATA_HOME", empty.join("data"))
+        .var("XDG_STATE_HOME", empty.join("state"))
         .run(&ctx.roots)?;
     let doctor = ran.json().unwrap_or(Value::Null);
     let mut reached = Vec::new();

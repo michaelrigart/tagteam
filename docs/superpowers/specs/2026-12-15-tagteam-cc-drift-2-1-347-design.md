@@ -184,7 +184,9 @@ doctor --online --json`, which sends no credential. The run goes on only when th
 `ok`. A `fail`, a `warn` (sent, but no answer, on which `doctor` still exits 0) or a missing check
 ends it with exit 2 and an error that names the host and the program's path, and says a firewall may
 be waiting for an answer. Nothing has been activated by then. A run of only account-free checks
-skips this.
+skips this. That `doctor` runs in directories that hold no account and before the compat vault is
+unlocked. Only the account's names are read earlier: the report's redaction needs them before any
+child starts.
 
 An answer to `doctor` does not prove a renewal. So the half of `refresh-lock-interop` in which
 tagteam goes first also expects that `tagteam list` reports no failed refresh and that the vault

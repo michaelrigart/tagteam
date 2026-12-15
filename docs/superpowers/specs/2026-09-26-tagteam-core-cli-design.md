@@ -3624,9 +3624,11 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
   - opt-in, since they need the user's own session: the lock check on a locked login keychain
     in a GUI session (§17 O3), and CC reading tagteam-written items over SSH (`--ssh`)
 - **tagteam's own network.** Before a run that uses the test account looks at the account, its
-  `tagteam` runs `doctor --online --json` (§13.6). Unless each of CC's two hosts is reported `ok`,
-  the run ends with exit 2 and names the host and the program: a firewall that has not yet allowed
-  a newly built program would otherwise let a version pass without tagteam ever renewing a login.
+  `tagteam` runs `doctor --online --json` (§13.6) in directories that hold no account, the compat
+  vault still locked. Unless each of CC's two hosts is reported `ok`, the run ends with exit 2 and
+  names the host and the program: a firewall that has not yet allowed a newly built program would
+  otherwise let a version pass without tagteam ever renewing a login. Only the account's names are
+  read earlier, for the report's redaction.
   *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
 - Checks that need CC to refresh expire the scratch profile's access token and run one minimal
   `claude -p` on the smallest model, so a run spends a few requests of the test account's

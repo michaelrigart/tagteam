@@ -148,7 +148,7 @@ pub fn base_env(
     layout: &Layout,
     home: &Path,
     path: &OsStr,
-    vault: Option<&VaultKeychain>,
+    vault: Option<&Path>,
 ) -> Vec<(OsString, OsString)> {
     let mut v: Vec<(OsString, OsString)> = vec![
         ("HOME".into(), home.into()),
@@ -170,10 +170,7 @@ pub fn base_env(
         v.push((name.into(), dir.into()));
     }
     if let Some(vault) = vault {
-        v.push((
-            "TAGTEAM_TEST_VAULT_KEYCHAIN".into(),
-            vault.path.clone().into(),
-        ));
+        v.push(("TAGTEAM_TEST_VAULT_KEYCHAIN".into(), vault.into()));
     }
     v
 }
@@ -553,9 +550,9 @@ fn real_vault(macos: bool) -> VaultOpener {
     })
 }
 
-/// Setup once the scratch directory exists: the guard over every home a run will use, the
-/// vault unlocked, `claude`'s version, `tagteam`'s own network, the scratch default home seeded,
-/// and the account found. A `store_less` run opens no vault, asks nothing of the network and looks
+/// Setup once the scratch directory exists: the guard over every home a run will use, `claude`'s
+/// version, `tagteam`'s own network, the vault unlocked, the scratch default home seeded, and the
+/// account found. A `store_less` run opens no vault, asks nothing of the network and looks
 /// for no account.
 fn prepare(
     args: &CompatArgs,
@@ -580,11 +577,7 @@ fn prepare(
         "the scratch default home",
         json!({"home": live, "items": items}),
     ));
-    let vault = if store_less {
-        None
-    } else {
-        (tools.vault)(&layout)?
-    };
+    let vault = (macos && !store_less).then(|| layout.vault_keychain());
     let base = base_env(&layout, &home, path, vault.as_deref());
     let mut ctx = Ctx {
         layout,
@@ -594,7 +587,7 @@ fn prepare(
         macos,
         oauth: Account::default(),
         setup_token: None,
-        vault,
+        vault: None,
         base,
         activation_config: None,
         live_active: false,
@@ -635,6 +628,7 @@ fn prepare(
         report
             .setup
             .push(note("tagteam's own network", gate::online(&ctx)?));
+        ctx.vault = (tools.vault)(&ctx.layout)?;
     }
 
     // The default home's own copies of the files a profile links to (§12.2).
@@ -1533,22 +1527,45 @@ mod tests {
 
     /// `prepare` with an account, a vault opener that opens none, and a stand-in `tagteam` that
     /// prints `doctor` for `doctor` (exit `exit`) and an empty list for `list`. Returns what it
-    /// made, the calls of the stand-in (and whether `doctor` found a global config) and its path.
+    /// made, the stand-in's path, and in order the stand-in's calls, the vault's opening, and
+    /// whether `doctor` found a global config or a directory of the account's.
     fn prepared_with_doctor(doctor: &str, exit: i32) -> (Prepared, Vec<String>, PathBuf) {
         let bin = temp("bin");
         let (claude, tagteam) = (bin.join("claude"), bin.join("tagteam"));
         let log = bin.join("calls");
         stand_in(&claude, &bin.join("claude-calls"), CLAUDE);
         let body = format!(
-            "case \"$1\" in\ndoctor) [ -e \"$CLAUDE_CONFIG_DIR/.claude.json\" ] && echo 'in a seeded home' >> {}; printf '%s\\n' '{doctor}'; exit {exit} ;;\nlist) echo '{{\"accounts\":[]}}' ;;\nesac",
-            crate::compat::sys::shell_quote(&log.to_string_lossy())
+            r#"log={log}
+case "$1" in
+doctor)
+  [ -e "$CLAUDE_CONFIG_DIR/.claude.json" ] && echo 'in a seeded home' >> "$log"
+  for dir in "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"; do
+    case "$dir" in
+    "${{CLAUDE_CONFIG_DIR%/live}}"/*) ;;
+    *) echo "in the account's directories" >> "$log" ;;
+    esac
+  done
+  printf '%s\n' '{doctor}'
+  exit {exit} ;;
+list) echo '{{"accounts":[]}}' ;;
+esac"#,
+            log = crate::compat::sys::shell_quote(&log.to_string_lossy())
         );
         stand_in(&tagteam, &log, &body);
+        let opened = log.clone();
         let tools = Tools {
             claude,
             tagteam: tagteam.clone(),
             items: Box::new(|_, _, _| Ok(false)),
-            vault: Box::new(|_| Ok(None)),
+            vault: Box::new(move |_| {
+                use std::io::Write as _;
+                let mut log = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&opened)?;
+                writeln!(log, "the vault is opened")?;
+                Ok(None)
+            }),
         };
         let prepared = prepared(tools, false);
         let calls = fs::read_to_string(&log)
@@ -1561,7 +1578,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_tagteam_does_not_reach_refuses_setup_before_the_accounts_are_listed() {
+    fn a_host_tagteam_does_not_reach_refuses_setup_before_the_account_is_looked_at() {
         let _serial = crate::compat::sys::serial();
         let ok = |h: &'static str| (h, "ok");
         let cases = [
@@ -1606,7 +1623,14 @@ mod tests {
             let (Prepared { made, report, .. }, calls, _) = prepared_with_doctor(&doctor, exit);
             let refused = made.err().expect("an empty list has no account").0;
             assert!(refused.contains("no compat-oauth account"), "{refused}");
-            assert_eq!(calls, ["doctor --online --json", "list --json"]);
+            assert_eq!(
+                calls,
+                [
+                    "doctor --online --json",
+                    "the vault is opened",
+                    "list --json"
+                ]
+            );
             assert!(
                 report
                     .setup
