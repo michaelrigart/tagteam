@@ -4031,7 +4031,8 @@ caches account- and org-scoped data (`groveConfigCache`, `modelAccessCache`,
 - **How the binary stores its strings** (*2.1.347*, also *2.1.345* and *2.1.348*): most stand end to
   end in one table without a separator, and the few with characters outside Latin-1 are UTF-16. A
   variable's name then has no boundary of its own: `CLAUDE_CODE_SIGNED_CALLS` shows only as the
-  beginning of `CLAUDE_CODE_SIGNED_CALLS_NO_ONE_TO_ASK`, which no scan of the text can tell.
+  beginning of longer names, such as `CLAUDE_CODE_SIGNED_CALLS_NO_ONE_TO_ASK`, which no scan of the
+  text can tell.
 - **The config lock's retries** (*2.1.292*): CC retries the config lock on a backoff of 200, 400,
   800, 1600, 3200 and 4000 ms (each stretched by a random factor of 1 to 2, so 10.2 to 20.4 s in
   all, as *2.1.322* reads); during its first 30 s, until its interactive UI is up, it stops
