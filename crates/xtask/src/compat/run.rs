@@ -34,7 +34,7 @@ use super::ctx::{
 };
 use super::gate;
 use super::guard::Roots;
-use super::keychain::{Unlocked, VaultKeychain};
+use super::keychain::{Unlocked, VAULT_KEYCHAIN, VaultKeychain};
 use super::layout::{self, Layout, RunLock, make_scratch};
 use super::registry::{Flags, Phase, select};
 use super::report::{
@@ -170,7 +170,7 @@ pub fn base_env(
         v.push((name.into(), dir.into()));
     }
     if let Some(vault) = vault {
-        v.push(("TAGTEAM_TEST_VAULT_KEYCHAIN".into(), vault.into()));
+        v.push((VAULT_KEYCHAIN.into(), vault.into()));
     }
     v
 }
@@ -1528,7 +1528,7 @@ mod tests {
     /// `prepare` with an account, a vault opener that opens none, and a stand-in `tagteam` that
     /// prints `doctor` for `doctor` (exit `exit`) and an empty list for `list`. Returns what it
     /// made, the stand-in's path, and in order the stand-in's calls, the vault's opening, and
-    /// whether `doctor` found a global config or a directory of the account's.
+    /// whether `doctor` found a global config, or a directory or vault not of the scratch directory.
     fn prepared_with_doctor(doctor: &str, exit: i32) -> (Prepared, Vec<String>, PathBuf) {
         let bin = temp("bin");
         let (claude, tagteam) = (bin.join("claude"), bin.join("tagteam"));
@@ -1539,10 +1539,10 @@ mod tests {
 case "$1" in
 doctor)
   [ -e "$CLAUDE_CONFIG_DIR/.claude.json" ] && echo 'in a seeded home' >> "$log"
-  for dir in "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"; do
-    case "$dir" in
+  for path in "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$TAGTEAM_TEST_VAULT_KEYCHAIN"; do
+    case "$path" in
     "${{CLAUDE_CONFIG_DIR%/live}}"/*) ;;
-    *) echo "in the account's directories" >> "$log" ;;
+    *) echo "with a path of the account's: $path" >> "$log" ;;
     esac
   done
   printf '%s\n' '{doctor}'

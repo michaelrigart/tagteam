@@ -20,6 +20,7 @@ use super::checks::read_json;
 use super::ctx::{ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Ctx};
 use super::daemon;
 use super::guard::{CONFIG_DIR, SECURE_STORAGE_DIR};
+use super::keychain::VAULT_KEYCHAIN;
 use super::sys::{HarnessError, harness};
 
 fn unsettled(what: &str, why: impl std::fmt::Display) -> HarnessError {
@@ -92,8 +93,8 @@ fn named<'a>(workspace: &Path, tagteam: &'a Path) -> &'a Path {
 /// answered) and a missing check refuse it, whatever `doctor`'s exit code, since a firewall that
 /// has not yet allowed a newly built program looks like either. Nothing has been activated yet.
 ///
-/// It runs in directories with no account in them, so `doctor` reads nothing of the account's. The
-/// compat vault stays named, locked as it is: without the name `doctor` would ask the user's own
+/// Its directories and its vault are scratch paths where nothing is, so `doctor` asks nothing of
+/// the account's. The vault is named all the same: without a name `doctor` would ask the user's own
 /// Keychain.
 pub fn online(ctx: &Ctx) -> Result<Value, HarnessError> {
     let empty = ctx.layout.scratch.join("no-account");
@@ -102,6 +103,7 @@ pub fn online(ctx: &Ctx) -> Result<Value, HarnessError> {
         .var("XDG_CONFIG_HOME", empty.join("config"))
         .var("XDG_DATA_HOME", empty.join("data"))
         .var("XDG_STATE_HOME", empty.join("state"))
+        .var(VAULT_KEYCHAIN, empty.join("vault.keychain-db"))
         .run(&ctx.roots)?;
     let doctor = ran.json().unwrap_or(Value::Null);
     let mut reached = Vec::new();
