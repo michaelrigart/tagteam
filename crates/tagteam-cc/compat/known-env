@@ -1132,23 +1132,25 @@ known CLAUDE_CODE_USER_DELEGATED_SESSION_SERVER_CHECK_PROVIDERS
 known CLAUDE_CODE_WEBFETCH_MCP_TOOL
 known CLAUDE_CODE_WITHHOLD_PRODUCT_EVENTS
 
-# Added at 2.1.347 after a look at each name's context in the binary, and as `claude auth status`
-# shows no login change when one is set: none supplies, redirects or names the login, or moves
-# Claude Code's config or secure storage. None is in 2.1.332, and most came before 2.1.347. The
-# closest calls:
+# Added at 2.1.347 after a look at each name's context in the binary: the text shows none that
+# supplies, points at or names the login, or moves Claude Code's config or secure storage. `claude
+# auth status` in an empty home reports no login from any of them either, which alone would not
+# clear a name (spec 12.5). None is in 2.1.332, and most came before 2.1.347. The closest calls:
 # CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS and _SKIP_GOOGLE_CREDENTIAL_CHECK concern the credentials of
 # a cloud provider, which take effect only with a provider switch (spec 12.5).
 # CLAUDE_CODE_RUNNER_FORWARDER_ORIGIN, _HOST_KEEPS_ROUTE, _REPOSITORY_CHOSE_ROUTE and
 # _AGENT_PROXY_GH_API say where traffic goes or who chose that, and carry no credential.
-# CLAUDE_CODE_KEEP_LAUNCH_SIGN_IN, _HOST_KEPT_ENV and _PANE_FOLDER_HASH are flags CC gives itself
-# when it relaunches in a tmux pane; with a hash that does not fit, CC only says so and stops.
+# CLAUDE_CODE_KEEP_LAUNCH_SIGN_IN, _HOST_KEPT_ENV and _PANE_FOLDER_HASH are set by CC itself when
+# it relaunches in a tmux pane. The first is a switch, and the text does not show what the second
+# holds; with a hash that does not fit, CC only says so and stops.
+# CLAUDE_CODE_ARGS_FROM_ENV holds command-line arguments, and counts only beside --args-from-env.
 # CLAUDE_CODE_HOST_STARTED_TO_SIGN_IN, _DISABLE_STARTUP_TOKEN_ASK and _SKIP_PROFILE are named in
 # the binary without a word on their effect; by their names each is a switch and holds no login.
 # CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS is how often CC runs a helper that settings name.
 # CLAUDE_CODE_SPEND_TAGS_ORGANIZATION names the organization that spend tags are meant for, not the
 # login that pays, as _HOST_HYBRID_ORGANIZATION_UUID above.
-# CLAUDE_CODE_SIGNED_CALLS is packed against longer names that begin with it, so the drift check
-# cannot find it by itself.
+# CLAUDE_CODE_SIGNED_CALLS is stored only as the start of longer names, so the drift check cannot
+# find it by itself.
 known CLAUDE_CODE_ACCOUNT_AUTO_COMPACT_WINDOWS
 known CLAUDE_CODE_ACCOUNT_CONTENT_VIA_SESSION
 known CLAUDE_CODE_AGENT_PROXY_GH_API
