@@ -18,6 +18,11 @@ tagteam's own renewal, and `fresh-global-config` compares `tagteam_cc::config::W
 
 **Spec:** [`../specs/2026-12-15-tagteam-cc-drift-2-1-347-design.md`](../specs/2026-12-15-tagteam-cc-drift-2-1-347-design.md)
 
+**Increments:** the change was split while this plan ran (the spec's "Decisions made without you",
+entry 2). Tasks 1 and 2 and Task 5's records for them are the first increment, on
+`fix/cc-drift-names-2-1-347`. Tasks 3, 4 and 6 and the rest of Task 5 are the second, on
+`fix/cc-compatibility-drift-2026-12`. Two more variables joined Task 2 (entries 1 and 3).
+
 ## Global Constraints
 
 - The scrub list grows by exactly `CLAUDE_CODE_SESSION_IDENTITY_TOKEN` and
