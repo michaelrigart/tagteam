@@ -1607,6 +1607,14 @@ is replaced.
 
 The same primitive writes `.credentials.json` and every other file tagteam writes.
 
+**What it must render as CC does** is the value of a key tagteam writes: `oauthAccount`,
+`primaryApiKey`, `customApiKeyResponses`, `projects`, `mcpServers`, `hasCompletedOnboarding` and
+`theme` (`WRITTEN_KEYS` in `tagteam-cc`). CC writes the non-ASCII characters of two of its own
+caches, `cachedFeatureFlags` and `cachedGrowthBookFeatures`, as `\uXXXX` escapes, and those of
+every other value as they are (*2.1.347*). tagteam writes neither cache, and a splice leaves every
+other value's bytes alone.
+*(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
+
 ### 9.6 Interrupted-switch recovery
 
 A `switch_journal` row whose holder is not live (by the pid and start-time rules of §12.6)
@@ -3590,13 +3598,18 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
   - the existence probe's result on a locked Keychain, which decides whether a file-fallback
     activation can commit (Appendix A.3)
   - CC runs on an API key while the credential entry keeps only machine-shared keys (§9.4)
-  - lock interop while CC refreshes
+  - lock interop while CC refreshes, CC first and tagteam first. The second half passes only when
+    tagteam renewed the login itself: `tagteam list` reports no failed refresh, and the vault then
+    holds another generation than the expired one
+    *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
   - `claude mcp add` never saves the global config under tagteam's held `~/.claude.json.lock`
     and waits for it (2.1.318; §9.1, A.7). CC's start-up writes, which may still skip the lock
     after 1.5 s, and its retry window are read from its code and not checked
   - CC accepts a `~/.claude.json` that tagteam created on a fresh machine (§9.5), and its own
-    next write of the file leaves the span tagteam spliced byte-identical, which pins §9.5's
-    rendering against `JSON.stringify`
+    next write of the file leaves the span tagteam spliced byte-identical and writes every key
+    tagteam writes as tagteam would, which pins §9.5's rendering against `JSON.stringify`. Another
+    key that differs is a note; a file with none of tagteam's keys fails
+    *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
   - which of the managed-key item and `primaryApiKey` CC reads first, and that a changed key
     reaches only a new CC process, as §9.4's hint says (A.7)
   - CC writes `expiresAt` as an integer
@@ -3610,6 +3623,11 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
     *(Amended by the [login spec](2026-11-28-tagteam-login-design.md).)*
   - opt-in, since they need the user's own session: the lock check on a locked login keychain
     in a GUI session (§17 O3), and CC reading tagteam-written items over SSH (`--ssh`)
+- **tagteam's own network.** Before a run that uses the test account looks at the account, its
+  `tagteam` runs `doctor --online --json` (§13.6). Unless each of CC's two hosts is reported `ok`,
+  the run ends with exit 2 and names the host and the program: a firewall that has not yet allowed
+  a newly built program would otherwise let a version pass without tagteam ever renewing a login.
+  *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
 - Checks that need CC to refresh expire the scratch profile's access token and run one minimal
   `claude -p` on the smallest model, so a run spends a few requests of the test account's
   usage.
