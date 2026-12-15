@@ -2518,7 +2518,8 @@ renames CC's config file or Keychain item (Appendix A.1, A.7):
 - `CLAUDE_CODE_SESSION_ACCESS_TOKEN`, `CLAUDE_CODE_GATEWAY_TOKEN`,
   `CLAUDE_CODE_HOST_CREDS_FILE`, `CLAUDE_CODE_HOST_AUTH_ENV_VAR`,
   `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN`, `CLAUDE_CODE_RUNNER_MODEL_SOCKET`,
-  `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`, `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`;
+  `CLAUDE_CODE_SESSION_IDENTITY_TOKEN`, `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`,
+  `CLAUDE_SESSION_INGRESS_TOKEN_FILE`;
 - `CLAUDE_CODE_CUSTOM_OAUTH_URL`, `USE_LOCAL_OAUTH`, `USE_STAGING_OAUTH`;
 - `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
 
@@ -4023,6 +4024,10 @@ caches account- and org-scoped data (`groveConfigCache`, `modelAccessCache`,
   leads to it is inferred and was not exercised. `auth status` reports no change for the three, nor
   for the other names new since *2.1.332*, but for `CLAUDE_CODE_PANE_FOLDER_HASH`, with which CC
   stops over a tmux pane's folder.
+  `CLAUDE_SESSION_INGRESS_TOKEN_FILE`, older than these, names the file CC takes its cloud session's
+  token from when neither `CLAUDE_CODE_SESSION_ACCESS_TOKEN` nor the descriptor in
+  `CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR` gives it (read in *2.1.332*; *2.1.347* still lists
+  it). CC's self-hosted runner sets it for its agent sessions. `auth status` reports no change.
 - **How the binary stores its strings** (*2.1.347*, also *2.1.345* and *2.1.348*): most stand end to
   end in one table without a separator, and the few with characters outside Latin-1 are UTF-16. A
   variable's name then has no boundary of its own: `CLAUDE_CODE_SIGNED_CALLS` shows only as the

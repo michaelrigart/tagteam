@@ -474,6 +474,7 @@ fn variables_that_redirect_the_login_warn_each_by_name() {
         "CLAUDE_CODE_SESSION_IDENTITY_TOKEN",
         "CLAUDE_CODE_SESSION_OWNER",
         "CLAUDE_SESSION_IDENTITY_TOKEN_FILE",
+        "CLAUDE_SESSION_INGRESS_TOKEN_FILE",
         "USE_STAGING_OAUTH",
         "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
     ] {
@@ -502,7 +503,8 @@ fn variables_that_redirect_the_login_warn_each_by_name() {
             "unset CLAUDE_CODE_SESSIONS_OAUTH_TOKEN",
             "unset CLAUDE_CODE_SESSION_IDENTITY_TOKEN",
             "unset CLAUDE_CODE_SESSION_OWNER",
-            "unset CLAUDE_SESSION_IDENTITY_TOKEN_FILE"
+            "unset CLAUDE_SESSION_IDENTITY_TOKEN_FILE",
+            "unset CLAUDE_SESSION_INGRESS_TOKEN_FILE"
         ]
     );
     none(&checks, "cc.env");

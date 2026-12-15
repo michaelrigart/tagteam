@@ -38,7 +38,8 @@ scrub ANTHROPIC_IDENTITY_TOKEN_FILE
 
 # Carries or points at a credential that `claude auth status` does not report (Claude Code
 # 2.1.299, 2.1.316 for the cloud-sessions token, 2.1.332 for the self-hosted runner's model socket
-# and 2.1.347 for the session identity token and its file show no login change when one is set).
+# and 2.1.347 for the session identity token and the two token files show no login change when one
+# is set).
 scrub CLAUDE_CODE_SESSION_ACCESS_TOKEN
 scrub CLAUDE_CODE_GATEWAY_TOKEN
 scrub CLAUDE_CODE_HOST_CREDS_FILE
@@ -47,6 +48,7 @@ scrub CLAUDE_CODE_SESSIONS_OAUTH_TOKEN
 scrub CLAUDE_CODE_RUNNER_MODEL_SOCKET
 scrub CLAUDE_CODE_SESSION_IDENTITY_TOKEN
 scrub CLAUDE_SESSION_IDENTITY_TOKEN_FILE
+scrub CLAUDE_SESSION_INGRESS_TOKEN_FILE
 
 # Renames CC's config file and Keychain items (Appendix A.1), or moves its secure storage.
 scrub CLAUDE_CODE_CUSTOM_OAUTH_URL
