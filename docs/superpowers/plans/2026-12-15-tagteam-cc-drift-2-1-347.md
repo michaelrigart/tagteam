@@ -60,6 +60,9 @@ tagteam's own renewal, and `fresh-global-config` compares `tagteam_cc::config::W
 
 - [ ] **Step 1: Turn case 1 around and add the new cases**
 
+`run_case` starts the script as `"$BASH" "$drift"`, so the bash that runs the test also runs the
+script, whatever `env bash` finds. The test prints that bash's version with its last line.
+
 `NATIVE` keeps its text; its comment says that the last three lines hold names against other text.
 `NATIVE_UNKNOWN` becomes, in sorted order, `ANTHROPIC_TAGTEAM_FIXTURE_TWO` and
 `CLAUDE_CODE_TAGTEAM_FIXTURE_` with each of `ANT`, `LOWER`, `ONE`, `PREFIXED`, `TABLE5`, `THREE`.
@@ -85,13 +88,16 @@ PACKED+='\001CLAUDE_CODE_TAGTEAM_FIXTURE_ANTHROPIC_INNER\002 PROMPT_ANTHROPIC_TA
 JOINED='x("CLAUDE_CODE_OAUTH_TOKEN");\n'
 JOINED+='aCLAUDE_CODE_SESSION_IDENTITY_FIXTUREb aCLAUDE_CODE_CHILD_SESSIONThe\n'
 JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORBASHb\n'
+JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTORZb\n'
 ```
 
   With `x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");` added: exit 1, names exactly that one, and the
   section's lines are `` - `CLAUDE_CODE_CHILD_SESSION` + `T` ``,
-  `` - `CLAUDE_CODE_SESSION_ID` + `ENTITY_FIXTURE` `` and
-  `` - `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTOR` + `BASH` ``. With `CC_DRIFT_ENV_REPORT_MAX=1` the
-  section holds the first line and `- … and 2 more.`.
+  `` - `CLAUDE_CODE_SESSION_ID` + `ENTITY_FIXTURE` ``,
+  `` - `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTOR` + `BASH` `` and
+  `` - `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTOR` + `Z` ``: split after the longest
+  known part, not the first. With `CC_DRIFT_ENV_REPORT_MAX=1` the section holds the first line and
+  `- … and 3 more.`.
   - 11, `joined-only`: `JOINED` alone gives exit 0 and an empty report.
   - 12, `alone`: `JOINED` with `x("CLAUDE_CODE_SESSION_IDENTITY_FIXTURE");` added gives exit 1, names
     that one, and the joined section no longer lists it.
@@ -130,23 +136,30 @@ split_names() {
 
 - [ ] **Step 4: Change the classification and the report**
 
-After the whole-entry loop finds no match: a name in `env-alone` is unclassified. Otherwise, for
-each entry that ends in neither `_` nor `*`, `rest="${name#$pattern}"`; the name is joined when some
-`rest` is shorter than the name, not empty and does not start with `_`, and the shortest such `rest`
-splits it. Else it is unclassified. The joined section is added only when `drift` is already 1. A
-line shows at most 80 characters of the name, with `…` where the rest was cut.
+After the whole-entry loop finds no match: a name in `env-alone` is unclassified. Otherwise it is
+joined when `[[ "$name" == ${pattern}[A-Z0-9]* ]]` holds for an entry that ends in neither `_` nor
+`*`, and else unclassified. A joined name is split after its longest known part: over the entries
+that match so, the longest prefix of the name that is a whole match of the entry and is followed by
+a letter or digit. `${name#$pattern}` is not used, because for a glob it takes the shortest. The
+joined section is added only when `drift` is already 1. A line shows at most 80 characters of the
+name, with `…` where the rest was cut.
 
 - [ ] **Step 5: Run the test, then the script on real builds**
 
-Run: `scripts/cc-drift-test.sh`, under macOS's `/bin/bash` too. Expected: `all cases passed`.
-Run the script on the kept 2.1.347 macOS build. Expected: exit 1, 135 unclassified and 57 joined
-names, as the spec measured; a different count is explained or fixed before going on.
+Run: `scripts/cc-drift-test.sh` and `/bin/bash scripts/cc-drift-test.sh`. Expected: `all cases
+passed` twice, the second time with version 3.2.
+
+Put the Linux build in a directory whose `package.json` names `@anthropic-ai/claude-code`, beside a
+stand-in `claude` that answers as the test's `fake_claude` does, so that it is read and never run.
+Then run the script with `--claude` on the kept macOS build and on that stand-in, and keep both
+reports and both `env-names.txt` files for Task 2. Expected for each: exit 1, 135 unclassified and 57
+joined names, as the spec measured; a different count is explained or fixed before going on.
 
 - [ ] **Step 6: Commit** `Find names packed into Claude Code's string table`
 
 ### Task 2: The names of 2.1.347
 
-**Depends on:** Task 1 (its report is the list to classify).
+**Depends on:** Task 1 (its reports on the two builds are the list to classify).
 
 **Files:**
 - Modify: `crates/tagteam-cc/compat/known-env`, `crates/tagteam-cc/src/session.rs` (`CC_SCRUB`)
@@ -169,10 +182,10 @@ report, whose comment then names 2.1.347 for it. Run the same tests and
 
 - [ ] **Step 3: Classify the rest**
 
-Write the block "Added at 2.1.347" from `env-names.txt` of the macOS and the Linux build, plus
-`CLAUDE_CODE_SIGNED_CALLS`. Compare it with the exact list read from the macOS build's string index:
-every exact name is listed, and each listed name that the index lacks has its place in the program's
-text. Comments cover the close calls: the Google credential names, the routing names,
+Write the block "Added at 2.1.347" from the two `env-names.txt` files Task 1 kept, the macOS and the
+Linux build's together, plus `CLAUDE_CODE_SIGNED_CALLS`. Compare it with the exact list read from the
+macOS build's string index: every exact name is listed, and each listed name that the index lacks has
+its place in the program's text. Comments cover the close calls: the Google credential names, the routing names,
 `CLAUDE_CODE_KEEP_LAUNCH_SIGN_IN`, `CLAUDE_CODE_HOST_STARTED_TO_SIGN_IN`,
 `CLAUDE_CODE_DISABLE_STARTUP_TOKEN_ASK`, `CLAUDE_CODE_SKIP_PROFILE` and
 `CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS`. Fragments go into "Not variables".
@@ -185,10 +198,9 @@ control and must change it.
 
 - [ ] **Step 5: Run the drift check on both builds**
 
-The Linux build lies in a directory whose `package.json` names `@anthropic-ai/claude-code`, beside a
-stand-in `claude` that answers as the test's `fake_claude` does. With `CC_DRIFT_COMPAT_DIR` at
-`main`'s `compat/`, both report the new names; with this branch's, the environment section is gone
-(on macOS the version section stays until Task 6).
+As in Task 1 Step 5, twice. With `CC_DRIFT_COMPAT_DIR` at a copy of `origin/main`'s `compat/`, both
+report the new names; with this branch's, the environment section is gone from both (the version
+section stays until Task 6).
 
 - [ ] **Step 6: Commit** twice: `Scrub the session identity token and the session owner in run`,
 then `Classify the names Claude Code 2.1.347 added`
@@ -211,16 +223,19 @@ then `Classify the names Claude Code 2.1.347 added`
 In `tagteam-cc`: the keys `identity_surface` names for the global config, and the keys `seed` writes
 into an empty profile from an outer config with projects, MCP servers and a theme, are together
 exactly `WRITTEN_KEYS`.
-In `live.rs`, on a function `differing(after: &[u8], doc: &Value) -> Result<Rendering, HarnessError>`
-whose result holds `compared`, `differ` and `other`: a config whose `cachedFeatureFlags` holds
-`—` and whose `oauthAccount` renders as tagteam's gives `differ` empty and `other` that key; an
-`oauthAccount` written with a `—` escape gives `differ == ["oauthAccount"]`; a config with none
-of the keys gives `compared` empty.
+In `live.rs`, `fresh_global_config` itself runs on `ctx_with_claude`, whose stand-in `claude` writes
+the config of the case, with `activation_config` set to what tagteam made. The cases read the
+outcome:
+- `cachedFeatureFlags` holds `\u2014` and `oauthAccount` renders as tagteam's: the check passes, and
+  a note names `cachedFeatureFlags`.
+- `oauthAccount` holds a `\u2014` escape: the rendering expectation fails and names it.
+- only `cachedFeatureFlags` is in the file: the expectation that a compared key is there fails.
 
 - [ ] **Step 2: Run them, see them fail, implement, run them again**
 
-Run: `cargo test -p tagteam-cc --lib` and `cargo test -p xtask live`. The check expects `compared`
-not empty and `differ` empty, and notes `other`.
+Run: `cargo test -p tagteam-cc --lib` and `cargo test -p xtask live`. The check has two expectations,
+that the file holds at least one of `WRITTEN_KEYS` and that each one it holds renders as tagteam
+renders it, and a note with every other key that differs.
 
 - [ ] **Step 3: Commit** `Compare only the config values tagteam writes in compat`
 
@@ -229,37 +244,46 @@ not empty and `differ` empty, and notes `other`.
 **Depends on:** nothing. It shares `live.rs` with Task 3, so it runs after it.
 
 **Files:**
-- Modify: `crates/xtask/src/compat/gate.rs`, `crates/xtask/src/compat/run.rs` (`prepare`, before
-  `ctx.list()`), `crates/xtask/src/compat/checks/live.rs` (the tagteam-first half of `interop`)
-- Test: `gate.rs` and `live.rs` unit tests
+- Modify: `crates/xtask/src/compat/gate.rs`, `crates/xtask/src/compat/run.rs` (`prepare`),
+  `crates/xtask/src/compat/checks/live.rs` (the tagteam-first half of `interop`)
+- Test: `gate.rs`, `run.rs` and `live.rs` unit tests
 
 **Interfaces:**
 - Produces: `gate::online(ctx: &Ctx) -> Result<Value, HarnessError>`, the evidence for the setup note
-  "tagteam's own network"; `gate::accounts(ctx: &Ctx) -> Result<(Value, Value), HarnessError>`, that
-  evidence and then `ctx.list()`, which `prepare` calls.
+  "tagteam's own network"; in `run.rs`, `find_account(ctx: &mut Ctx, report: &mut Report) ->
+  Result<(), HarnessError>`, which holds everything `prepare` does after its account-free return,
+  from `gate::online` through `ctx.list()` to the settle gate. `prepare` ends with that one call.
 
-- [ ] **Step 1: Write the failing gate tests**
+- [ ] **Step 1: Write the failing setup tests**
 
-A stand-in `tagteam` logs its arguments and prints a `doctor --json` object with the given
-`online.reach` checks. `accounts` is refused, the error names the host and the stand-in's path, and
-the log holds no `list`, when a host is `fail`; when it is `warn` and the stand-in exits 0; when a
-host has no check; and when the output is no JSON. With both `ok`, the log ends with
-`list --json` and the rows come back. `doctor` exiting 1 over another check does not refuse.
+In `run.rs`, on `Ctx::offline` with a stand-in `tagteam` that logs its arguments and prints a
+`doctor --json` object with the given `online.reach` checks. `find_account` is refused, the error
+names the host and the stand-in's path, the log holds no `list` and the report has no account, when
+a host is `fail`; when it is `warn` and the stand-in exits 0; when a host has no check; and when the
+output is no JSON. With both `ok`, also when `doctor` exits 1 over another check, the log holds
+`doctor --online --json` and then `list --json`, and the refusal is the empty list's "no compat-oauth
+account".
+`a_store_less_setup_opens_no_vault_and_starts_no_tagteam` covers the other side: `prepare` starts no
+`tagteam` at all without an account. Moving the gate ahead of that return makes it fail; check this
+once with the revert check.
 
-- [ ] **Step 2: Implement `online` and `accounts`, and call it from `prepare`**
+- [ ] **Step 2: Implement `online`, and move `prepare`'s tail into `find_account`**
 
 `tagteam doctor --online --json`. A host is matched by its `https://<host>/` at the start of a
-check's `message`, the id being `online.reach`. Run the gate tests: pass.
+check's `message`, the id being `online.reach`. Run `cargo test -p xtask run`: pass.
 
 - [ ] **Step 3: Write the failing renewal test, then the expectation**
 
-`renewed(expired: &Value, vault: Option<&str>, row: &Value, stderr: &[u8]) -> bool` in `live.rs`:
-true when the vault holds a generation other than `expired`, the account's row names no
-`usageError`, and stderr has no `could not refresh`. Tested with the values of this line's runs: the
-offline one (`expired` and vault equal, `ambiguous`, the warning) is false; the online one is true;
-a vault that moved while tagteam warned is false.
-`interop` reads the vault once `tagteam list` has ended and expects "tagteam first: tagteam renewed
-the login itself".
+All expectations of `interop`'s tagteam-first half move into one function in `live.rs`,
+`judge_tagteam_first`, which takes the probe and what the half observed (paused, locked, whether CC
+ended early, both `Ran`s, the expired generation, the vault's generation once `tagteam list` had
+ended, and the two generations at the end). It gains "tagteam first: tagteam renewed the login
+itself": the vault's generation is there and is not the expired one, the account's row has no
+`usageError`, and stderr has no `could not refresh`.
+
+The tests run it on what this line's compat runs recorded and read the finished outcome. The offline
+run (expired and vault equal, `ambiguous`, the warning), where every older expectation holds, fails
+on the new one alone; the online run passes; a vault that moved while tagteam warned fails.
 
 - [ ] **Step 4: Run** `cargo test -p xtask` **and commit**
 `Require tagteam to be online and to renew the login in compat`
@@ -294,6 +318,11 @@ removing them prevents, and that `run` warns and `doctor` reports them.
 `claude --version` no longer says 2.1.347. Expected: exit 0, 18 of 18, `tested-cc-version` reads
 2.1.347. If compat stops because a host gives no answer, the firewall is waiting: try once more, then
 park the step (spec decision 4).
+
+Steps 3 to 5 follow only a bless that exited 0. Without one, `tested-cc-version`, `README.md` and the
+changelog keep naming 2.1.332, the drift check is expected to report the version and nothing else,
+and the PR says that 2.1.347 is not recorded as tested and, for a parked run, gives its command.
+
 - [ ] **Step 3: Update `README.md` and `CHANGELOG.md`** as commit 80a91606 did for 2.1.332.
 - [ ] **Step 4: Run the drift check on both builds.** Expected: exit 0, an empty report.
 - [ ] **Step 5: Commit** `Bless Claude Code 2.1.347 as tested`
