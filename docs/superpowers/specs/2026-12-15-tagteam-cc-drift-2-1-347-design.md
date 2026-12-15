@@ -231,6 +231,11 @@ report none.
      name it points at a file that holds the token §2 removes; the text does not show how it is
      read. Of the names in that list that are new since 2.1.332, it is the only other one that
      points at a login.
+   - *Evidence.* In an empty home 2.1.347's `claude auth status --json` reports the same with it set
+     as without it (`loggedIn` false, `authMethod` `none`): to `1`, to a path that does not exist,
+     to a file with made-up text, to a file with a made-up token, and to that file with
+     `CLAUDE_CODE_SESSION_IDENTITY_TOKEN` set too. `CLAUDE_CODE_OAUTH_TOKEN`, the control, changes
+     it. So `overridden` would not fire for it.
    - *Options.* Remove it too, or leave it and only name it in the PR.
    - *Taken.* Remove it, by core §12.5's rule and the Mandate's first decision: with only the token
      removed, a session could still get the same token through the file. It joins `CC_SCRUB`,
