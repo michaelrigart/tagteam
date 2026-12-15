@@ -14,7 +14,7 @@ tagteam's own renewal, and `fresh-global-config` compares `tagteam_cc::config::W
 **Tech Stack:** bash 3.2 and BSD or GNU tools, awk; Rust 1.100.1. Prefix cargo with
 `export PATH=$HOME/.rustup/toolchains/1.100.1-aarch64-apple-darwin/bin:$PATH; unset RUSTUP_TOOLCHAIN;`.
 
-**Status:** In progress
+**Status:** Implemented — #85 (increment 1), #86 (increment 2)
 
 **Spec:** [`../specs/2026-12-15-tagteam-cc-drift-2-1-347-design.md`](../specs/2026-12-15-tagteam-cc-drift-2-1-347-design.md)
 
@@ -257,10 +257,10 @@ renders it, and a note with every other key that differs.
 
 **Interfaces:**
 - Produces: `gate::online(ctx: &Ctx) -> Result<Value, HarnessError>`, the evidence for the setup note
-  "tagteam's own network", which `prepare` takes after its account-free return and before
-  `ctx.list()`. `Tools` gains `vault`, how `prepare` opens the compat vault: `setup` passes the real
-  opener, a test one that opens none. That lets a test run `prepare` with an account, as the item
-  lookup in `Tools` already does for the Keychain.
+  "tagteam's own network", which `prepare` takes before it seeds the default home, only in a run
+  with an account; it opens the vault right after. `Tools` gains `vault`, how `prepare` opens the
+  compat vault: `setup` passes the real opener, a test one that opens none. That lets a test run
+  `prepare` with an account, as the item lookup in `Tools` already does for the Keychain.
 
 - [ ] **Step 1: Write the failing setup tests**
 
@@ -270,11 +270,11 @@ stand-in `claude` of `a_store_less_setup_opens_no_vault_and_starts_no_tagteam`, 
 checks. It is refused, the error names the host and the stand-in's path, the log holds no `list` and
 the report has no account, when a host is `fail`; when it is `warn` and the stand-in exits 0; when a
 host has no check; and when the output is no JSON. With both `ok`, also when `doctor` exits 1 over
-another check, the log holds `doctor --online --json` and then `list --json`, and the refusal is the
-empty list's "no compat-oauth account".
+another check, the log holds `doctor --online --json`, the vault's opening and then `list --json`,
+and the refusal is the empty list's "no compat-oauth account".
 The existing store-less test covers the other side: its vault opener counts no call, and `prepare`
 starts no `tagteam` without an account. Two revert checks, done once: `prepare` without the gate
-fails the new test, and the gate ahead of the account-free return fails the store-less one.
+fails the new test, and the gate without its `store_less` condition fails the store-less one.
 
 - [ ] **Step 2: Add the vault opener to `Tools`, implement `online` and call it in `prepare`**
 

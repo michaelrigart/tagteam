@@ -1,6 +1,6 @@
 # tagteam — Claude Code 2.1.347, and a drift check that sees packed names
 
-**Status:** In progress
+**Status:** Implemented — #85 (increment 1), #86 (increment 2)
 **Date:** 2026-12-15
 **Sign-off:** Michael, 2026-12-15, in the line's pane, asked to sign off this spec: "continue"
 **Size:** about 140 lines of non-test code in one increment, plus about 170 lines of `known-env`
