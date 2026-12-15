@@ -219,7 +219,7 @@ report none.
   with what the check finds.
 - **A name the check cannot find.** One that is stored only as the start of a longer name (§1), and
   a login's name without either prefix, as the two of decisions 1 and 3. Widening the check to
-  `CLAUDE_` would add about 215 names to classify in 2.1.347, so it is left for a change of its own.
+  `CLAUDE_` would add about 200 names to classify in 2.1.347, so it is left for a change of its own.
 - **Removing `CLAUDE_CODE_SESSION_OWNER` loses something a session needs.** CC sets it for the
   sessions it starts itself, not through `tagteam run`. Compat's `claude` runs go through `run`, so
   a login that stops working shows there.

@@ -2529,8 +2529,8 @@ workload-identity profile file, is caught by validation as `overridden` (§12.3)
 **What is scrubbed.** A name is scrubbed when it supplies a credential or points at one, and
 validation cannot see it: `claude auth status` reports no change when it is set (Appendix A.7),
 so a session could use a login other than the account's own without `overridden` ever firing.
-That is why the names in the fourth bullet are on the list. A name that states which account a
-session belongs to (the second bullet) is scrubbed too: left over from another session, it names
+That is why the names in the fourth bullet are on the list. The four in the second bullet carry no
+credential but state the account a session is for: left over from another session, they name
 another account than the one `run` starts.
 *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
 
@@ -3628,7 +3628,8 @@ is a workspace crate (`publish = false`) reached through a cargo alias. It drive
     `A-Z`, `0-9` and `_` comes. A name no entry matches is drift, with one exception: a name that
     never stands alone, begins with a whole known name and goes on with a letter or digit may be
     that known name against the next text. Such names are listed for a person to read, only beside
-    other drift, and are none by themselves.
+    other drift, and are none by themselves. The check cannot see a name stored only as the start
+    of a longer one, nor one without either prefix, such as `CLAUDE_SESSION_IDENTITY_TOKEN_FILE`.
     *(Amended by the [2.1.347 drift spec](2026-12-15-tagteam-cc-drift-2-1-347-design.md).)*
 
 ## 16. Build, release, repository
