@@ -21,12 +21,13 @@
 #      where the next name or any character but A-Z, 0-9 and '_' comes. So a known name may
 #      run on into other text: an unmatched name that begins with a whole known one, goes on
 #      with a letter or digit and never stands alone between punctuation or whitespace is
-#      listed apart, only beside other drift, and is no drift by itself. Two kinds of name go
-#      unseen: one stored only as the start of a longer name, and one without either prefix,
-#      such as CLAUDE_SESSION_IDENTITY_TOKEN_FILE. The check must find a name that `run`
-#      scrubs, else it proves nothing (harness failure). The report lists the first 150 names
-#      of each kind (override: CC_DRIFT_ENV_REPORT_MAX); FILE.env-names.txt lists every name
-#      that is drift.
+#      listed apart, only beside other drift, and is no drift by itself. Three kinds of name go
+#      unseen: one stored only as the start of a longer name; one without either prefix, such
+#      as CLAUDE_SESSION_IDENTITY_TOKEN_FILE; and one packed right before text that ends in
+#      _FILE_DESCRIPTOR, which known-env's glob then matches whole. The check must find a name
+#      that `run` scrubs, else it proves nothing (harness failure). The report lists the first
+#      150 names of each kind (override: CC_DRIFT_ENV_REPORT_MAX); FILE.env-names.txt lists
+#      every name that is drift.
 #
 # Data files live in crates/tagteam-cc/compat/ (override: CC_DRIFT_COMPAT_DIR).
 # The probe timeout in seconds defaults to 300 (override: CC_DRIFT_PROBE_TIMEOUT): claude
@@ -362,13 +363,14 @@ LC_ALL=C comm -12 "$env_tokens" "$env_names" >"$env_alone"
 # letter or digit; empty when there is none. An entry that ends in '_' or '*' has no end to run on
 # from, so it counts for nothing here.
 known_part() {
-  local name="$1" best="" pattern rest
+  local name="$1" best="" pattern rest len
   for pattern in "${env_patterns[@]}"; do
     # shellcheck disable=SC2053 # the entry is a glob pattern on purpose
     [[ "$pattern" != *[_*] && "$name" == ${pattern}[!_]* ]] || continue
     # shellcheck disable=SC2295 # the entry is a glob pattern on purpose
-    rest="${name##$pattern}"
-    ((${#name} - ${#rest} <= ${#best})) || best="${name:0:${#name}-${#rest}}"
+    rest="${name##${pattern}[!_]}"
+    len=$((${#name} - ${#rest} - 1))
+    ((len <= ${#best})) || best="${name:0:len}"
   done
   printf '%s' "$best"
 }

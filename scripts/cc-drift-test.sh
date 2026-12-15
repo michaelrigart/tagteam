@@ -191,9 +191,10 @@ expected+=' CLAUDE_CODE_TAGTEAM_FIXTURE_DD'
 #     longest known part, and is no unclassified name.
 JOINED='x("CLAUDE_CODE_OAUTH_TOKEN");\n'
 JOINED+='aCLAUDE_CODE_SESSION_IDENTITY_FIXTUREb aCLAUDE_CODE_CHILD_SESSIONThe\n'
-JOINED+='aCLAUDE_CODE_REPLY_GATE_POLICYThe\n'
+JOINED+='aCLAUDE_CODE_REPLY_GATE_POLICYThe aCLAUDE_CODE_SESSION_IDENTITY_TOKENThe\n'
 JOINED+='\001CLAUDE_CODE_SESSION_IDFIXTURE\002 aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORBASHb\n'
 JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTORZb\n'
+JOINED+='aCLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTOR_Zb\n'
 fake_claude "$work/joined/claude" "$JOINED"'x("CLAUDE_CODE_TAGTEAM_FIXTURE_ONE");\n'
 run_case joined "$work/joined/claude"
 expect_rc 1
@@ -202,15 +203,17 @@ expect_rc 1
 JOINED_LINES='- `CLAUDE_CODE_CHILD_SESSION` + `T`
 - `CLAUDE_CODE_REPLY_GATE_POLICY` + `T`
 - `CLAUDE_CODE_SESSION_ID` + `ENTITY_FIXTURE`
+- `CLAUDE_CODE_SESSION_IDENTITY_TOKEN` + `T`
 - `CLAUDE_CODE_SESSION_ID` + `FIXTURE`
 - `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTOR` + `BASH`
-- `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTOR` + `Z`'
+- `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTORONE_FILE_DESCRIPTOR` + `Z`
+- `CLAUDE_CODE_TAGTEAM_FILE_DESCRIPTOR` + `ONE_FILE_DESCRIPTOR_Z`'
 [[ "$joined" == "$JOINED_LINES" ]] || fail "joined:"$'\n'"$joined"
 [[ "$(cat "$report.env-names.txt")" == CLAUDE_CODE_TAGTEAM_FIXTURE_ONE ]] ||
   fail "env-names.txt: $(cat "$report.env-names.txt")"
 run_case joined-capped "$work/joined/claude" CC_DRIFT_ENV_REPORT_MAX=1
 expect_rc 1
-[[ "$joined" == "${JOINED_LINES%%$'\n'*}"$'\n''- … and 5 more.' ]] || fail "joined:"$'\n'"$joined"
+[[ "$joined" == "${JOINED_LINES%%$'\n'*}"$'\n''- … and 7 more.' ]] || fail "joined:"$'\n'"$joined"
 
 # 11. Joined names alone are no drift: nothing is reported.
 fake_claude "$work/joined-only/claude" "$JOINED"
