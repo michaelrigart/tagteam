@@ -8,7 +8,9 @@
 #          warns when one is set (spec 13.6)
 #   known  classified as harmless to a session: `run` passes it through
 # The weekly drift job (scripts/cc-drift.sh) reports each CLAUDE_CODE_* and ANTHROPIC_* name
-# in the latest claude that no entry matches. Classify each one here.
+# in the latest claude that no entry matches. Classify each one here. It cuts a name at every
+# CLAUDE_CODE_ inside it, and lists a known name that runs on into other text apart: such a line
+# may hide a new name that begins with a known one.
 
 # Supplies the login.
 scrub ANTHROPIC_API_KEY
@@ -19,10 +21,13 @@ scrub CLAUDE_CODE_OAUTH_SCOPES
 scrub CLAUDE_CODE_OAUTH_CLIENT_ID
 scrub CLAUDE_CODE_*_FILE_DESCRIPTOR
 
-# Names the login's account.
+# Names the login's account. CLAUDE_CODE_SESSION_OWNER (seen at 2.1.347) states which account a
+# session belongs to: CC sets it for the sessions it starts itself, and has a message for a session
+# that "belongs to another account, so nothing was sent".
 scrub CLAUDE_CODE_ACCOUNT_UUID
 scrub CLAUDE_CODE_USER_EMAIL
 scrub CLAUDE_CODE_ORGANIZATION_UUID
+scrub CLAUDE_CODE_SESSION_OWNER
 
 # Selects a workload-identity login (Appendix A.7).
 scrub ANTHROPIC_PROFILE
@@ -32,14 +37,15 @@ scrub ANTHROPIC_IDENTITY_TOKEN
 scrub ANTHROPIC_IDENTITY_TOKEN_FILE
 
 # Carries or points at a credential that `claude auth status` does not report (Claude Code
-# 2.1.299, 2.1.316 for the cloud-sessions token and 2.1.332 for the self-hosted runner's model
-# socket show no login change when one is set).
+# 2.1.299, 2.1.316 for the cloud-sessions token, 2.1.332 for the self-hosted runner's model socket
+# and 2.1.347 for the session identity token show no login change when one is set).
 scrub CLAUDE_CODE_SESSION_ACCESS_TOKEN
 scrub CLAUDE_CODE_GATEWAY_TOKEN
 scrub CLAUDE_CODE_HOST_CREDS_FILE
 scrub CLAUDE_CODE_HOST_AUTH_ENV_VAR
 scrub CLAUDE_CODE_SESSIONS_OAUTH_TOKEN
 scrub CLAUDE_CODE_RUNNER_MODEL_SOCKET
+scrub CLAUDE_CODE_SESSION_IDENTITY_TOKEN
 
 # Renames CC's config file and Keychain items (Appendix A.1), or moves its secure storage.
 scrub CLAUDE_CODE_CUSTOM_OAUTH_URL
