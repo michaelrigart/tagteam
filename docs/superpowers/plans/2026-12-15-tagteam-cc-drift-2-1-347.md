@@ -150,10 +150,12 @@ Run: `scripts/cc-drift-test.sh` and `/bin/bash scripts/cc-drift-test.sh`. Expect
 passed` twice, the second time with version 3.2.
 
 Put the Linux build in a directory whose `package.json` names `@anthropic-ai/claude-code`, beside a
-stand-in `claude` that answers as the test's `fake_claude` does, so that it is read and never run.
+stand-in `claude` that answers as the test's `fake_claude` does, except that its `--version` is
+`2.1.347 (Claude Code)`, the build's own; so the build is read and never run.
 Then run the script with `--claude` on the kept macOS build and on that stand-in, and keep both
 reports and both `env-names.txt` files for Task 2. Expected for each: exit 1, 135 unclassified and 57
-joined names, as the spec measured; a different count is explained or fixed before going on.
+joined names, as the spec measured, and the version section, 2.1.347 being newer than the tested
+2.1.332; a different count is explained or fixed before going on.
 
 - [ ] **Step 6: Commit** `Find names packed into Claude Code's string table`
 
@@ -250,24 +252,26 @@ renders it, and a note with every other key that differs.
 
 **Interfaces:**
 - Produces: `gate::online(ctx: &Ctx) -> Result<Value, HarnessError>`, the evidence for the setup note
-  "tagteam's own network"; in `run.rs`, `find_account(ctx: &mut Ctx, report: &mut Report) ->
-  Result<(), HarnessError>`, which holds everything `prepare` does after its account-free return,
-  from `gate::online` through `ctx.list()` to the settle gate. `prepare` ends with that one call.
+  "tagteam's own network", which `prepare` takes after its account-free return and before
+  `ctx.list()`. `Tools` gains `vault`, how `prepare` opens the compat vault: `setup` passes the real
+  opener, a test one that opens none. That lets a test run `prepare` with an account, as the item
+  lookup in `Tools` already does for the Keychain.
 
 - [ ] **Step 1: Write the failing setup tests**
 
-In `run.rs`, on `Ctx::offline` with a stand-in `tagteam` that logs its arguments and prints a
-`doctor --json` object with the given `online.reach` checks. `find_account` is refused, the error
-names the host and the stand-in's path, the log holds no `list` and the report has no account, when
-a host is `fail`; when it is `warn` and the stand-in exits 0; when a host has no check; and when the
-output is no JSON. With both `ok`, also when `doctor` exits 1 over another check, the log holds
-`doctor --online --json` and then `list --json`, and the refusal is the empty list's "no compat-oauth
-account".
-`a_store_less_setup_opens_no_vault_and_starts_no_tagteam` covers the other side: `prepare` starts no
-`tagteam` at all without an account. Moving the gate ahead of that return makes it fail; check this
-once with the revert check.
+In `run.rs`, `prepare` itself runs with `store_less` false, a vault opener that opens none, the
+stand-in `claude` of `a_store_less_setup_opens_no_vault_and_starts_no_tagteam`, and a stand-in
+`tagteam` that logs its arguments and prints a `doctor --json` object with the given `online.reach`
+checks. It is refused, the error names the host and the stand-in's path, the log holds no `list` and
+the report has no account, when a host is `fail`; when it is `warn` and the stand-in exits 0; when a
+host has no check; and when the output is no JSON. With both `ok`, also when `doctor` exits 1 over
+another check, the log holds `doctor --online --json` and then `list --json`, and the refusal is the
+empty list's "no compat-oauth account".
+The existing store-less test covers the other side: its vault opener counts no call, and `prepare`
+starts no `tagteam` without an account. Two revert checks, done once: `prepare` without the gate
+fails the new test, and the gate ahead of the account-free return fails the store-less one.
 
-- [ ] **Step 2: Implement `online`, and move `prepare`'s tail into `find_account`**
+- [ ] **Step 2: Add the vault opener to `Tools`, implement `online` and call it in `prepare`**
 
 `tagteam doctor --online --json`. A host is matched by its `https://<host>/` at the start of a
 check's `message`, the id being `online.reach`. Run `cargo test -p xtask run`: pass.
@@ -319,9 +323,11 @@ removing them prevents, and that `run` warns and `doctor` reports them.
 2.1.347. If compat stops because a host gives no answer, the firewall is waiting: try once more, then
 park the step (spec decision 4).
 
-Steps 3 to 5 follow only a bless that exited 0. Without one, `tested-cc-version`, `README.md` and the
-changelog keep naming 2.1.332, the drift check is expected to report the version and nothing else,
-and the PR says that 2.1.347 is not recorded as tested and, for a parked run, gives its command.
+Steps 3 to 5 follow only when all three hold: exit 0, 18 checks passed and none skipped, and
+`tested-cc-version` reads 2.1.347. Exit 0 alone is no bless: `--bless` writes nothing when a check was
+skipped. Otherwise `tested-cc-version`, `README.md` and the changelog keep naming 2.1.332, the drift
+check is expected to report the version and nothing else, and the PR says that 2.1.347 is not
+recorded as tested and, for a parked run, gives its command.
 
 - [ ] **Step 3: Update `README.md` and `CHANGELOG.md`** as commit 80a91606 did for 2.1.332.
 - [ ] **Step 4: Run the drift check on both builds.** Expected: exit 0, an empty report.
