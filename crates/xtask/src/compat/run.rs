@@ -34,7 +34,7 @@ use super::ctx::{
 };
 use super::gate;
 use super::guard::Roots;
-use super::keychain::VaultKeychain;
+use super::keychain::{Unlocked, VaultKeychain};
 use super::layout::{self, Layout, RunLock, make_scratch};
 use super::registry::{Flags, Phase, select};
 use super::report::{
@@ -516,6 +516,7 @@ fn setup(
         claude,
         tagteam,
         items: real_items(cfg!(target_os = "macos")),
+        vault: real_vault(cfg!(target_os = "macos")),
     };
     let made = prepare(args, layout, home, &path, tools, report, store_less);
     if made.is_err() {
@@ -529,11 +530,27 @@ fn setup(
     made
 }
 
-/// What `prepare` runs and asks: the two binaries, and how it asks whether a Keychain item exists.
+/// What `prepare` runs and asks: the two binaries, how it asks whether a Keychain item exists,
+/// and how it opens the compat vault.
 struct Tools {
     claude: PathBuf,
     tagteam: PathBuf,
     items: ItemLookup,
+    vault: VaultOpener,
+}
+
+/// Opens the compat vault for a run with an account; `None` where there is no Keychain.
+type VaultOpener = Box<dyn Fn(&Layout) -> Result<Option<Unlocked<VaultKeychain>>, HarnessError>>;
+
+/// The real opener on macOS; elsewhere there is no vault.
+fn real_vault(macos: bool) -> VaultOpener {
+    Box::new(move |layout| {
+        if !macos {
+            return Ok(None);
+        }
+        let vault = VaultKeychain::open(&layout.vault_keychain(), &layout.vault_password())?;
+        Ok(Some(vault.unlock()?))
+    })
 }
 
 /// Setup once the scratch directory exists: the guard over every home a run will use, the
@@ -562,10 +579,10 @@ fn prepare(
         "the scratch default home",
         json!({"home": live, "items": items}),
     ));
-    let vault = if macos && !store_less {
-        Some(VaultKeychain::open(&layout.vault_keychain(), &layout.vault_password())?.unlock()?)
-    } else {
+    let vault = if store_less {
         None
+    } else {
+        (tools.vault)(&layout)?
     };
     let base = base_env(&layout, &home, path, vault.as_deref());
     let mut ctx = Ctx {
@@ -633,6 +650,9 @@ fn prepare(
         ));
         return Ok(ctx);
     }
+    report
+        .setup
+        .push(note("tagteam's own network", gate::online(&ctx)?));
     let list = ctx.list()?;
     ctx.oauth = account(&list, ALIAS_OAUTH).ok_or_else(|| {
         harness("the compat store has no compat-oauth account: run `cargo xtask compat login`")
@@ -1385,6 +1405,7 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        let vault_opened = Rc::new(Cell::new(0));
         let prepared = |managed_key_taken: bool| {
             let state = temp("state");
             let scratch = make_scratch().unwrap();
@@ -1396,12 +1417,17 @@ mod tests {
             };
             let asked = Rc::new(Cell::new(0));
             let counted = asked.clone();
+            let opened = vault_opened.clone();
             let tools = Tools {
                 claude: claude.clone(),
                 tagteam: PathBuf::from("/nonexistent/tagteam"),
                 items: Box::new(move |_, _, kind| {
                     counted.set(counted.get() + 1);
                     Ok(managed_key_taken && kind == ItemKind::ManagedKey)
+                }),
+                vault: Box::new(move |_| {
+                    opened.set(opened.get() + 1);
+                    Ok(None)
                 }),
             };
             let mut report = Report::default();
@@ -1431,6 +1457,7 @@ mod tests {
         assert!(untouched, "the state directory is still empty");
         assert_eq!(ctx.claimed.borrow().as_slice(), [live]);
         assert_eq!(asked, 2);
+        assert_eq!(vault_opened.get(), 0, "no vault is opened");
         let labels: Vec<&str> = report.setup.iter().map(|e| e.label.as_str()).collect();
         assert!(!labels.contains(&"the settle gate"), "{labels:?}");
         let account = report
@@ -1455,6 +1482,146 @@ mod tests {
         assert!(refused.contains("already exists"), "{refused}");
         assert!(!log.exists(), "claude was never started");
         fs::remove_dir_all(&bin).unwrap();
+    }
+
+    /// The `doctor --online --json` a stand-in `tagteam` prints for these `online.reach` checks.
+    fn doctor_json(reach: &[(&str, &str)]) -> String {
+        let checks: Vec<Value> = reach
+            .iter()
+            .map(|(host, status)| {
+                json!({"id": "online.reach", "provider": "claude-code", "status": status,
+                       "message": format!("https://{host}/ answers (HTTP 200)"), "fix": null})
+            })
+            .collect();
+        json!({"schemaVersion": 1, "ok": true, "checks": checks}).to_string()
+    }
+
+    const BOTH: [&str; 2] = ["platform.claude.com", "api.anthropic.com"];
+
+    /// `prepare` with an account, a vault opener that opens none, and a stand-in `tagteam` that
+    /// logs its arguments, prints `doctor` for `doctor` (exit `exit`) and an empty list for
+    /// `list`. Returns what it made, the report and the stand-in's log.
+    fn prepared_with_doctor(
+        doctor: &str,
+        exit: i32,
+    ) -> (Result<Ctx, HarnessError>, Report, Vec<String>, PathBuf) {
+        use crate::compat::keychain::random_hex;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = |what: &str| {
+            let dir = std::env::temp_dir().join(format!("xtask-{what}-{}", random_hex().unwrap()));
+            fs::create_dir_all(&dir).unwrap();
+            fs::canonicalize(dir).unwrap()
+        };
+        let bin = temp("bin");
+        let log = bin.join("calls");
+        let quoted = |p: &Path| crate::compat::sys::shell_quote(&p.to_string_lossy());
+        let claude = bin.join("claude");
+        fs::write(
+            &claude,
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.332 (Claude Code)'\nexit 0\n",
+        )
+        .unwrap();
+        let tagteam = bin.join("tagteam");
+        fs::write(
+            &tagteam,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {}\ncase \"$1\" in\ndoctor) printf '%s\\n' '{doctor}'; exit {exit} ;;\nlist) echo '{{\"accounts\":[]}}' ;;\nesac\n",
+                quoted(&log)
+            ),
+        )
+        .unwrap();
+        for f in [&claude, &tagteam] {
+            fs::set_permissions(f, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let state = temp("state");
+        let scratch = make_scratch().unwrap();
+        let layout = Layout {
+            workspace: workspace_root(),
+            reports: state.join("reports"),
+            state: state.clone(),
+            scratch: scratch.clone(),
+        };
+        let tools = Tools {
+            claude,
+            tagteam: tagteam.clone(),
+            items: Box::new(|_, _, _| Ok(false)),
+            vault: Box::new(|_| Ok(None)),
+        };
+        let mut report = Report::default();
+        let made = prepare(
+            &args(&[], false),
+            layout,
+            std::env::temp_dir(),
+            OsStr::new("/usr/bin:/bin"),
+            tools,
+            &mut report,
+            false,
+        );
+        let calls = fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let _ = fs::remove_dir_all(&state);
+        let _ = fs::remove_dir_all(&scratch);
+        let _ = fs::remove_dir_all(&bin);
+        (made, report, calls, tagteam)
+    }
+
+    #[test]
+    fn a_host_tagteam_does_not_reach_refuses_setup_before_the_accounts_are_listed() {
+        let _serial = crate::compat::sys::serial();
+        let ok = |h: &'static str| (h, "ok");
+        let cases = [
+            (
+                "fail",
+                doctor_json(&[ok(BOTH[0]), (BOTH[1], "fail")]),
+                1,
+                BOTH[1],
+            ),
+            (
+                "warn",
+                doctor_json(&[(BOTH[0], "warn"), ok(BOTH[1])]),
+                0,
+                BOTH[0],
+            ),
+            ("missing", doctor_json(&[ok(BOTH[0])]), 0, BOTH[1]),
+            ("no JSON", "not json".to_owned(), 0, BOTH[0]),
+        ];
+        for (what, doctor, exit, host) in cases {
+            let (made, report, calls, tagteam) = prepared_with_doctor(&doctor, exit);
+            let refused = made.err().unwrap_or_else(|| panic!("{what}: refused")).0;
+            assert!(refused.contains(host), "{what}: {refused}");
+            assert!(
+                refused.contains(&tagteam.to_string_lossy().into_owned()),
+                "{refused}"
+            );
+            assert!(refused.contains("firewall"), "{refused}");
+            assert_eq!(calls, ["doctor --online --json"], "{what}");
+            assert!(
+                !report.setup.iter().any(|e| e.label == "the account"),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn both_hosts_reached_lets_setup_go_on_to_the_account_whatever_doctor_exits() {
+        let _serial = crate::compat::sys::serial();
+        let doctor = doctor_json(&[(BOTH[0], "ok"), (BOTH[1], "ok")]);
+        for exit in [0, 1] {
+            let (made, report, calls, _) = prepared_with_doctor(&doctor, exit);
+            let refused = made.err().expect("an empty list has no account").0;
+            assert!(refused.contains("no compat-oauth account"), "{refused}");
+            assert_eq!(calls, ["doctor --online --json", "list --json"]);
+            assert!(
+                report
+                    .setup
+                    .iter()
+                    .any(|e| e.label == "tagteam's own network")
+            );
+        }
     }
 
     #[test]

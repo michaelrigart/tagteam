@@ -60,6 +60,55 @@ fn trusts_work(dir: &Path, work: &str) -> Result<(), HarnessError> {
     }
 }
 
+/// The hosts `tagteam` must reach before a run: the token host, and the profile and usage host
+/// (Appendix A.5).
+const HOSTS: [&str; 2] = ["platform.claude.com", "api.anthropic.com"];
+
+/// What `doctor` said of `host`: the status and message of its `online.reach` check.
+fn reach_of(doctor: &Value, host: &str) -> Option<(String, String)> {
+    let prefix = format!("https://{host}/");
+    doctor["checks"].as_array()?.iter().find_map(|c| {
+        let message = c["message"].as_str()?;
+        (c["id"] == "online.reach" && message.starts_with(&prefix)).then(|| {
+            (
+                c["status"].as_str().unwrap_or_default().to_owned(),
+                message.to_owned(),
+            )
+        })
+    })
+}
+
+/// `tagteam doctor --online --json`, which sends no credential: the run goes on only when this
+/// build of `tagteam` reaches both hosts. A `fail`, a `warn` (the request went out, and nothing
+/// answered) and a missing check refuse it, whatever `doctor`'s exit code, since a firewall that
+/// has not yet allowed a newly built program looks like either. Nothing has been activated yet.
+pub fn online(ctx: &Ctx) -> Result<Value, HarnessError> {
+    let ran = ctx
+        .tagteam(&["doctor", "--online", "--json"])
+        .run(&ctx.roots)?;
+    let doctor = ran.json().unwrap_or(Value::Null);
+    let mut reached = Vec::new();
+    let mut refused = Vec::new();
+    for host in HOSTS {
+        match reach_of(&doctor, host) {
+            Some((status, message)) if status == "ok" => {
+                reached.push(json!({"host": host, "message": message}));
+            }
+            Some((status, message)) => refused.push(format!("{host}: {status}, {message}")),
+            None => refused.push(format!("{host}: doctor said nothing of it")),
+        }
+    }
+    if refused.is_empty() {
+        return Ok(json!(reached));
+    }
+    Err(harness(format!(
+        "tagteam cannot reach every host it needs, so nothing was activated: {}; a firewall may be waiting for an answer to this newly built program ({}); doctor said: {}",
+        refused.join("; "),
+        ctx.tagteam.display(),
+        ran.summary_full(),
+    )))
+}
+
 /// Runs the gate. The evidence it returns names what it stopped and the lineage it found.
 pub fn settle(ctx: &Ctx) -> Result<Value, HarnessError> {
     let accounts = std::iter::once((ALIAS_OAUTH, ctx.oauth.id.clone())).chain(
