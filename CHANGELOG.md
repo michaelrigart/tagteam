@@ -7,6 +7,8 @@ with the one before, so any release may contain breaking changes. Each section s
 
 ## [Unreleased]
 
+## [20261216.933.0] - 2026-12-16
+
 ### Added
 
 - `tagteam doctor` notes (`cc.env.account-dialog`) when two or more Claude Code accounts are
@@ -452,7 +454,8 @@ First release. tagteam is a multi-account switcher for Claude Code on macOS and 
   `tagteam` crate on crates.io (`cargo install tagteam --locked`) with the internal
   `tagteam-*` crates it depends on.
 
-[Unreleased]: https://github.com/michaelrigart/tagteam/compare/v20261130.1234.0...HEAD
+[Unreleased]: https://github.com/michaelrigart/tagteam/compare/v20261216.933.0...HEAD
+[20261216.933.0]: https://github.com/michaelrigart/tagteam/compare/v20261130.1234.0...v20261216.933.0
 [20261130.1234.0]: https://github.com/michaelrigart/tagteam/compare/v20261111.1935.0...v20261130.1234.0
 [20261111.1935.0]: https://github.com/michaelrigart/tagteam/compare/v20261031.2215.0...v20261111.1935.0
 [20261031.2215.0]: https://github.com/michaelrigart/tagteam/compare/v20261023.738.0...v20261031.2215.0
