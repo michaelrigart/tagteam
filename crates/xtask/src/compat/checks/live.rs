@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tagteam_cc::ItemKind;
+use tagteam_cc::config::WRITTEN_KEYS;
 use tagteam_cc::locks::{CONFIG_ACQUIRE_TIMEOUT, acquire_config};
 use tagteam_provider::atomic::write_atomic_private;
 use tagteam_provider::splice::{get_top_level, remove_top_level, replace_top_level};
@@ -24,7 +25,7 @@ use crate::compat::ctx::{
 };
 use crate::compat::report::{Outcome, Probe, fingerprint};
 use crate::compat::store;
-use crate::compat::sys::{HarnessError, harness, pause, wait_until};
+use crate::compat::sys::{HarnessError, Ran, harness, interrupted, pause, wait_until};
 
 const STATUS: [&str; 3] = ["auth", "status", "--json"];
 const REQUEST: [&str; 6] = ["-p", PROMPT, "--model", MODEL, "--max-turns", "1"];
@@ -43,9 +44,25 @@ fn bearer(credential: &[u8]) -> Option<Sent> {
         .map(|t| Sent::Bearer(fingerprint(t)))
 }
 
+/// The keys among `keys` whose value in `doc` (parsed from `bytes`) tagteam's splice would not
+/// leave byte for byte as it is.
+fn unrendered(bytes: &[u8], doc: &Value, keys: &[String]) -> Result<Vec<String>, HarnessError> {
+    let mut differ = Vec::new();
+    for key in keys {
+        let spliced = replace_top_level(bytes, key, &doc[key])
+            .map_err(|e| harness(format!("splicing {key}: {e}")))?;
+        if spliced != bytes {
+            differ.push(key.clone());
+        }
+    }
+    Ok(differ)
+}
+
 /// §9.5: CC accepts the global config tagteam created on a fresh machine (the activation that
 /// opened this phase made it), and CC's next write of it re-renders, byte for byte, as tagteam's
-/// splice renders each top-level value: that pins §9.5's rendering against `JSON.stringify`.
+/// splice renders each top-level value of the keys tagteam writes (`WRITTEN_KEYS`): that pins
+/// §9.5's rendering against `JSON.stringify`. Other keys CC writes, some with escapes tagteam
+/// never writes, are only noted.
 pub fn fresh_global_config(ctx: &mut Ctx) -> Result<Outcome, HarnessError> {
     Ok(Probe::run(|p| {
         let live = ctx.live();
@@ -76,19 +93,27 @@ pub fn fresh_global_config(ctx: &mut Ctx) -> Result<Outcome, HarnessError> {
             doc["oauthAccount"]["emailAddress"] == made["oauthAccount"]["emailAddress"],
             json!(null),
         );
-        let mut differ = Vec::new();
-        for key in keys(&doc) {
-            let spliced = replace_top_level(&after, &key, &doc[&key])
-                .map_err(|e| harness(format!("splicing {key}: {e}")))?;
-            if spliced != after {
-                differ.push(key);
-            }
-        }
+        let (compared, other): (Vec<String>, Vec<String>) = keys(&doc)
+            .into_iter()
+            .partition(|k| WRITTEN_KEYS.contains(&k.as_str()));
         p.expect(
-            "every top-level value CC wrote renders as tagteam renders it",
+            "CC's write holds at least one of the keys tagteam writes",
+            !compared.is_empty(),
+            json!(compared),
+        );
+        let differ = unrendered(&after, &doc, &compared)?;
+        p.expect(
+            "every top-level value CC wrote of the keys tagteam writes renders as tagteam renders it",
             differ.is_empty(),
             json!(differ),
         );
+        let differ = unrendered(&after, &doc, &other)?;
+        if !differ.is_empty() {
+            p.note(
+                "other top-level values CC wrote that tagteam would render differently (not compared)",
+                json!(differ),
+            );
+        }
         if doc["oauthAccount"] == made["oauthAccount"] {
             let same = replace_top_level(&after, "oauthAccount", &made["oauthAccount"])
                 .map_err(|e| harness(format!("splicing oauthAccount: {e}")))?
@@ -118,7 +143,7 @@ pub fn fresh_global_config(ctx: &mut Ctx) -> Result<Outcome, HarnessError> {
             corrupt.is_empty(),
             json!(corrupt),
         );
-        Ok("CC took tagteam's file, and its write re-renders as tagteam's")
+        Ok("CC took tagteam's file, and its write renders tagteam's keys as tagteam does")
     }))
 }
 
@@ -230,7 +255,7 @@ fn config_lock_within(ctx: &mut Ctx, window: Duration) -> Result<Outcome, Harnes
 ///   CC's generation or the one it held before. Which path ran is recorded.
 /// - tagteam first: tagteam stops at its `active-before-request` point with the locks held
 ///   (`TAGTEAM_TEST_PAUSE_AT`); CC waits, then sends with the generation tagteam wrote, so both
-///   end on one generation.
+///   end on one generation, and it must be tagteam that renewed the login.
 ///
 /// `tagteam list` runs the active refresh only inside a collection, and §8.3's floor and the
 /// plan the last collection or switch recorded would hold it back, so each order first makes
@@ -368,9 +393,11 @@ fn interop(ctx: &Ctx, p: &mut Probe, token: &LiveToken) -> Result<&'static str, 
     let cc = ctx.claude(&live, &REQUEST).spawn(&ctx.roots)?;
     let locked = wait_until(Duration::from_secs(60), || paths.refresh_lock.is_dir());
     let still_held = paths.refresh_lock.is_dir();
-    let live_at_start = live_generation(ctx)?;
-    let tt = ctx.tagteam(&["list", "--json"]).run(&ctx.roots)?;
+    let live_at_start = live_generation(ctx);
+    let tt = ctx.tagteam(&["list", "--json"]).run(&ctx.roots);
+    // CC may be in the middle of its refresh: it ends before anything fails here.
     let cc = cc.wait()?;
+    let (live_at_start, tt) = (live_at_start?, tt?);
     p.expect("CC first: CC took the refresh lock", locked, json!(null));
     p.expect("CC first: claude -p succeeded", cc.success(), cc.summary());
     p.expect(
@@ -385,18 +412,8 @@ fn interop(ctx: &Ctx, p: &mut Probe, token: &LiveToken) -> Result<&'static str, 
         live_after.is_some() && json!(live_after) != consumed,
         json!({"consumed": consumed, "live": live_after}),
     );
-    let row = tt
-        .json()
-        .and_then(|v| {
-            v["accounts"]
-                .as_array()?
-                .iter()
-                .find(|r| r["alias"] == ALIAS_OAUTH)
-                .cloned()
-        })
-        .unwrap_or(Value::Null);
-    let refresh_failed =
-        row["usageError"] == "refresh-failed" || row["usageStatus"] == "relogin_required";
+    let row = account_row(&tt);
+    let refresh_failed = refresh_failed(&row);
     p.expect(
         "CC first: tagteam sent no refresh of its own: its row shows no refresh failure, which resending the consumed generation would be (R9, §7.5 step 4)",
         !refresh_failed,
@@ -421,7 +438,9 @@ fn interop(ctx: &Ctx, p: &mut Probe, token: &LiveToken) -> Result<&'static str, 
     );
 
     // tagteam first.
-    p.note("expired again", token.expire()?);
+    let expired = token.expire()?;
+    let consumed = expired["generation"].clone();
+    p.note("expired again", expired);
     let pause_dir = ctx.layout.scratch.join("pause");
     let _ = fs::remove_dir_all(&pause_dir);
     fs::create_dir(&pause_dir)?;
@@ -449,33 +468,108 @@ fn interop(ctx: &Ctx, p: &mut Probe, token: &LiveToken) -> Result<&'static str, 
     let locked = paths.refresh_lock.is_dir();
     let mut cc = ctx.claude(&live, &REQUEST).spawn(&ctx.roots)?;
     pause(HOLD);
+    // tagteam is still parked, so ending it here sends nothing.
+    if let Some(n) = ctx.cancel.requested() {
+        return Err(interrupted(n));
+    }
     let cc_early = cc.finished();
     fs::write(pause_dir.join("resume"), b"")?;
     let tt = tt.wait()?;
+    let renewed = vault_generation(ctx);
+    // CC may be in the middle of a refresh of its own: it ends before anything fails here.
     let cc = cc.wait()?;
+    let renewed = renewed?;
+    let (vault, held) = (vault_generation(ctx)?, live_generation(ctx)?);
+    judge_tagteam_first(
+        p,
+        &TagteamFirst {
+            paused,
+            locked,
+            cc_early,
+            tt,
+            cc,
+            consumed,
+            renewed,
+            vault,
+            held,
+        },
+    );
+    Ok("CC's credential locks kept one refresh at a time, both ways")
+}
+
+/// The account's row of `tagteam list --json`, `Null` when there is none.
+fn account_row(list: &Ran) -> Value {
+    list.json()
+        .and_then(|v| {
+            v["accounts"]
+                .as_array()?
+                .iter()
+                .find(|r| r["alias"] == ALIAS_OAUTH)
+                .cloned()
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// Whether a row of `tagteam list --json` shows that the account's refresh failed.
+fn refresh_failed(row: &Value) -> bool {
+    row["usageError"] == "refresh-failed" || row["usageStatus"] == "relogin_required"
+}
+
+/// What `interop`'s tagteam-first half observed.
+struct TagteamFirst {
+    paused: bool,
+    locked: bool,
+    cc_early: bool,
+    tt: Ran,
+    cc: Ran,
+    /// The generation the live token had when it was expired.
+    consumed: Value,
+    /// The vault's generation once `tagteam list` had ended, before CC was waited for.
+    renewed: Option<String>,
+    /// The vault's and the live store's generations at the end.
+    vault: Option<String>,
+    held: Option<String>,
+}
+
+/// The expectations of `interop`'s tagteam-first half.
+fn judge_tagteam_first(p: &mut Probe, seen: &TagteamFirst) {
     p.expect(
         "tagteam first: tagteam stopped holding CC's refresh lock",
-        paused && locked,
-        json!({"paused": paused, "locked": locked}),
+        seen.paused && seen.locked,
+        json!({"paused": seen.paused, "locked": seen.locked}),
     );
-    p.expect("tagteam first: CC waited for it", !cc_early, json!(null));
+    p.expect(
+        "tagteam first: CC waited for it",
+        !seen.cc_early,
+        json!(null),
+    );
     p.expect(
         "tagteam first: tagteam list succeeded",
-        tt.success(),
-        tt.summary(),
+        seen.tt.success(),
+        seen.tt.summary(),
     );
     p.expect(
         "tagteam first: claude -p succeeded",
-        cc.success(),
-        cc.summary(),
+        seen.cc.success(),
+        seen.cc.summary(),
     );
-    let (vault, held) = (vault_generation(ctx)?, live_generation(ctx)?);
     p.expect(
         "tagteam first: the live store and the vault hold one generation",
-        vault.is_some() && vault == held,
-        json!({"vault": vault, "live": held}),
+        seen.vault.is_some() && seen.vault == seen.held,
+        json!({"vault": seen.vault, "live": seen.held}),
     );
-    Ok("CC's credential locks kept one refresh at a time, both ways")
+    let row = account_row(&seen.tt);
+    let stderr = seen.tt.stderr_text();
+    p.expect(
+        "tagteam first: tagteam renewed the login itself",
+        seen.renewed.is_some()
+            && json!(seen.renewed) != seen.consumed
+            && !refresh_failed(&row)
+            && !stderr.contains("could not refresh"),
+        json!({"expired": seen.consumed, "vaultAfterList": seen.renewed,
+               "usageStatus": row["usageStatus"], "usageError": row["usageError"],
+               "couldNotRefresh": stderr.contains("could not refresh")}),
+    );
 }
 
 /// An interactive `claude` in the default home that talks to `capture`, started and ready.
@@ -880,6 +974,178 @@ esac"#;
             .iter()
             .find(|e| e.label.contains(text))
             .unwrap_or_else(|| panic!("no evidence line {text:?} in {:?}", o.evidence))
+    }
+
+    /// The check on a `claude` that leaves `written` as the global config, after an activation
+    /// that made tagteam's file holding only `oauthAccount`.
+    fn fresh_global_config_on(written: &str) -> (Outcome, PathBuf) {
+        let (mut ctx, scratch) =
+            ctx_with_claude(r#"cp "${0%/*}/written.json" "$home/.claude.json""#);
+        fs::write(scratch.join("written.json"), written).unwrap();
+        ctx.activation_config = Some(tagteam_config());
+        let out = fresh_global_config(&mut ctx).unwrap();
+        (out, scratch)
+    }
+
+    fn account() -> Value {
+        json!({"emailAddress": "alex@example.com", "organizationName": "Example"})
+    }
+
+    /// The file tagteam creates on a fresh machine.
+    fn tagteam_config() -> Vec<u8> {
+        replace_top_level(b"{}\n", "oauthAccount", &account()).unwrap()
+    }
+
+    /// `tagteam_config` with a second key whose value CC wrote with a `\uXXXX` escape.
+    fn with_escaped(key: &str) -> String {
+        let value = json!({"emailAddress": "alex@example.com", "text": "a\u{2014}b"});
+        let bytes = replace_top_level(&tagteam_config(), key, &value).unwrap();
+        String::from_utf8(bytes)
+            .unwrap()
+            .replace('\u{2014}', "\\u2014")
+    }
+
+    #[test]
+    fn an_escaped_value_tagteam_never_writes_is_a_note_and_not_a_failure() {
+        let _serial = crate::compat::sys::serial();
+        let (out, scratch) = fresh_global_config_on(&with_escaped("cachedFeatureFlags"));
+        assert_eq!(out.status, Status::Pass, "{:?}", out.evidence);
+        let rendered = label(&out, "renders as tagteam renders it");
+        assert_eq!((rendered.ok, &rendered.value), (Some(true), &json!([])));
+        let other = label(&out, "differently");
+        assert_eq!(other.ok, None, "a note, not an expectation");
+        assert_eq!(other.value, json!(["cachedFeatureFlags"]));
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn an_escape_in_a_value_tagteam_writes_fails_the_rendering_expectation() {
+        let _serial = crate::compat::sys::serial();
+        let (out, scratch) = fresh_global_config_on(&with_escaped("oauthAccount"));
+        assert_eq!(out.status, Status::Fail, "{:?}", out.evidence);
+        let rendered = label(&out, "renders as tagteam renders it");
+        assert_eq!(
+            (rendered.ok, &rendered.value),
+            (Some(false), &json!(["oauthAccount"]))
+        );
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_file_holding_none_of_the_keys_tagteam_writes_fails_the_presence_expectation() {
+        let _serial = crate::compat::sys::serial();
+        let (out, scratch) =
+            fresh_global_config_on(r#"{"cachedFeatureFlags":{"text":"a\u2014b"}}"#);
+        assert_eq!(out.status, Status::Fail, "{:?}", out.evidence);
+        let held = label(&out, "holds at least one");
+        assert_eq!((held.ok, &held.value), (Some(false), &json!([])));
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// A `Ran` of a `/bin/sh` stand-in: `script` run as the stand-in `claude`.
+    fn ran(script: &str) -> Ran {
+        let (ctx, scratch) = ctx_with_claude(script);
+        let ran = ctx.claude(&ctx.live(), &REQUEST).run(&ctx.roots).unwrap();
+        fs::remove_dir_all(&scratch).unwrap();
+        ran
+    }
+
+    const WARNING: &str =
+        "warning: could not refresh alex@example.com (position 1) to read its usage: ambiguous";
+
+    /// What `tagteam list --json` printed for the account, and what it said on stderr.
+    fn listing(usage: &str, stderr: &str) -> Ran {
+        let row = json!({"alias": ALIAS_OAUTH, "usageStatus": usage.split('/').next(),
+            "usageError": usage.split('/').nth(1)});
+        ran(&format!(
+            "echo '{}'\necho '{stderr}' >&2",
+            json!({"accounts": [row]})
+        ))
+    }
+
+    fn observed(renewed: &str, usage: &str, stderr: &str) -> TagteamFirst {
+        let held = Some("1d2dc8da1e40".to_owned());
+        TagteamFirst {
+            paused: true,
+            locked: true,
+            cc_early: false,
+            tt: listing(usage, stderr),
+            cc: ran("exit 0"),
+            consumed: json!("1d2dc8da1e40"),
+            renewed: Some(renewed.to_owned()),
+            vault: held.clone(),
+            held,
+        }
+    }
+
+    const RENEWED: &str = "tagteam first: tagteam renewed the login itself";
+
+    fn judged(seen: &TagteamFirst) -> Outcome {
+        Probe::run(|p| {
+            judge_tagteam_first(p, seen);
+            Ok("done")
+        })
+    }
+
+    #[test]
+    fn the_offline_run_that_renewed_nothing_fails_on_the_renewal_alone() {
+        let _serial = crate::compat::sys::serial();
+        let seen = observed("1d2dc8da1e40", "unavailable/refresh-failed", WARNING);
+        let out = judged(&seen);
+        assert_eq!(out.status, Status::Fail, "{:?}", out.evidence);
+        let failed: Vec<&str> = out
+            .evidence
+            .iter()
+            .filter(|e| e.ok == Some(false))
+            .map(|e| e.label.as_str())
+            .collect();
+        assert_eq!(failed, [RENEWED]);
+    }
+
+    #[test]
+    fn the_online_run_that_renewed_passes() {
+        let _serial = crate::compat::sys::serial();
+        let mut seen = observed("106917a53125", "ok/", "");
+        seen.consumed = json!("dd4ad5a754a9");
+        seen.vault = Some("106917a53125".into());
+        seen.held = seen.vault.clone();
+        let out = judged(&seen);
+        assert_eq!(out.status, Status::Pass, "{:?}", out.evidence);
+        assert_eq!(label(&out, RENEWED).ok, Some(true));
+    }
+
+    #[test]
+    fn each_sign_of_no_renewal_fails_it_on_its_own() {
+        let _serial = crate::compat::sys::serial();
+        let moved = "106917a53125";
+        for (what, seen) in [
+            (
+                "the vault did not move",
+                observed("1d2dc8da1e40", "ok/", ""),
+            ),
+            (
+                "the row shows a failed refresh",
+                observed(moved, "unavailable/refresh-failed", ""),
+            ),
+            (
+                "the row asks for a new login",
+                observed(moved, "relogin_required/", ""),
+            ),
+            (
+                "stderr says it could not refresh",
+                observed(moved, "ok/", WARNING),
+            ),
+            ("the vault is empty", {
+                let mut s = observed(moved, "ok/", "");
+                s.renewed = None;
+                s
+            }),
+        ] {
+            let out = judged(&seen);
+            assert_eq!(label(&out, RENEWED).ok, Some(false), "{what}");
+        }
+        let other = observed("106917a53125", "unavailable/rate-limited", "");
+        assert_eq!(label(&judged(&other), RENEWED).ok, Some(true));
     }
 
     const NOT_SAVED_UNDER_LOCK: &str = "claude mcp add did not save while tagteam held";

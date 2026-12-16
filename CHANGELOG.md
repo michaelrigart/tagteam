@@ -30,6 +30,8 @@ with the one before, so any release may contain breaking changes. Each section s
   credential of Claude Code and the last states which account a session belongs to, so a value left
   over from another session could work against the account `run` starts. `run` warns when one was
   set, and `tagteam doctor` reports it.
+- Checked against Claude Code 2.1.347, now the newest version tagteam is known to work with.
+  `tagteam doctor` no longer warns about Claude Code versions up to 2.1.347.
 
 ### Fixed
 

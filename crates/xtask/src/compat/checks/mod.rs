@@ -154,7 +154,7 @@ pub const CHECKS: &[Check] = &[
     ),
     check(
         "fresh-global-config",
-        "CC accepts a global config tagteam created (§9.5), and its next write keeps every span as tagteam renders it",
+        "CC accepts a global config tagteam created (§9.5), and its next write keeps the keys tagteam writes as tagteam renders them",
         Phase::Live,
         false,
         None,

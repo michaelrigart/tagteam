@@ -209,6 +209,9 @@ impl Drop for CreationGuard<'_> {
     }
 }
 
+/// Names the keychain file a `test-support` `tagteam` keeps its vault in.
+pub const VAULT_KEYCHAIN: &str = "TAGTEAM_TEST_VAULT_KEYCHAIN";
+
 /// The compat vault's keychain file (Decision 16): the test account's vault, which a
 /// `test-support` `tagteam` reaches through `TAGTEAM_TEST_VAULT_KEYCHAIN`. Its password is a
 /// generated one, kept beside it at 0600.

@@ -159,7 +159,12 @@ fn log_in(
         home: home.clone(),
         user: std::env::var("USER").ok(),
     };
-    let base = base_env(&layout, &home, path, vault.as_deref());
+    let base = base_env(
+        &layout,
+        &home,
+        path,
+        vault.as_ref().map(|v| v.path.as_path()),
+    );
     let ctx = Ctx {
         layout,
         roots,

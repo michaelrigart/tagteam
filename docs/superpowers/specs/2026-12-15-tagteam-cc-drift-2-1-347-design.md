@@ -1,6 +1,6 @@
 # tagteam — Claude Code 2.1.347, and a drift check that sees packed names
 
-**Status:** In progress
+**Status:** Implemented — #85 (increment 1), #86 (increment 2)
 **Date:** 2026-12-15
 **Sign-off:** Michael, 2026-12-15, in the line's pane, asked to sign off this spec: "continue"
 **Size:** about 140 lines of non-test code in one increment, plus about 170 lines of `known-env`
@@ -184,7 +184,9 @@ doctor --online --json`, which sends no credential. The run goes on only when th
 `ok`. A `fail`, a `warn` (sent, but no answer, on which `doctor` still exits 0) or a missing check
 ends it with exit 2 and an error that names the host and the program's path, and says a firewall may
 be waiting for an answer. Nothing has been activated by then. A run of only account-free checks
-skips this.
+skips this. That `doctor` gets scratch directories and a scratch vault path, so it asks nothing of
+the account's store or vault, and the vault is unlocked only afterwards. Only the account's names
+are read earlier: the report's redaction needs them before any child starts.
 
 An answer to `doctor` does not prove a renewal. So the half of `refresh-lock-interop` in which
 tagteam goes first also expects that `tagteam list` reports no failed refresh and that the vault
@@ -283,3 +285,27 @@ report none.
    - *Taken.* Remove it, by core §12.5's rule and the Mandate's first decision, in the first
      increment, in the same places as decision 1's name.
    - *To reverse.* As decision 1.
+
+## Actions performed
+
+Runs on the test account in `~/.local/state/tagteam-compat`, at most five since sign-off, all by the
+second increment's line.
+
+1. `cargo xtask compat --bless`, before the split. Started 2026-12-15T19:21Z, ended 19:22Z with exit
+   2 before the account was looked at: the rebuilt `tagteam` sent its requests to
+   `platform.claude.com` and `api.anthropic.com` and got no answer, while `curl` and the installed
+   `tagteam` got one from both at the same moment. The likely cause is the firewall, which holds
+   back a newly built program until it is allowed: this change touches none of `tagteam`'s network
+   code. A run that gets through after the approval will show it. No check ran, and nothing was
+   recorded as tested.
+2. `cargo xtask compat --bless`, at f355cde, after Michael allowed the build in the firewall. Started
+   2026-12-15T21:57Z, ended the same minute with exit 2 at the same point. The build that had been
+   allowed reached both hosts; the run then made its own, since cargo started from within `cargo
+   xtask` does not reuse a build made outside it, and that one was not allowed. Building as the run
+   does gives the same program each time, so the next approval is for that one. No check ran.
+3. `cargo xtask compat --bless`, at ff01cd1, after Michael allowed the run's own build in the firewall.
+   Started 2026-12-15T22:07Z, ended 22:09Z with exit 0: 18 passed, none failed or skipped, against
+   2.1.347, and the teardown finished. Both hosts answered `tagteam`, and in `refresh-lock-interop`
+   it renewed the login itself: the vault moved to a new generation, with no failed refresh. CC's
+   two cache keys were noted and not compared. `tested-cc-version` now says 2.1.347. Two of the five
+   runs are left unused.

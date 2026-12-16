@@ -955,6 +955,8 @@ impl Provider for ClaudeCode {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use serde_json::json;
     use tagteam_provider::ReadError;
@@ -1008,6 +1010,44 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(Value::Object(obj), json!({"mcpOAuth": {"m": 1}}));
+    }
+
+    #[test]
+    fn written_keys_are_what_identity_surface_names_and_seed_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::for_test(dir.path());
+        let cc = ClaudeCode::new(
+            Arc::new(tagteam_provider::FakeKeychain::new()),
+            Platform::MacOs,
+        );
+        fs::create_dir_all(env.home.join(".claude")).unwrap();
+        let outer = CcPaths::resolve(&env).global_config;
+        fs::write(
+            &outer,
+            br#"{"projects":{"/p":{}},"mcpServers":{"m":{}},"theme":"light"}"#,
+        )
+        .unwrap();
+        let profile = dir.path().join("profile");
+        fs::create_dir_all(&profile).unwrap();
+        let identity = Identity {
+            label: "alex@example.com".into(),
+            email: Some("alex@example.com".into()),
+            org_uuid: "org".into(),
+            org_name: None,
+            account_uuid: None,
+            raw: json!({"emailAddress": "alex@example.com"}),
+        };
+        cc.seed_profile(&env, &profile, &identity).unwrap();
+        let seeded: Value =
+            serde_json::from_slice(&fs::read(profile.join(".claude.json")).unwrap()).unwrap();
+        let mut keys: Vec<String> = seeded.as_object().unwrap().keys().cloned().collect();
+        let surface = cc.identity_surface(&env);
+        keys.extend(surface.json_keys.into_iter().flat_map(|(_, k)| k));
+        keys.sort();
+        keys.dedup();
+        let mut written: Vec<String> = config::WRITTEN_KEYS.iter().map(|k| k.to_string()).collect();
+        written.sort();
+        assert_eq!(keys, written);
     }
 
     #[test]

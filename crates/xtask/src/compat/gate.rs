@@ -1,3 +1,6 @@
+//! The two gates of a run that uses the account. `online` comes first, before the account is
+//! looked at: this build of `tagteam` must reach the hosts it needs.
+//!
 //! The settle gate: before any check, every registered profile is brought to a known state, so
 //! that no run inherits the last one's damage. A daemon a previous run left would keep the
 //! account session-owned, and tagteam then joins every launch without capturing, relinking or
@@ -17,6 +20,7 @@ use super::checks::read_json;
 use super::ctx::{ALIAS_OAUTH, ALIAS_SETUP_TOKEN, Ctx};
 use super::daemon;
 use super::guard::{CONFIG_DIR, SECURE_STORAGE_DIR};
+use super::keychain::VAULT_KEYCHAIN;
 use super::sys::{HarnessError, harness};
 
 fn unsettled(what: &str, why: impl std::fmt::Display) -> HarnessError {
@@ -58,6 +62,72 @@ fn trusts_work(dir: &Path, work: &str) -> Result<(), HarnessError> {
             work,
         ))
     }
+}
+
+/// The hosts `tagteam` must reach before a run: the token host, and the profile and usage host
+/// (Appendix A.5).
+const HOSTS: [&str; 2] = ["platform.claude.com", "api.anthropic.com"];
+
+/// What `doctor` said of `host`: the status and message of its `online.reach` check.
+fn reach_of(doctor: &Value, host: &str) -> Option<(String, String)> {
+    let prefix = format!("https://{host}/");
+    doctor["checks"].as_array()?.iter().find_map(|c| {
+        let message = c["message"].as_str()?;
+        (c["id"] == "online.reach" && message.starts_with(&prefix)).then(|| {
+            (
+                c["status"].as_str().unwrap_or_default().to_owned(),
+                message.to_owned(),
+            )
+        })
+    })
+}
+
+/// `tagteam` as an error names it: from the workspace on, since a report's redaction takes a long
+/// checkout name for a token.
+fn named<'a>(workspace: &Path, tagteam: &'a Path) -> &'a Path {
+    tagteam.strip_prefix(workspace).unwrap_or(tagteam)
+}
+
+/// `tagteam doctor --online --json`, which sends no credential: the run goes on only when this
+/// build of `tagteam` reaches both hosts. A `fail`, a `warn` (the request went out, and nothing
+/// answered) and a missing check refuse it, whatever `doctor`'s exit code, since a firewall that
+/// has not yet allowed a newly built program looks like either. Nothing has been activated yet.
+///
+/// Its directories and its vault are scratch paths where nothing is, so `doctor` asks nothing of
+/// the account's. The vault is named all the same: without a name `doctor` would ask the user's own
+/// Keychain.
+pub fn online(ctx: &Ctx) -> Result<Value, HarnessError> {
+    let empty = ctx.layout.scratch.join("no-account");
+    let ran = ctx
+        .tagteam(&["doctor", "--online", "--json"])
+        .var("XDG_CONFIG_HOME", empty.join("config"))
+        .var("XDG_DATA_HOME", empty.join("data"))
+        .var("XDG_STATE_HOME", empty.join("state"))
+        .var(VAULT_KEYCHAIN, empty.join("vault.keychain-db"))
+        .run(&ctx.roots)?;
+    let doctor = ran.json().unwrap_or(Value::Null);
+    let mut reached = Vec::new();
+    let mut refused = Vec::new();
+    for host in HOSTS {
+        match reach_of(&doctor, host) {
+            Some((status, message)) if status == "ok" => {
+                reached.push(json!({"host": host, "message": ctx.redact.text(&message)}));
+            }
+            Some((status, message)) => {
+                refused.push(format!("{host}: {status}, {}", ctx.redact.text(&message)));
+            }
+            None => refused.push(format!("{host}: doctor said nothing of it")),
+        }
+    }
+    if refused.is_empty() {
+        return Ok(json!(reached));
+    }
+    Err(harness(format!(
+        "tagteam cannot reach every host it needs, so nothing was activated: {}; a firewall may be waiting for an answer to this newly built program ({}); doctor said: {}",
+        refused.join("; "),
+        named(&ctx.layout.workspace, &ctx.tagteam).display(),
+        ran.summary_full(),
+    )))
 }
 
 /// Runs the gate. The evidence it returns names what it stopped and the lineage it found.
@@ -137,6 +207,20 @@ mod tests {
     use crate::compat::report::Redactor;
 
     const ID: &str = "01a";
+
+    #[test]
+    fn a_report_still_names_the_program_of_a_checkout_with_a_long_name() {
+        let workspace = Path::new("/code/tagteam-fix-cc-compatibility-drift-2026-12");
+        let built = workspace.join("target/debug/tagteam");
+        let written = |p: &Path| Redactor::default().text(&format!("program ({})", p.display()));
+        assert!(written(&built).contains("<token>"));
+        assert_eq!(
+            written(named(workspace, &built)),
+            "program (target/debug/tagteam)"
+        );
+        let elsewhere = Path::new("/opt/bin/tagteam");
+        assert_eq!(named(workspace, elsewhere), elsewhere);
+    }
 
     fn credential(refresh: &str) -> String {
         json!({"claudeAiOauth": {"accessToken": "at", "refreshToken": refresh, "expiresAt": 1}})
